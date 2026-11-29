@@ -559,10 +559,14 @@ function App() {
       }
     : null;
   const householdJobs = postedJobs.filter((item) => item.householdUsername === currentUser?.username);
+  // A household only ever works on its own jobs. Falling back to postedJobs[0]
+  // gave a household with no jobs another household's job: its matches page
+  // showed that job's title, and the poller asked for its matches on every
+  // screen and got 403s (live check, 2026-11-29).
   const selectedJob =
     householdJobs.find((item) => String(item.id) === String(selectedJobId)) ||
     householdJobs[0] ||
-    postedJobs[0] ||
+    (currentUser?.role === "household" ? null : postedJobs[0]) ||
     null;
   const selectedMatchedWorkers = selectedJob
     ? matchedWorkersByJob[selectedJob.id] || buildMatchedWorkersForJob(selectedJob, registeredWorkers)
