@@ -303,3 +303,51 @@ class AdminActionLogListView(generics.ListAPIView):
     permission_classes = [IsPlatformSuperAdmin]
     serializer_class = AdminActionLogSerializer
     queryset = AdminActionLog.objects.all()
+
+
+class SMSGatewayView(APIView):
+    """The superadmin's SMS check (Admin Management).
+
+    GET  /api/common/sms-gateway/          -> {"enabled": bool, "gateway": host}
+    POST /api/common/sms-gateway/ {phone}  -> sends one fixed test text
+
+    The text is fixed on purpose: this proves the gateway phone is on and
+    sending, and must not become a way to text anyone anything."""
+
+    permission_classes = [IsAuthenticated, IsPlatformSuperAdmin]
+    TEST_MESSAGE = "GawaGo test message: text messages from GawaGo are working."
+
+    def get(self, request):
+        from urllib.parse import urlparse
+
+        from django.conf import settings
+
+        from apps.common.sms import sms_enabled
+
+        return Response({"enabled": sms_enabled(), "gateway": urlparse(settings.SMSGATE_URL).netloc})
+
+    def post(self, request):
+        from apps.accounts.serializers import PHONE_FORMAT_MESSAGE
+        from apps.common.sms import SMSError, mask_phone, phone_to_e164, send_sms, sms_enabled
+
+        if not sms_enabled():
+            return Response(
+                {"detail": "SMS isn't set up yet. Add SMSGATE_USERNAME and SMSGATE_PASSWORD to the backend first."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        phone = phone_to_e164(request.data.get("phone", ""))
+        if not phone:
+            return Response({"detail": PHONE_FORMAT_MESSAGE, "phone": [PHONE_FORMAT_MESSAGE]}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            message_id = send_sms(phone, self.TEST_MESSAGE)
+        except SMSError as exc:
+            return Response(
+                {"detail": f"The test text didn't go out. {exc} Check that the SMS Gate phone is on, online and has load."},
+                status=status.HTTP_502_BAD_GATEWAY,
+            )
+        return Response(
+            {
+                "detail": f"Test text sent to {mask_phone(phone)}. It should arrive within a minute.",
+                "id": message_id,
+            }
+        )

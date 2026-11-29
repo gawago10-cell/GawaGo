@@ -46,7 +46,7 @@ export default function ForgotPasswordView({
               <p className="lead hero-subtitle mb-4">
                 {step === "done"
                   ? "Your password has been updated. You can sign back in with it now."
-                  : "Enter the email on your account and we'll send a reset code to get you back in."}
+                  : "Enter the email or mobile number on your account and we'll send a reset code to get you back in."}
               </p>
             </div>
             <aside className="home-login-card" aria-label="Password reset panel">
@@ -55,7 +55,7 @@ export default function ForgotPasswordView({
                   <div className="home-login-form-head">
                     <div>
                       <h2>Reset your password</h2>
-                      <p>We will send a reset code to your email address.</p>
+                      <p>We will send a reset code to your email, and by text when your number is on file.</p>
                     </div>
                   </div>
                   {error && (
@@ -70,16 +70,17 @@ export default function ForgotPasswordView({
                   )}
                   <div className="mb-3">
                     <label className="form-label fw-semibold" htmlFor="reset-email">
-                      Email address
+                      Email or mobile number
                     </label>
                     <input
                       id="reset-email"
                       name="email"
-                      type="email"
+                      type="text"
+                      autoComplete="username"
                       className={`form-control${error ? " is-invalid" : ""}`}
                       value={form.email}
                       onChange={onChange}
-                      placeholder="Enter your email address"
+                      placeholder="you@example.com or 0912 345 6789"
                     />
                   </div>
                   <button className="btn btn-primary w-100 home-login-submit" type="submit" disabled={loading}>
@@ -93,7 +94,7 @@ export default function ForgotPasswordView({
                   <div className="home-login-form-head">
                     <div>
                       <h2>Enter the {OTP_LENGTH}-digit code</h2>
-                      <p>We sent it to {form.email || "your email"}.</p>
+                      <p>{form.email.includes("@") ? `We sent it to ${form.email} and by text if your number is on file.` : `We texted it to ${form.email || "your number"} and sent it to your email.`}</p>
                     </div>
                   </div>
                   {error && (

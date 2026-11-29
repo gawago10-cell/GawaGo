@@ -1,6 +1,13 @@
 import { requestPasswordReset, resetPassword, verifyPasswordResetToken } from "../services/backendDataService";
 import { isValidEmailAddress } from "../utils/locationServices";
 
+// 09XXXXXXXXX, 9XXXXXXXXX or +639XXXXXXXXX, with any spaces or dashes --
+// the spellings the backend's clean_mobile_number accepts.
+export function isPhilippineMobileNumber(value) {
+  const digits = String(value || "").replace(/\D/g, "");
+  return /^(?:63|0)?9\d{9}$/.test(digits);
+}
+
 export function usePasswordReset({
   forgotPasswordForm,
   setForgotPasswordError,
@@ -19,9 +26,10 @@ export function usePasswordReset({
 
   async function handleForgotPasswordEmailSubmit(event) {
     event.preventDefault();
+    // The account can be named by its email or its mobile number.
     const email = forgotPasswordForm.email.trim();
-    if (!isValidEmailAddress(email)) {
-      setForgotPasswordError("Please enter a valid email address.");
+    if (!isValidEmailAddress(email) && !isPhilippineMobileNumber(email)) {
+      setForgotPasswordError("Enter your email address or mobile number, like 0912 345 6789.");
       return;
     }
     setForgotPasswordLoading(true);
@@ -30,7 +38,7 @@ export function usePasswordReset({
     try {
       const data = await requestPasswordReset(email);
       setForgotPasswordStep("verify");
-      setForgotPasswordNotice(data?.detail || "Reset code sent to your email.");
+      setForgotPasswordNotice(data?.detail || "Reset code sent.");
     } catch (error) {
       setForgotPasswordError(error.message || "Unable to send reset code.");
     } finally {
@@ -43,7 +51,7 @@ export function usePasswordReset({
     const email = forgotPasswordForm.email.trim();
     const token = forgotPasswordForm.token.trim();
     if (!email || !token) {
-      setForgotPasswordError("Please enter the email and reset code.");
+      setForgotPasswordError("Please enter your email or mobile number and the reset code.");
       return;
     }
     setForgotPasswordLoading(true);

@@ -11,6 +11,12 @@ Part of the GawaGo spec; [AGENTS.md](../../AGENTS.md) has the rules most changes
 - A separate, email-less notification alerts a worker when a newly posted job scores above the AI recommendation match threshold (see I.C), so a strong match reaches the worker without them having to check manually.
 - Notifications carry read/unread state and, where relevant, an action link back to the job, hire request, or review that triggered them. They name people by display name, not login username (fourth scan, 2026-11-01). An update on a complaint names its job and opens My Complaints, where its resolution is (`action_type` `complaint`), and an administrator who acted on a worker's or household's account or documents is not named to them (`actor` and `actor_username` are empty; mobile worker audit, 2026-11-23).
 - A household is told when a worker withdraws an application or backs out of a hire (with the worker's reason), and is reminded once, the day after a hired job's last day, to mark it done or cancel it (fourth scan, 2026-11-01).
+- **Text messages (SMS), added 2026-11-29.** When the backend has `SMSGATE_USERNAME` and `SMSGATE_PASSWORD`, messages also go by text through [SMS Gate](https://sms-gate.app): an Android phone running the SMS Gate app in Cloud Server mode sends them from its own SIM (`apps/common/sms.py`). SMS is always an extra channel next to email, never the only one, so a gateway phone that is off never blocks anything. What is texted:
+  - the sign-up code and the password-reset code (the same code as the email; either works). Password reset can start from the email or the mobile number on the account;
+  - notifications of type application, accepted, hiring, rejection, completion and verification, plus account notices that opt in: suspension, restore, password changed, contact details changed;
+  - never job-match alerts, reviews, review reminders, complaint updates or admin alerts (admins stay email-only).
+
+  Demo accounts (emails starting `gawago10+demo.`) are never texted, since their made-up numbers could belong to real people. The superadmin's Admin Management screen shows whether SMS is set up and sends one fixed test text.
 
 ## IV. Employment Analytics and Monitoring
 

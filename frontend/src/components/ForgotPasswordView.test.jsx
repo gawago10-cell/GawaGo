@@ -44,4 +44,15 @@ describe("ForgotPasswordView", () => {
     expect(screen.getByLabelText("New Password")).toBeTruthy();
     expect(screen.getByLabelText("Confirm Password")).toBeTruthy();
   });
+
+  it("takes an email or a mobile number", () => {
+    renderView("email");
+    const input = screen.getByLabelText("Email or mobile number");
+    expect(input.getAttribute("type")).toBe("text");
+  });
+
+  it("says the code was texted when the reset started from a number", () => {
+    renderView("verify", { form: { email: "0917 123 4567", token: "", newPassword: "", confirmPassword: "" } });
+    expect(screen.getByText("We texted it to 0917 123 4567 and sent it to your email.")).toBeTruthy();
+  });
 });

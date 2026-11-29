@@ -591,17 +591,27 @@ class ProfileUpdateSerializer(serializers.Serializer):
 
 
 class ForgotPasswordRequestSerializer(serializers.Serializer):
-    email = serializers.EmailField()
+    """The account is named by its email or by its mobile number."""
+
+    email = serializers.EmailField(required=False, allow_blank=True)
+    phone = serializers.CharField(required=False, allow_blank=True, max_length=30)
+
+    def validate_phone(self, value):
+        return clean_mobile_number(value)
+
+    def validate(self, attrs):
+        attrs["email"] = (attrs.get("email") or "").strip().lower()
+        attrs["phone"] = attrs.get("phone") or ""
+        if not attrs["email"] and not attrs["phone"]:
+            raise serializers.ValidationError({"email": "Enter your email address or mobile number."})
+        return attrs
 
 
-class VerifyResetTokenSerializer(serializers.Serializer):
-    email = serializers.EmailField()
+class VerifyResetTokenSerializer(ForgotPasswordRequestSerializer):
     token = serializers.CharField(min_length=6, max_length=12)
 
 
-class ResetPasswordSerializer(serializers.Serializer):
-    email = serializers.EmailField()
-    token = serializers.CharField(min_length=6, max_length=12)
+class ResetPasswordSerializer(VerifyResetTokenSerializer):
     new_password = serializers.CharField(min_length=8)
 
 

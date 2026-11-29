@@ -756,11 +756,18 @@ export async function deleteBackendNotification(backendId) {
   return true;
 }
 
-export async function requestPasswordReset(email) {
+// Password reset names the account by its email or its mobile number; the
+// backend takes either key (AGENTS.md III.A: reset codes also go by text).
+export function resetAccountKey(identifier) {
+  const value = String(identifier || "").trim();
+  return value.includes("@") ? { email: value } : { phone: value };
+}
+
+export async function requestPasswordReset(identifier) {
   const response = await apiRequest("accounts/forgot-password/", {
     method: "POST",
     auth: false,
-    body: { email },
+    body: resetAccountKey(identifier),
   });
   const data = await readResponseData(response);
   if (!response.ok) {
@@ -769,11 +776,11 @@ export async function requestPasswordReset(email) {
   return data;
 }
 
-export async function verifyPasswordResetToken(email, token) {
+export async function verifyPasswordResetToken(identifier, token) {
   const response = await apiRequest("accounts/verify-reset-token/", {
     method: "POST",
     auth: false,
-    body: { email, token },
+    body: { ...resetAccountKey(identifier), token },
   });
   const data = await readResponseData(response);
   if (!response.ok) {
@@ -786,7 +793,7 @@ export async function resetPassword({ email, token, newPassword }) {
   const response = await apiRequest("accounts/reset-password/", {
     method: "POST",
     auth: false,
-    body: { email, token, new_password: newPassword },
+    body: { ...resetAccountKey(email), token, new_password: newPassword },
   });
   const data = await readResponseData(response);
   if (!response.ok) {
@@ -840,3 +847,26 @@ export async function reviewCertificate(certificateId, { status, notes = "" }) {
   return normalizeCertificate(data);
 }
 
+
+/** The superadmin's SMS check: is the SMS Gate gateway set up? */
+export async function fetchSmsGatewayStatus() {
+  const response = await apiRequest("common/sms-gateway/", { auth: true, suppressUnauthorized: true });
+  if (!response.ok) {
+    return null;
+  }
+  return readResponseData(response);
+}
+
+/** Sends the fixed GawaGo test text to `phone`; throws with the backend's reason. */
+export async function sendSmsGatewayTest(phone) {
+  const response = await apiRequest("common/sms-gateway/", {
+    method: "POST",
+    auth: true,
+    body: { phone },
+  });
+  const data = await readResponseData(response);
+  if (!response.ok) {
+    throw new Error(data?.detail || "The test text didn't go out.");
+  }
+  return data;
+}

@@ -363,6 +363,18 @@ EMAIL_TIMEOUT = int(os.environ.get("EMAIL_TIMEOUT_SECONDS", "10"))
 # That backend exists because Brevo's SMTP relay rejects unlisted IPs
 # (525 Unauthorized IP address) and residential IPs here are dynamic.
 BREVO_API_KEY = os.environ.get("BREVO_API_KEY", "")
+# Text messages go out through SMS Gate (https://sms-gate.app): an Android
+# phone running the SMS Gate app in Cloud Server mode sends them from its own
+# SIM. The username and password are the ones that app shows. Unset, SMS is
+# off and everything still works by email (apps.common.sms).
+SMSGATE_USERNAME = os.environ.get("SMSGATE_USERNAME", "").strip()
+SMSGATE_PASSWORD = os.environ.get("SMSGATE_PASSWORD", "").strip()
+SMSGATE_URL = os.environ.get("SMSGATE_URL", "https://api.sms-gate.app/3rdparty/v1/messages").strip()
+SMSGATE_TIMEOUT = int(os.environ.get("SMSGATE_TIMEOUT_SECONDS", "10"))
+if RUNNING_TESTS:
+    # A local .env with real credentials must never text anyone from the
+    # test suite; tests that need SMS turn it on with override_settings.
+    SMSGATE_USERNAME = SMSGATE_PASSWORD = ""
 PASSWORD_RESET_TOKEN_TTL_MINUTES = int(os.environ.get("PASSWORD_RESET_TOKEN_TTL_MINUTES", "10"))
 OPENROUTESERVICE_API_KEY = os.environ.get("OPENROUTESERVICE_API_KEY") or os.environ.get(
     "VITE_OPENROUTESERVICE_API_KEY",

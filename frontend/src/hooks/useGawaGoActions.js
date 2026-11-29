@@ -687,7 +687,7 @@ export function useGawaGoActions({
         }
         if (data?.verification_required) {
           setWorkerForm(EMPTY_WORKER_FORM);
-          setPendingSignupEmail?.(data.email || "");
+          setPendingSignupEmail?.(data.email || "", data.code_sent_to || "");
           setView("confirm-email");
           return;
         }
@@ -794,7 +794,7 @@ export function useGawaGoActions({
         }
         if (data?.verification_required) {
           setHouseholdForm(EMPTY_HOUSEHOLD_FORM);
-          setPendingSignupEmail?.(data.email || "");
+          setPendingSignupEmail?.(data.email || "", data.code_sent_to || "");
           setView("confirm-email");
           return;
         }

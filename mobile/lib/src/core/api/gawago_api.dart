@@ -136,11 +136,18 @@ class GawaGoApi {
     }
   }
 
+  /// Password reset names the account by its email or its mobile number;
+  /// the backend takes either key (reset codes also go by text).
+  static Map<String, String> resetAccountKey(String identifier) {
+    final value = identifier.trim();
+    return value.contains('@') ? {'email': value} : {'phone': value};
+  }
+
   static Future<void> requestPasswordReset(String email) async {
     await post(
       '/accounts/forgot-password/',
       authenticated: false,
-      body: {'email': email.trim()},
+      body: resetAccountKey(email),
     );
   }
 
@@ -151,7 +158,7 @@ class GawaGoApi {
     await post(
       '/accounts/verify-reset-token/',
       authenticated: false,
-      body: {'email': email.trim(), 'token': token.trim()},
+      body: {...resetAccountKey(email), 'token': token.trim()},
     );
   }
 
@@ -164,7 +171,7 @@ class GawaGoApi {
       '/accounts/reset-password/',
       authenticated: false,
       body: {
-        'email': email.trim(),
+        ...resetAccountKey(email),
         'token': token.trim(),
         'new_password': newPassword,
       },

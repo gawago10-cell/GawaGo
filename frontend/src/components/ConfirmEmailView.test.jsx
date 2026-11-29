@@ -39,7 +39,21 @@ describe("ConfirmEmailView", () => {
   it("can ask for another code", async () => {
     render(<ConfirmEmailView email="new@example.com" onConfirmed={() => {}} onOpenLogin={() => {}} />);
     fireEvent.click(screen.getByRole("button", { name: "Didn't get a code? Send another" }));
-    expect(await screen.findByText("A new code is on its way to new@example.com.")).toBeTruthy();
+    expect(
+      await screen.findByText("A new code is on its way to new@example.com, and by text if your number is on file."),
+    ).toBeTruthy();
     expect(resendSignupCode).toHaveBeenCalledWith("new@example.com");
+  });
+
+  it("says where the backend sent the code, text included", () => {
+    render(
+      <ConfirmEmailView
+        email="new@example.com"
+        sentTo="new@example.com and by text to +63 9•• ••• 4567"
+        onConfirmed={() => {}}
+        onOpenLogin={() => {}}
+      />,
+    );
+    expect(screen.getByText("We sent it to new@example.com and by text to +63 9•• ••• 4567.")).toBeTruthy();
   });
 });

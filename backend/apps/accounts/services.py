@@ -141,6 +141,7 @@ def apply_account_suspension(profile: UserProfile, *, blocked=True, reason="", d
         notification_type=Notification.TYPE_ACCOUNT_ACTIVITY,
         title=title,
         message=message,
+        send_sms=True,
     )
 
 
@@ -184,6 +185,30 @@ def send_signup_verification_email(user: User, token: str) -> None:
         "Enter this code before logging in to activate your account."
     )
     send_mail(subject, message, getattr(settings, "DEFAULT_FROM_EMAIL", None), [user.email], fail_silently=False)
+
+
+def accounts_for_phone(phone) -> list[User]:
+    """Active accounts whose profile number is this Philippine mobile number,
+    in any stored spelling. Numbers aren't unique, so this can be several."""
+    from apps.common.sms import phone_to_e164
+
+    wanted = phone_to_e164(phone)
+    if not wanted:
+        return []
+    candidates = UserProfile.objects.select_related("user").filter(
+        phone__contains=wanted[-4:], user__is_active=True
+    )
+    return [profile.user for profile in candidates if phone_to_e164(profile.phone) == wanted]
+
+
+def validate_reset_request_for_phone(phone: str, token: str) -> PasswordResetRequest | None:
+    """The phone-number twin of validate_latest_reset_request: the latest
+    live code of any account on that number that matches `token`."""
+    for user in accounts_for_phone(phone):
+        reset_request = validate_latest_reset_request(user.email.strip().lower(), token)
+        if reset_request:
+            return reset_request
+    return None
 
 
 def validate_latest_reset_request(email: str, token: str) -> PasswordResetRequest | None:

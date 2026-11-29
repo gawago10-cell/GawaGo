@@ -4,7 +4,23 @@ from django.core.mail import send_mail
 from django.db import transaction
 
 from apps.common.background import enqueue
+from apps.common.sms import send_notification_texts, sms_enabled
 from apps.notifications.models import Notification
+
+# Notifications that are also texted when SMS is on (AGENTS.md III.A): the
+# ones that change what someone does next -- a hire, a hire request, an
+# application closed or turned down, a job done, a verification decision.
+# Account notices opt in one by one (send_sms=True): suspension, restore,
+# password or contact change. Job matches, reviews, review reminders and
+# admin alerts are never texted.
+SMS_NOTIFICATION_TYPES = {
+    Notification.TYPE_APPLICATION,
+    Notification.TYPE_ACCEPTED,
+    Notification.TYPE_HIRING,
+    Notification.TYPE_REJECTION,
+    Notification.TYPE_COMPLETION,
+    Notification.TYPE_VERIFICATION,
+}
 
 
 def send_notification_email(recipient: User, title: str, message: str) -> None:
@@ -38,6 +54,7 @@ def create_notification(
     action_url: str = "",
     requires_action: bool = False,
     send_email: bool = True,
+    send_sms: bool | None = None,
 ) -> Notification:
     notification = Notification.objects.create(
         recipient=recipient,
@@ -57,6 +74,12 @@ def create_notification(
         # emails before the household's screen answered, and an email
         # could go out for an action that then rolled back.
         transaction.on_commit(lambda: enqueue(send_notification_emails, [notification.id]))
+    if send_sms is None:
+        send_sms = notification_type in SMS_NOTIFICATION_TYPES
+    if send_sms and send_email and sms_enabled():
+        # Same timing as the email: after commit, in the background, so a
+        # slow or switched-off gateway phone never holds up the request.
+        transaction.on_commit(lambda: enqueue(send_notification_texts, [notification.id]))
     return notification
 
 

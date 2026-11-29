@@ -246,8 +246,11 @@ function App() {
   });
   const [loginError, setLoginError] = useState("");
   const [forgotPasswordStep, setForgotPasswordStep] = useState("email");
-  // The address waiting on its sign-up code (REQUIRE_SIGNUP_EMAIL_CODE).
-  const [pendingSignupEmail, setPendingSignupEmail] = useState("");
+  // The address waiting on its sign-up code (REQUIRE_SIGNUP_EMAIL_CODE), and
+  // where the backend says the code went ("you@x.com and by text to ...").
+  const [pendingSignup, setPendingSignup] = useState({ email: "", sentTo: "" });
+  const pendingSignupEmail = pendingSignup.email;
+  const setPendingSignupEmail = (email, sentTo = "") => setPendingSignup({ email: email || "", sentTo: sentTo || "" });
   const [forgotPasswordForm, setForgotPasswordForm] = useState({
     email: "",
     token: "",
@@ -1719,6 +1722,7 @@ function App() {
       <Suspense fallback={<ViewLoading />}>
         <ConfirmEmailView
           email={pendingSignupEmail}
+          sentTo={pendingSignup.sentTo}
           onOpenLogin={openLogin}
           onConfirmed={() => {
             setPendingSignupEmail("");

@@ -61,8 +61,12 @@ from apps.common.pagination import paginated_response
 from apps.jobs.models import JobApplication, JobPosting
 from apps.notifications.models import Notification
 from apps.notifications.services import create_notification, notify_admins
+from apps.common.sms import text_user
 from apps.accounts.services import (
+    RESET_TOKEN_TTL_MINUTES,
+    SIGNUP_TOKEN_TTL_MINUTES,
     SuspensionValidationError,
+    accounts_for_phone,
     apply_account_suspension,
     create_password_reset_request,
     create_signup_verification_request,
@@ -72,6 +76,7 @@ from apps.accounts.services import (
     send_password_reset_email,
     send_signup_verification_email,
     validate_latest_reset_request,
+    validate_reset_request_for_phone,
 )
 from django.conf import settings
 from apps.common.support import support_sentence
@@ -370,12 +375,13 @@ class RegisterView(APIView):
         if getattr(settings, "REQUIRE_SIGNUP_EMAIL_CODE", False):
             user.is_active = False
             user.save(update_fields=["is_active"])
-            _send_signup_code(user)
+            texted_to = _send_signup_code(user)
             return Response(
                 {
-                    "detail": f"Account created. Enter the 6-digit code we sent to {user.email} to finish.",
+                    "detail": f"Account created. Enter the 6-digit code we sent to {code_sent_to(user, texted_to)} to finish.",
                     "verification_required": True,
                     "email": user.email,
+                    "code_sent_to": code_sent_to(user, texted_to),
                 },
                 status=status.HTTP_201_CREATED,
             )
@@ -506,13 +512,26 @@ class VerifySignupView(APIView):
 
 
 def _send_signup_code(user):
-    """Email a fresh sign-up code; a mail failure leaves the account held
-    and the person can ask for another code."""
+    """Email a fresh sign-up code, and text the same code to the account's
+    phone when SMS is on; either one is enough to finish. A failure leaves
+    the account held and the person can ask for another code. Returns the
+    masked number the text went to, or ""."""
     _request_obj, token = create_signup_verification_request(user)
     try:
         send_signup_verification_email(user, token)
     except Exception:
         logger.exception("signup code email failed for user=%s", user.id)
+    return text_user(
+        user,
+        f"Your GawaGo sign-up code is {token}. It expires in {SIGNUP_TOKEN_TTL_MINUTES} minutes. "
+        "Don't share it with anyone.",
+    )
+
+
+def code_sent_to(user, texted_to: str) -> str:
+    """Where a code went, worded once for both clients: "you@x.com" or
+    "you@x.com and by text to +63 9•• ••• 4567"."""
+    return f"{user.email} and by text to {texted_to}" if texted_to else user.email
 
 
 class ResendSignupCodeView(APIView):
@@ -566,6 +585,7 @@ class ChangePasswordView(APIView):
             notification_type=Notification.TYPE_ACCOUNT_ACTIVITY,
             title="Password changed",
             message="Your GawaGo password was changed. If this wasn't you, reset it from the login page right away.",
+            send_sms=True,
         )
         return Response({"detail": "Your password was updated. Your other devices have been signed out.", "access": access})
 
@@ -578,29 +598,60 @@ class ForgotPasswordRequestView(APIView):
     def post(self, request):
         serializer = ForgotPasswordRequestSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        email = serializer.validated_data["email"].strip().lower()
-        # Same reply whether or not the email is registered, so this endpoint
-        # can't be used to find out who has an account.
-        sent = Response({"detail": "If the email exists, a reset code has been sent."}, status=status.HTTP_200_OK)
-        user = User.objects.filter(email__iexact=email).first()
-        if not user:
+        email = serializer.validated_data["email"]
+        phone = serializer.validated_data["phone"]
+        # Same reply whether or not the email or number is registered, so
+        # this endpoint can't be used to find out who has an account.
+        sent = Response(
+            {"detail": "If an account uses that email or mobile number, a reset code has been sent."},
+            status=status.HTTP_200_OK,
+        )
+        if email:
+            users = list(User.objects.filter(email__iexact=email)[:1])
+        else:
+            users = accounts_for_phone(phone)
+        if not users:
             return sent
 
-        reset_request, token = create_password_reset_request(user)
-        try:
-            send_password_reset_email(user, token)
-        except Exception:
-            # Any backend failure (SMTP refusal, Brevo rejecting the key, no
-            # credentials at all) is the same to the user: the code did not
-            # go out. The Brevo backend raises RuntimeError, which used to
-            # escape as a 500, and the SMTP error text was shown verbatim.
-            logger.exception("Password reset email to user %s could not be sent.", user.pk)
-            reset_request.delete()
+        delivered = False
+        for user in users:
+            reset_request, token = create_password_reset_request(user)
+            # The code goes by email and, when SMS is on, by text too; one
+            # of the two arriving is enough.
+            texted = text_user(
+                user,
+                f"Your GawaGo password reset code is {token}. It expires in {RESET_TOKEN_TTL_MINUTES} minutes. "
+                "If you didn't ask for it, ignore this message.",
+            )
+            try:
+                send_password_reset_email(user, token)
+                emailed = True
+            except Exception:
+                # Any backend failure (SMTP refusal, Brevo rejecting the key,
+                # no credentials at all) is the same to the user: the code did
+                # not go out. The Brevo backend raises RuntimeError, which
+                # used to escape as a 500, and the SMTP error text was shown.
+                logger.exception("Password reset email to user %s could not be sent.", user.pk)
+                emailed = False
+            if emailed or texted:
+                delivered = True
+            else:
+                reset_request.delete()
+        if not delivered:
             return Response(
                 {"detail": "We couldn't send the reset code right now. Try again in a few minutes." + support_sentence("If it keeps failing, email")},
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,
             )
         return sent
+
+
+def _reset_request_for(data):
+    """The live reset request a code belongs to, found by the email or the
+    mobile number the person started the reset with."""
+    token = data["token"].strip()
+    if data.get("email"):
+        return validate_latest_reset_request(data["email"], token)
+    return validate_reset_request_for_phone(data["phone"], token)
 
 
 class VerifyResetTokenView(APIView):
@@ -611,9 +662,7 @@ class VerifyResetTokenView(APIView):
     def post(self, request):
         serializer = VerifyResetTokenSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        email = serializer.validated_data["email"].strip().lower()
-        token = serializer.validated_data["token"].strip()
-        reset_request = validate_latest_reset_request(email, token)
+        reset_request = _reset_request_for(serializer.validated_data)
         if not reset_request:
             return Response({"detail": "Invalid or expired reset code."}, status=status.HTTP_400_BAD_REQUEST)
         return Response({"detail": "Code verified.", "expires_at": reset_request.expires_at}, status=status.HTTP_200_OK)
@@ -627,11 +676,9 @@ class ResetPasswordView(APIView):
     def post(self, request):
         serializer = ResetPasswordSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        email = serializer.validated_data["email"].strip().lower()
-        token = serializer.validated_data["token"].strip()
         new_password = serializer.validated_data["new_password"]
 
-        reset_request = validate_latest_reset_request(email, token)
+        reset_request = _reset_request_for(serializer.validated_data)
         if not reset_request:
             return Response({"detail": "Invalid or expired reset code."}, status=status.HTTP_400_BAD_REQUEST)
 
@@ -814,6 +861,7 @@ class MeProfileView(APIView):
                 notification_type=Notification.TYPE_ACCOUNT_ACTIVITY,
                 title="Contact details changed" if contact_changed else "Profile updated",
                 message=message,
+                send_sms=contact_changed,
             )
         return Response({
             "detail": "Profile updated.",

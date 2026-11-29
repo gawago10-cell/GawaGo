@@ -1007,6 +1007,7 @@ class _SignupFormPanelState extends State<_SignupFormPanel> {
           MaterialPageRoute(
             builder: (_) => ConfirmEmailScreen(
               email: created['email']?.toString() ?? _emailController.text,
+              sentTo: created['code_sent_to']?.toString() ?? '',
             ),
           ),
         );
@@ -2292,9 +2293,13 @@ class _LoginPanelState extends State<_LoginPanel> {
 /// emailed code is entered (REQUIRE_SIGNUP_EMAIL_CODE). Pops true once the
 /// code is accepted.
 class ConfirmEmailScreen extends StatefulWidget {
-  const ConfirmEmailScreen({super.key, required this.email});
+  const ConfirmEmailScreen({super.key, required this.email, this.sentTo = ''});
 
   final String email;
+
+  /// Where the backend says the code went, e.g. "you@x.com and by text to
+  /// +63 9•• ••• 4567"; empty when only the email is known.
+  final String sentTo;
 
   @override
   State<ConfirmEmailScreen> createState() => _ConfirmEmailScreenState();
@@ -2333,7 +2338,8 @@ class _ConfirmEmailScreenState extends State<ConfirmEmailScreen> {
       await GawaGoApi.resendSignupCode(widget.email);
       if (mounted) {
         setState(
-          () => _notice = 'A new code is on its way to ${widget.email}.',
+          () => _notice =
+              'A new code is on its way to ${widget.email}, and by text if your number is on file.',
         );
       }
     } catch (error) {
@@ -2402,7 +2408,11 @@ class _ConfirmEmailScreenState extends State<ConfirmEmailScreen> {
                     ),
                     const SizedBox(height: 6),
                     Text(
-                      'We sent it to ${widget.email.isEmpty ? "your email" : widget.email}.',
+                      'We sent it to ${widget.sentTo.isNotEmpty
+                          ? widget.sentTo
+                          : widget.email.isEmpty
+                          ? "your email"
+                          : widget.email}.',
                       style: const TextStyle(
                         color: GawaGoColors.mutedText,
                         fontSize: 12.5,
@@ -2471,7 +2481,7 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
 
   Future<void> _sendCode() async {
     if (_email.text.trim().isEmpty) {
-      setState(() => _error = 'Enter your email address.');
+      setState(() => _error = 'Enter your email address or mobile number.');
       return;
     }
     setState(() {
@@ -2484,7 +2494,7 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
       if (!mounted) return;
       setState(() {
         _step = _ResetStep.verify;
-        _notice = 'Reset code sent to your email.';
+        _notice = 'Reset code sent.';
       });
     } catch (error) {
       setState(() => _error = friendlyApiError(error));
@@ -2619,7 +2629,7 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
       case _ResetStep.email:
         return [
           const Text(
-            'We will send a reset code to your email address.',
+            'We will send a reset code to your email, and by text when your number is on file.',
             style: TextStyle(
               color: GawaGoColors.mutedText,
               fontSize: 13,
@@ -2628,10 +2638,10 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
             ),
           ),
           const SizedBox(height: 18),
-          const _FormLabel('Email address'),
+          const _FormLabel('Email or mobile number'),
           const SizedBox(height: 8),
           _TextInput(
-            hint: 'Enter your email address',
+            hint: 'you@example.com or 0912 345 6789',
             controller: _email,
             keyboardType: TextInputType.emailAddress,
           ),
@@ -2654,7 +2664,9 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
           ),
           const SizedBox(height: 6),
           Text(
-            'We sent it to ${_email.text.trim().isEmpty ? "your email" : _email.text.trim()}.',
+            _email.text.contains('@')
+                ? 'We sent it to ${_email.text.trim()} and by text if your number is on file.'
+                : 'We texted it to ${_email.text.trim().isEmpty ? "your number" : _email.text.trim()} and sent it to your email.',
             textAlign: TextAlign.center,
             style: const TextStyle(
               color: GawaGoColors.mutedText,

@@ -9,7 +9,7 @@ const CODE_LENGTH = 6;
  * emailed code is entered (REQUIRE_SIGNUP_EMAIL_CODE). Same landing shell as
  * Forgot password, so it reads as part of signing up.
  */
-export default function ConfirmEmailView({ email, onConfirmed, onOpenLogin }) {
+export default function ConfirmEmailView({ email, sentTo = "", onConfirmed, onOpenLogin }) {
   // A refresh drops the address the sign-up kept in memory; ask for it then.
   const [address, setAddress] = useState(email || "");
   const [code, setCode] = useState("");
@@ -35,7 +35,7 @@ export default function ConfirmEmailView({ email, onConfirmed, onOpenLogin }) {
     setError("");
     try {
       await resendSignupCode(address.trim());
-      setNotice(`A new code is on its way to ${address.trim()}.`);
+      setNotice(`A new code is on its way to ${address.trim()}, and by text if your number is on file.`);
     } catch (resendError) {
       setError(resendError.message || "Unable to send another code right now.");
     }
@@ -75,7 +75,11 @@ export default function ConfirmEmailView({ email, onConfirmed, onOpenLogin }) {
                   <div className="home-login-form-head">
                     <div>
                       <h2>Enter the 6-digit code</h2>
-                      <p>{email ? `We sent it to ${email}.` : "Enter the email you signed up with and its code."}</p>
+                      <p>
+                        {email
+                          ? `We sent it to ${sentTo || email}.`
+                          : "Enter the email you signed up with and its code."}
+                      </p>
                     </div>
                   </div>
                   {error && (

@@ -134,6 +134,7 @@ class UserProfile(models.Model):
                 notification_type=Notification.TYPE_ACCOUNT_ACTIVITY,
                 title="Account restored",
                 message="Your suspension has ended. You can sign in and use GawaGo again.",
+                send_sms=True,
             )
             return False
         return True
