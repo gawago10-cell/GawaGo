@@ -18,6 +18,8 @@ Part of the GawaGo spec; [AGENTS.md](../../AGENTS.md) has the rules most changes
 
   Demo accounts (emails starting `gawago10+demo.`) are never texted, since their made-up numbers could belong to real people. The superadmin's Admin Management screen shows whether SMS is set up and sends one fixed test text.
 
+  The sign-up and password-reset screens (web and mobile) say a code also comes "by text" only while SMS is on. They ask the public `GET /api/common/sms-status/`, which answers only `{"enabled": true|false}`, and treat any failure as off (2026-12-01). After sending, the backend's `sent_to` / `code_sent_to` says where each code actually went.
+
 ## IV. Employment Analytics and Monitoring
 
 ### A. Dashboard and Reports

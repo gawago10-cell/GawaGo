@@ -1,5 +1,6 @@
 import React from "react";
 import OtpCodeInput from "./OtpCodeInput";
+import { useSmsEnabled } from "../hooks/useSmsEnabled";
 
 const OTP_LENGTH = 6;
 
@@ -22,6 +23,8 @@ export default function ForgotPasswordView({
   onOpenLogin,
   onOpenForgotPassword,
 }) {
+  // "and by text" only while the backend is actually sending texts.
+  const smsEnabled = useSmsEnabled();
   return (
     <div className="app-shell">
       <main>
@@ -55,7 +58,11 @@ export default function ForgotPasswordView({
                   <div className="home-login-form-head">
                     <div>
                       <h2>Reset your password</h2>
-                      <p>We will send a reset code to the email on your account.</p>
+                      <p>
+                        {smsEnabled
+                          ? "We will send a reset code to your email, and by text when your number is on file."
+                          : "We will send a reset code to the email on your account."}
+                      </p>
                     </div>
                   </div>
                   {error && (

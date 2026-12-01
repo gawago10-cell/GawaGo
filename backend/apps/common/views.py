@@ -6,7 +6,7 @@ from django.utils import timezone
 from django.shortcuts import get_object_or_404
 from rest_framework import generics, status
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -303,6 +303,23 @@ class AdminActionLogListView(generics.ListAPIView):
     permission_classes = [IsPlatformSuperAdmin]
     serializer_class = AdminActionLogSerializer
     queryset = AdminActionLog.objects.all()
+
+
+class SMSStatusView(APIView):
+    """GET /api/common/sms-status/ -> {"enabled": bool}, for anyone.
+
+    The sign-up and password-reset screens say a code also comes "by text"
+    only while this is true, so they never promise a text that can't be sent
+    (2026-12-01). It ignores any Authorization header, so a stale token can't
+    turn it into a 401, and it says nothing about the gateway or its account."""
+
+    permission_classes = [AllowAny]
+    authentication_classes = []
+
+    def get(self, request):
+        from apps.common.sms import sms_enabled
+
+        return Response({"enabled": sms_enabled()})
 
 
 class SMSGatewayView(APIView):

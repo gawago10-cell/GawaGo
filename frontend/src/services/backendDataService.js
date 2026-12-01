@@ -849,6 +849,24 @@ export async function reviewCertificate(certificateId, { status, notes = "" }) {
 
 
 /** The superadmin's SMS check: is the SMS Gate gateway set up? */
+/**
+ * Whether the backend also texts sign-up and reset codes (SMS Gate is set
+ * up). Public and sent without a token. Any failure reads as "no", so a
+ * screen never promises a text that won't come.
+ */
+export async function fetchSmsEnabled() {
+  try {
+    const response = await apiRequest("common/sms-status/", { auth: false, timeoutMs: 10000 });
+    if (!response.ok) {
+      return false;
+    }
+    const data = await readResponseData(response);
+    return data?.enabled === true;
+  } catch {
+    return false;
+  }
+}
+
 export async function fetchSmsGatewayStatus() {
   const response = await apiRequest("common/sms-gateway/", { auth: true, suppressUnauthorized: true });
   if (!response.ok) {

@@ -205,6 +205,22 @@ class GawaGoApi {
     );
   }
 
+  /// Whether the backend also texts sign-up and reset codes (SMS Gate is set
+  /// up). Public and sent without a token. Any failure reads as "no", so a
+  /// screen never promises a text that won't come.
+  static Future<bool> smsEnabled() async {
+    try {
+      final data = await get(
+        '/common/sms-status/',
+        authenticated: false,
+        timeout: const Duration(seconds: 10),
+      );
+      return data['enabled'] == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
   static Future<void> changePassword({
     required String currentPassword,
     required String newPassword,

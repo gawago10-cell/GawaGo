@@ -262,6 +262,7 @@ The former second identity system (`/api/accounts/me/verification-documents/` an
 | POST | `/api/accounts/forgot-password/` | Public | `{"email":"maria@example.com"}` or `{"phone":"0917 123 4567"}` | Emails a reset code. The reply's `sent_to` says where it went; when the reset started from a phone number, the email is shown masked. Returns 404 when no account uses that email or number. |
 | POST | `/api/accounts/verify-reset-token/` | Public | `{"email":"maria@example.com","token":"123456"}` | Checks the reset code. It stops working after 5 wrong tries. |
 | POST | `/api/accounts/reset-password/` | Public | `{"email":"maria@example.com","token":"123456","new_password":"new-strong-password"}` | Sets a new password, lifts any wrong-password lockout, and returns the account's `username`. |
+| GET | `/api/common/sms-status/` | Public (ignores any token) | — | `{"enabled": true\|false}`: whether codes also go by text. The sign-up and reset screens mention texts only while it is true. |
 
 ## Jobs And Applications
 

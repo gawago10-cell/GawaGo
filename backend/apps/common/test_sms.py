@@ -259,3 +259,31 @@ class SuperadminTestTextTests(TestCase):
             sent = self.client.post(reverse("sms-gateway"), {"phone": "09171234567"}, format="json")
         self.assertEqual(sent.status_code, 502)
         self.assertIn("SMS Gate phone", sent.data["detail"])
+
+
+class PublicSmsStatusTests(TestCase):
+    """The sign-up and reset screens promise "and by text" only while SMS is
+    on, so they ask this public endpoint first."""
+
+    def setUp(self):
+        self.client = APIClient()
+
+    def test_off_says_so_to_anyone(self):
+        status = self.client.get(reverse("sms-status"))
+        self.assertEqual(status.status_code, 200)
+        self.assertEqual(status.data, {"enabled": False})
+
+    @override_settings(**SMS_ON)
+    def test_on_says_so_and_nothing_about_the_gateway(self):
+        status = self.client.get(reverse("sms-status"))
+        self.assertEqual(status.status_code, 200)
+        self.assertEqual(status.data, {"enabled": True})
+
+    @override_settings(**SMS_ON)
+    def test_a_stale_token_still_gets_an_answer(self):
+        status = self.client.get(reverse("sms-status"), HTTP_AUTHORIZATION="Bearer not-a-real-token")
+        self.assertEqual(status.status_code, 200)
+        self.assertEqual(status.data, {"enabled": True})
+
+    def test_it_is_read_only(self):
+        self.assertEqual(self.client.post(reverse("sms-status"), {}, format="json").status_code, 405)

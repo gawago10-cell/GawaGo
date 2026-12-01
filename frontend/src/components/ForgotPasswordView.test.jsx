@@ -1,6 +1,10 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 
+// Whether SMS is on; off unless a test says otherwise.
+vi.mock("../hooks/useSmsEnabled", () => ({ useSmsEnabled: vi.fn(() => false) }));
+
+import { useSmsEnabled } from "../hooks/useSmsEnabled";
 import ForgotPasswordView from "./ForgotPasswordView";
 
 function renderView(step, overrides = {}) {
@@ -23,6 +27,23 @@ function renderView(step, overrides = {}) {
 }
 
 describe("ForgotPasswordView", () => {
+  afterEach(() => {
+    useSmsEnabled.mockReturnValue(false);
+  });
+
+  it("promises a text only while SMS is on", () => {
+    const { unmount } = renderView("email");
+    expect(screen.getByText("We will send a reset code to the email on your account.")).toBeTruthy();
+    expect(screen.queryByText(/by text/)).toBeNull();
+    unmount();
+
+    useSmsEnabled.mockReturnValue(true);
+    renderView("email");
+    expect(
+      screen.getByText("We will send a reset code to your email, and by text when your number is on file."),
+    ).toBeTruthy();
+  });
+
   it("reuses the same landing hero shell as the login screen, not a separate card", () => {
     renderView("email");
     // .home-login-card is HomeView's own login panel class -- sharing it

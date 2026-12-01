@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import OtpCodeInput from "./OtpCodeInput";
 import { resendSignupCode, verifySignupCode } from "../services/backendDataService";
+import { useSmsEnabled } from "../hooks/useSmsEnabled";
 
 const CODE_LENGTH = 6;
 
@@ -16,6 +17,8 @@ export default function ConfirmEmailView({ email, sentTo = "", onConfirmed, onOp
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [loading, setLoading] = useState(false);
+  // "and by text" only while the backend is actually sending texts.
+  const smsEnabled = useSmsEnabled();
 
   async function handleSubmit(event) {
     event.preventDefault();
@@ -35,7 +38,11 @@ export default function ConfirmEmailView({ email, sentTo = "", onConfirmed, onOp
     setError("");
     try {
       await resendSignupCode(address.trim());
-      setNotice(`A new code is on its way to ${address.trim()}. Use the newest code.`);
+      setNotice(
+        smsEnabled
+          ? `A new code is on its way to ${address.trim()}, and by text if your number is on file. Use the newest code.`
+          : `A new code is on its way to ${address.trim()}. Use the newest code.`,
+      );
     } catch (resendError) {
       setError(resendError.message || "Unable to send another code right now.");
     }

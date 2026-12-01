@@ -2318,6 +2318,16 @@ class _ConfirmEmailScreenState extends State<ConfirmEmailScreen> {
   bool _busy = false;
   String? _notice;
   String? _error;
+  // "and by text" only while the backend is actually sending texts.
+  bool _smsOn = false;
+
+  @override
+  void initState() {
+    super.initState();
+    GawaGoApi.smsEnabled().then((on) {
+      if (mounted && on) setState(() => _smsOn = true);
+    });
+  }
 
   Future<void> _confirm() async {
     setState(() {
@@ -2344,8 +2354,9 @@ class _ConfirmEmailScreenState extends State<ConfirmEmailScreen> {
       await GawaGoApi.resendSignupCode(widget.email);
       if (mounted) {
         setState(
-          () => _notice =
-              'A new code is on its way to ${widget.email}. Use the newest code.',
+          () => _notice = _smsOn
+              ? 'A new code is on its way to ${widget.email}, and by text if your number is on file. Use the newest code.'
+              : 'A new code is on its way to ${widget.email}. Use the newest code.',
         );
       }
     } catch (error) {
@@ -2479,6 +2490,16 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
   bool _busy = false;
   String? _notice;
   String? _error;
+  // "and by text" only while the backend is actually sending texts.
+  bool _smsOn = false;
+
+  @override
+  void initState() {
+    super.initState();
+    GawaGoApi.smsEnabled().then((on) {
+      if (mounted && on) setState(() => _smsOn = true);
+    });
+  }
 
   @override
   void dispose() {
@@ -2641,9 +2662,11 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
     switch (_step) {
       case _ResetStep.email:
         return [
-          const Text(
-            'We will send a reset code to the email on your account.',
-            style: TextStyle(
+          Text(
+            _smsOn
+                ? 'We will send a reset code to your email, and by text when your number is on file.'
+                : 'We will send a reset code to the email on your account.',
+            style: const TextStyle(
               color: GawaGoColors.mutedText,
               fontSize: 13,
               height: 1.45,

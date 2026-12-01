@@ -363,4 +363,42 @@ void main() {
       },
     );
   });
+
+  group('whether codes also go by text', () {
+    test('asks the public status endpoint without a token', () async {
+      await SessionStorage.save(
+        const AuthSession(accessToken: 'stale-token', role: 'worker'),
+      );
+      String? path;
+      String? authorization;
+      GawaGoApi.setClient(
+        MockClient((request) async {
+          path = request.url.path;
+          authorization = request.headers['authorization'];
+          return http.Response('{"enabled":true}', 200);
+        }),
+      );
+
+      expect(await GawaGoApi.smsEnabled(), isTrue);
+      expect(path, endsWith('/common/sms-status/'));
+      expect(authorization, isNull);
+    });
+
+    test('reads off, an error reply or no connection as off', () async {
+      GawaGoApi.setClient(
+        MockClient((_) async => http.Response('{"enabled":false}', 200)),
+      );
+      expect(await GawaGoApi.smsEnabled(), isFalse);
+
+      GawaGoApi.setClient(
+        MockClient((_) async => http.Response('{"detail":"Oops."}', 500)),
+      );
+      expect(await GawaGoApi.smsEnabled(), isFalse);
+
+      GawaGoApi.setClient(
+        MockClient((_) async => throw http.ClientException('offline')),
+      );
+      expect(await GawaGoApi.smsEnabled(), isFalse);
+    });
+  });
 }
