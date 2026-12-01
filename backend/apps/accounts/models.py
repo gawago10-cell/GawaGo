@@ -254,12 +254,19 @@ class SignupVerificationRequest(models.Model):
 
     @classmethod
     def create_request(cls, user: User, token: str, ttl_minutes: int = 10) -> "SignupVerificationRequest":
-        return cls.objects.create(
+        # One row per account (OneToOne), so a new code replaces the old one.
+        # This used to insert a second row and fail, which made "Send
+        # another code" an error and left an account whose code had expired
+        # unable ever to confirm or sign in (2026-12-01).
+        request_obj, _created = cls.objects.update_or_create(
             user=user,
-            email=user.email,
-            token_hash=make_password(token),
-            expires_at=timezone.now() + timedelta(minutes=ttl_minutes),
+            defaults={
+                "email": user.email,
+                "token_hash": make_password(token),
+                "expires_at": timezone.now() + timedelta(minutes=ttl_minutes),
+            },
         )
+        return request_obj
 
     def verify_token(self, token: str) -> bool:
         if self.is_expired or self.verified_at is not None:

@@ -55,7 +55,7 @@ export default function ForgotPasswordView({
                   <div className="home-login-form-head">
                     <div>
                       <h2>Reset your password</h2>
-                      <p>We will send a reset code to your email, and by text when your number is on file.</p>
+                      <p>We will send a reset code to the email on your account.</p>
                     </div>
                   </div>
                   {error && (
@@ -94,7 +94,7 @@ export default function ForgotPasswordView({
                   <div className="home-login-form-head">
                     <div>
                       <h2>Enter the {OTP_LENGTH}-digit code</h2>
-                      <p>{form.email.includes("@") ? `We sent it to ${form.email} and by text if your number is on file.` : `We texted it to ${form.email || "your number"} and sent it to your email.`}</p>
+                      <p>{form.sentTo ? `We sent it to ${form.sentTo}.` : "We sent it to the email on your account."}</p>
                     </div>
                   </div>
                   {error && (
@@ -182,14 +182,15 @@ export default function ForgotPasswordView({
                 <div className="home-login-form-head text-center">
                   <div>
                     <h2>Password updated</h2>
-                    <p>{notice || "You can now log in with your new password."}</p>
+                    <p>
+                      {form.username
+                        ? <>Sign in as <strong>{form.username}</strong> with your new password.</>
+                        : "You can now sign in with your new password."}
+                    </p>
                   </div>
                   <div className="d-grid gap-2 mt-4">
-                    <button type="button" className="btn btn-primary home-login-submit" onClick={onOpenLogin}>
-                      Back to Login
-                    </button>
-                    <button type="button" className="btn btn-link btn-sm text-decoration-none" onClick={onOpenForgotPassword}>
-                      Send another code
+                    <button type="button" className="btn btn-primary home-login-submit" onClick={() => onOpenLogin(form.username)}>
+                      Sign In
                     </button>
                   </div>
                 </div>

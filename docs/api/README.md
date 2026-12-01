@@ -94,7 +94,7 @@ Response `201` includes `detail`, `user`, and `profile`.
 
 Auth: Public
 
-Legacy endpoint. The current registration flow does not require mobile or web clients to call this endpoint before login.
+Used when `REQUIRE_SIGNUP_EMAIL_CODE=True`: the new account stays inactive until its emailed 6-digit code is entered here. `POST /api/accounts/resend-signup-code/` with `{"email": ...}` sends a new code, which replaces the old one. A code stops working after 5 wrong tries; send another to get a fresh one.
 
 ```json
 {
@@ -139,7 +139,14 @@ Response `200`:
 }
 ```
 
-The token currently expires after 60 minutes.
+The token lasts 7 days (`ACCESS_TOKEN_TTL_MINUTES`, default 10080). It ends sooner on logout, on a password change or reset, and when the account is suspended or deactivated: every request re-checks those.
+
+A failed login says why in `detail`, in one of three ways:
+- no account uses that username or email;
+- wrong password;
+- `"locked_out": true`, after 10 wrong passwords for that account. The account stays locked for 15 minutes, and a password reset lifts the lock.
+
+A 403 with `verification_required` means the account is still waiting for its emailed sign-up code.
 
 ### Logout
 
@@ -252,9 +259,9 @@ The former second identity system (`/api/accounts/me/verification-documents/` an
 
 | Method | Endpoint | Auth | Body | Description |
 | --- | --- | --- | --- | --- |
-| POST | `/api/accounts/forgot-password/` | Public | `{"email":"maria@example.com"}` | Sends reset code if the email exists. |
-| POST | `/api/accounts/verify-reset-token/` | Public | `{"email":"maria@example.com","token":"123456"}` | Checks reset code validity. |
-| POST | `/api/accounts/reset-password/` | Public | `{"email":"maria@example.com","token":"123456","new_password":"new-strong-password"}` | Sets a new password. |
+| POST | `/api/accounts/forgot-password/` | Public | `{"email":"maria@example.com"}` or `{"phone":"0917 123 4567"}` | Emails a reset code. The reply's `sent_to` says where it went; when the reset started from a phone number, the email is shown masked. Returns 404 when no account uses that email or number. |
+| POST | `/api/accounts/verify-reset-token/` | Public | `{"email":"maria@example.com","token":"123456"}` | Checks the reset code. It stops working after 5 wrong tries. |
+| POST | `/api/accounts/reset-password/` | Public | `{"email":"maria@example.com","token":"123456","new_password":"new-strong-password"}` | Sets a new password, lifts any wrong-password lockout, and returns the account's `username`. |
 
 ## Jobs And Applications
 

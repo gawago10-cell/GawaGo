@@ -19,7 +19,9 @@ def _b64url_decode(value: str) -> bytes:
     return base64.urlsafe_b64decode(value + padding)
 
 
-def create_jwt_token(payload: dict, ttl_minutes: int = 60) -> str:
+def create_jwt_token(payload: dict, ttl_minutes: int | None = None) -> str:
+    if ttl_minutes is None:
+        ttl_minutes = int(getattr(settings, "ACCESS_TOKEN_TTL_MINUTES", 60))
     header = {"alg": "HS256", "typ": "JWT"}
     claims = dict(payload)
     now = datetime.now(timezone.utc)

@@ -66,8 +66,14 @@ REST_FRAMEWORK = {
     "DEFAULT_PAGINATION_CLASS": "rest_framework.pagination.PageNumberPagination",
     "PAGE_SIZE": 20,
     "DEFAULT_THROTTLE_RATES": {
-        "login": "10/min",
-        "password_reset": "5/min",
+        # Per IP, and one IP can be a whole room on school Wi-Fi (or every
+        # user behind one proxy), so these sit well above what people signing
+        # in together need. Guessing is stopped per account instead: 10 wrong
+        # passwords lock the account for 15 minutes (accounts/views.py), and
+        # a reset or sign-up code dies after 5 wrong tries (2026-12-01; were
+        # 10/min and 5/min, the latter shared by sign-up confirmation too).
+        "login": os.environ.get("LOGIN_THROTTLE_RATE", "30/min"),
+        "password_reset": os.environ.get("PASSWORD_RESET_THROTTLE_RATE", "20/min"),
         # Per-IP, and behind NAT one IP can be a whole room (a demo where
         # every evaluator signs up at once), so this is set well above any
         # legitimate burst -- it exists to make testing addresses in bulk
@@ -376,6 +382,12 @@ if RUNNING_TESTS:
     # test suite; tests that need SMS turn it on with override_settings.
     SMSGATE_USERNAME = SMSGATE_PASSWORD = ""
 PASSWORD_RESET_TOKEN_TTL_MINUTES = int(os.environ.get("PASSWORD_RESET_TOKEN_TTL_MINUTES", "10"))
+# How long a sign-in lasts. It was a fixed 60 minutes with no refresh, so the
+# mobile app (and the web) signed people out mid-use every hour (2026-12-01).
+# A longer life is safe because every request re-checks the account: logout
+# revokes the token, a password change or reset ends it, and a suspension or
+# deactivation takes effect at once (apps/common/authentication.py).
+ACCESS_TOKEN_TTL_MINUTES = int(os.environ.get("ACCESS_TOKEN_TTL_MINUTES", str(7 * 24 * 60)))
 OPENROUTESERVICE_API_KEY = os.environ.get("OPENROUTESERVICE_API_KEY") or os.environ.get(
     "VITE_OPENROUTESERVICE_API_KEY",
     "",

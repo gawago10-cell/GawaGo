@@ -62,6 +62,15 @@ def mask_phone(e164: str) -> str:
     return f"+63 {e164[3]}•• ••• {e164[-4:]}"
 
 
+def mask_email(email: str) -> str:
+    """"margarette@gmail.com" -> "ma•••@gmail.com", for telling someone who
+    started a reset from a mobile number where the code went."""
+    local, _, domain = str(email or "").partition("@")
+    if not domain:
+        return ""
+    return f"{local[:2]}•••@{domain}"
+
+
 def is_demo_account(user) -> bool:
     return str(getattr(user, "email", "") or "").lower().startswith(DEMO_EMAIL_PREFIX)
 

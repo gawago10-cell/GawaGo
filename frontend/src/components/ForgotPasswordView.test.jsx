@@ -51,8 +51,24 @@ describe("ForgotPasswordView", () => {
     expect(input.getAttribute("type")).toBe("text");
   });
 
-  it("says the code was texted when the reset started from a number", () => {
-    renderView("verify", { form: { email: "0917 123 4567", token: "", newPassword: "", confirmPassword: "" } });
-    expect(screen.getByText("We texted it to 0917 123 4567 and sent it to your email.")).toBeTruthy();
+  it("says where the backend sent the code, not where it might have gone", () => {
+    renderView("verify", {
+      form: { email: "0917 123 4567", token: "", newPassword: "", confirmPassword: "", sentTo: "ma•••@gmail.com" },
+    });
+    // SMS may be off: the old "We texted it to 0917..." was a guess.
+    expect(screen.getByText("We sent it to ma•••@gmail.com.")).toBeTruthy();
+    expect(screen.queryByText(/We texted it/)).toBeNull();
+  });
+
+  it("names the account after a reset and signs in to it", () => {
+    const onOpenLogin = vi.fn();
+    renderView("done", {
+      form: { email: "m@gmail.com", token: "", newPassword: "", confirmPassword: "", username: "margarette" },
+      onOpenLogin,
+    });
+    expect(screen.getByText("margarette")).toBeTruthy();
+    expect(screen.queryByText("Send another code")).toBeNull();
+    screen.getByRole("button", { name: "Sign In" }).click();
+    expect(onOpenLogin).toHaveBeenCalledWith("margarette");
   });
 });

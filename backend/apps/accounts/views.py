@@ -61,7 +61,7 @@ from apps.common.pagination import paginated_response
 from apps.jobs.models import JobApplication, JobPosting
 from apps.notifications.models import Notification
 from apps.notifications.services import create_notification, notify_admins
-from apps.common.sms import text_user
+from apps.common.sms import mask_email, text_user
 from apps.accounts.services import (
     RESET_TOKEN_TTL_MINUTES,
     SIGNUP_TOKEN_TTL_MINUTES,
@@ -404,10 +404,14 @@ class RegisterView(APIView):
 # The "login" throttle scope above is per-IP, so a distributed brute force
 # (many IPs, one target account) was unslowed. This adds a per-account
 # counter on top: 10 wrong passwords for the same identifier locks it out
-# for 15 minutes, using the identical failure response either way so a
-# lockout can't be told apart from an ordinary wrong password (SEC-06).
+# for 15 minutes (SEC-06). The lockout used to answer exactly like a wrong
+# password; since 2026-12-01 it says so ("locked_out"), because the same
+# "Invalid username or password" sent people retrying a correct password,
+# and a password reset now lifts it.
 LOGIN_FAILURE_LIMIT = 10
 LOGIN_LOCKOUT_SECONDS = 15 * 60
+# Wrong tries a sign-up code survives, as MAX_RESET_ATTEMPTS for reset codes.
+MAX_SIGNUP_CODE_ATTEMPTS = 5
 
 
 def _login_failure_cache_key(identifier: str) -> str:
@@ -427,7 +431,20 @@ class LoginView(APIView):
 
         failure_key = _login_failure_cache_key(username)
         if cache.get(failure_key, 0) >= LOGIN_FAILURE_LIMIT:
-            return Response({"detail": "Invalid username or password."}, status=status.HTTP_400_BAD_REQUEST)
+            # Said plainly: "Invalid username or password" here sent people
+            # retrying a password that was right all along. A 400, not a
+            # 429, so the mobile app shows this text rather than its generic
+            # "wait a moment".
+            return Response(
+                {
+                    "detail": (
+                        f"Too many wrong passwords. Wait {LOGIN_LOCKOUT_SECONDS // 60} minutes and try again, "
+                        'or reset your password with "Forgot your password?".'
+                    ),
+                    "locked_out": True,
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
 
         matched_user = (
             User.objects.filter(username__iexact=username).first()
@@ -467,7 +484,16 @@ class LoginView(APIView):
                     status=status.HTTP_403_FORBIDDEN,
                 )
             cache.set(failure_key, cache.get(failure_key, 0) + 1, LOGIN_LOCKOUT_SECONDS)
-            return Response({"detail": "Invalid username or password."}, status=status.HTTP_400_BAD_REQUEST)
+            # Say which part was wrong (2026-12-01): one "Invalid username or
+            # password" for both left people unable to tell a typo in the
+            # password from an account that isn't there at all.
+            if not matched_user:
+                detail = "No GawaGo account uses that username or email. Check the spelling, or sign up for a new account."
+            elif matched_user.check_password(password):
+                detail = "This account can't sign in right now."
+            else:
+                detail = 'Wrong password. Try again, or reset it with "Forgot your password?".'
+            return Response({"detail": detail}, status=status.HTTP_400_BAD_REQUEST)
         cache.delete(failure_key)
         profile = UserProfile.objects.filter(user=user).first()
         if profile and profile.refresh_block_status():
@@ -502,7 +528,19 @@ class VerifySignupView(APIView):
         email = serializer.validated_data["email"].strip().lower()
         token = serializer.validated_data["token"].strip()
         request_obj = SignupVerificationRequest.objects.filter(email=email).select_related("user").first()
-        if not request_obj or not request_obj.verify_token(token):
+        if not request_obj:
+            return Response({"detail": "Invalid or expired verification code."}, status=status.HTTP_400_BAD_REQUEST)
+        # Like a reset code, a sign-up code dies after a few wrong tries, so
+        # the per-IP limit can stay roomy for people confirming together.
+        # Counted per code (a new code has a new hash), with no migration.
+        misses_key = f"accounts:signup_code_misses:{request_obj.pk}:{request_obj.token_hash[-24:]}"
+        if cache.get(misses_key, 0) >= MAX_SIGNUP_CODE_ATTEMPTS:
+            return Response(
+                {"detail": "Too many wrong codes. Tap \"Send another\" for a new code, and use the newest one."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if not request_obj.verify_token(token):
+            cache.set(misses_key, cache.get(misses_key, 0) + 1, SIGNUP_TOKEN_TTL_MINUTES * 60)
             return Response({"detail": "Invalid or expired verification code."}, status=status.HTTP_400_BAD_REQUEST)
         request_obj.verified_at = request_obj.verified_at or timezone.now()
         request_obj.save(update_fields=["verified_at"])
@@ -600,20 +638,25 @@ class ForgotPasswordRequestView(APIView):
         serializer.is_valid(raise_exception=True)
         email = serializer.validated_data["email"]
         phone = serializer.validated_data["phone"]
-        # Same reply whether or not the email or number is registered, so
-        # this endpoint can't be used to find out who has an account.
-        sent = Response(
-            {"detail": "If an account uses that email or mobile number, a reset code has been sent."},
-            status=status.HTTP_200_OK,
-        )
         if email:
             users = list(User.objects.filter(email__iexact=email)[:1])
         else:
             users = accounts_for_phone(phone)
         if not users:
-            return sent
+            # Said plainly (2026-12-01). The old "if an account uses that
+            # email, a code has been sent" moved people on to the code step
+            # for an address with no account, and they waited for an email
+            # that was never going to come.
+            what = "email address" if email else "mobile number"
+            return Response(
+                {
+                    "detail": f"No GawaGo account uses that {what}. Check it for typos, or sign up for a new account.",
+                    "code": "no_account",
+                },
+                status=status.HTTP_404_NOT_FOUND,
+            )
 
-        delivered = False
+        destinations = []
         for user in users:
             reset_request, token = create_password_reset_request(user)
             # The code goes by email and, when SMS is on, by text too; one
@@ -634,15 +677,21 @@ class ForgotPasswordRequestView(APIView):
                 logger.exception("Password reset email to user %s could not be sent.", user.pk)
                 emailed = False
             if emailed or texted:
-                delivered = True
+                # Started from a number, the account's email is only hinted
+                # at: knowing someone's number shouldn't show their address.
+                parts = [(user.email if email else mask_email(user.email))] if emailed else []
+                if texted:
+                    parts.append(f"by text to {texted}")
+                destinations.append(" and ".join(parts))
             else:
                 reset_request.delete()
-        if not delivered:
+        if not destinations:
             return Response(
                 {"detail": "We couldn't send the reset code right now. Try again in a few minutes." + support_sentence("If it keeps failing, email")},
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,
             )
-        return sent
+        sent_to = "; ".join(destinations)
+        return Response({"detail": f"We sent a reset code to {sent_to}.", "sent_to": sent_to}, status=status.HTTP_200_OK)
 
 
 def _reset_request_for(data):
@@ -695,7 +744,15 @@ class ResetPasswordView(APIView):
             profile.save(update_fields=["credentials_updated_at"])
         reset_request.used_at = reset_request.used_at or timezone.now()
         reset_request.save(update_fields=["used_at"])
-        return Response({"detail": "Password reset successful."}, status=status.HTTP_200_OK)
+        # A reset ends a wrong-password lockout: before, the new password
+        # was refused for the rest of the 15 minutes as well.
+        for identifier in (reset_request.user.username, reset_request.user.email):
+            if identifier:
+                cache.delete(_login_failure_cache_key(identifier))
+        return Response(
+            {"detail": "Password reset successful. Sign in with your new password.", "username": reset_request.user.username},
+            status=status.HTTP_200_OK,
+        )
 
 
 class LogoutView(APIView):

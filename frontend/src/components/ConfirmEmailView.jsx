@@ -35,7 +35,7 @@ export default function ConfirmEmailView({ email, sentTo = "", onConfirmed, onOp
     setError("");
     try {
       await resendSignupCode(address.trim());
-      setNotice(`A new code is on its way to ${address.trim()}, and by text if your number is on file.`);
+      setNotice(`A new code is on its way to ${address.trim()}. Use the newest code.`);
     } catch (resendError) {
       setError(resendError.message || "Unable to send another code right now.");
     }

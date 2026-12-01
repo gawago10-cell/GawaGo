@@ -2133,10 +2133,16 @@ class _LoginPanelState extends State<_LoginPanel> {
     }
   }
 
-  void _openForgotPassword() {
-    Navigator.of(
-      context,
-    ).push(MaterialPageRoute(builder: (_) => const ForgotPasswordScreen()));
+  Future<void> _openForgotPassword() async {
+    final username = await Navigator.of(context).push<String>(
+      MaterialPageRoute(builder: (_) => const ForgotPasswordScreen()),
+    );
+    // After a reset, the account's username comes back to be filled in.
+    if (!mounted || username == null || username.isEmpty) return;
+    setState(() {
+      _usernameController.text = username;
+      _passwordController.clear();
+    });
   }
 
   void _showMessage(String message) {
@@ -2339,7 +2345,7 @@ class _ConfirmEmailScreenState extends State<ConfirmEmailScreen> {
       if (mounted) {
         setState(
           () => _notice =
-              'A new code is on its way to ${widget.email}, and by text if your number is on file.',
+              'A new code is on its way to ${widget.email}. Use the newest code.',
         );
       }
     } catch (error) {
@@ -2466,6 +2472,9 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
   final _newPassword = TextEditingController();
   final _confirmPassword = TextEditingController();
   String _code = '';
+  // Where the backend sent the code, and the account's username once reset.
+  String _sentTo = '';
+  String _username = '';
   _ResetStep _step = _ResetStep.email;
   bool _busy = false;
   String? _notice;
@@ -2490,9 +2499,10 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
       _notice = null;
     });
     try {
-      await GawaGoApi.requestPasswordReset(_email.text);
+      final sentTo = await GawaGoApi.requestPasswordReset(_email.text);
       if (!mounted) return;
       setState(() {
+        _sentTo = sentTo;
         _step = _ResetStep.verify;
         _notice = 'Reset code sent.';
       });
@@ -2545,13 +2555,16 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
       _notice = null;
     });
     try {
-      await GawaGoApi.resetPassword(
+      final username = await GawaGoApi.resetPassword(
         email: _email.text,
         token: _code,
         newPassword: _newPassword.text,
       );
       if (!mounted) return;
       setState(() {
+        _username = username;
+        _newPassword.clear();
+        _confirmPassword.clear();
         _step = _ResetStep.done;
         _notice = 'Password reset successful.';
       });
@@ -2629,7 +2642,7 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
       case _ResetStep.email:
         return [
           const Text(
-            'We will send a reset code to your email, and by text when your number is on file.',
+            'We will send a reset code to the email on your account.',
             style: TextStyle(
               color: GawaGoColors.mutedText,
               fontSize: 13,
@@ -2664,9 +2677,10 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
           ),
           const SizedBox(height: 6),
           Text(
-            _email.text.contains('@')
-                ? 'We sent it to ${_email.text.trim()} and by text if your number is on file.'
-                : 'We texted it to ${_email.text.trim().isEmpty ? "your number" : _email.text.trim()} and sent it to your email.',
+            // What the backend reports, not a guess: SMS may be off.
+            _sentTo.isNotEmpty
+                ? 'We sent it to $_sentTo.'
+                : 'We sent it to the email on your account.',
             textAlign: TextAlign.center,
             style: const TextStyle(
               color: GawaGoColors.mutedText,
@@ -2713,9 +2727,11 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
         ];
       case _ResetStep.done:
         return [
-          const Text(
-            'You can now log in with your new password.',
-            style: TextStyle(
+          Text(
+            _username.isNotEmpty
+                ? 'Sign in as $_username with your new password.'
+                : 'You can now sign in with your new password.',
+            style: const TextStyle(
               color: GawaGoColors.mutedText,
               fontSize: 13,
               height: 1.45,
@@ -2723,9 +2739,10 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
             ),
           ),
           const SizedBox(height: 20),
+          // Hands the username back so the login form comes up filled in.
           _PrimaryButton(
-            label: 'Back to Login',
-            onPressed: () => Navigator.of(context).pop(),
+            label: 'Sign In',
+            onPressed: () => Navigator.of(context).pop(_username),
           ),
         ];
     }

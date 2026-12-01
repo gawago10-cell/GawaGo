@@ -68,7 +68,12 @@ export function useGawaGoNavigation({
     setView("home");
   }
 
-  function openLogin() {
+  // Called with the account's username after a password reset, to have it
+  // filled in; buttons that pass their click event leave the form as it is.
+  function openLogin(username) {
+    if (typeof username === "string" && username) {
+      setLoginForm((prev) => ({ ...prev, username, password: "" }));
+    }
     setForgotPasswordStep("email");
     setForgotPasswordNotice("");
     setForgotPasswordError("");

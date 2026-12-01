@@ -17,6 +17,7 @@ from rest_framework.throttling import ScopedRateThrottle
 
 from apps.accounts.models import (
     PasswordResetRequest,
+    SignupVerificationRequest,
     SkillRating,
     UserProfile,
     WorkerPortfolio,
@@ -307,6 +308,43 @@ class PasswordResetFlowTests(TestCase):
             content_type="application/json",
         )
         self.assertEqual(response.status_code, 400)
+
+
+    def login(self, username, password):
+        return self.client.post(reverse("login"), {"username": username, "password": password}, content_type="application/json")
+
+    def test_login_says_which_part_was_wrong(self):
+        missing = self.login("nobody-here", "whatever-pass1")
+        wrong = self.login("Worker1", "not-the-password")
+
+        self.assertEqual(missing.status_code, 400)
+        self.assertIn("No GawaGo account uses that username or email", missing.json()["detail"])
+        self.assertEqual(wrong.status_code, 400)
+        self.assertTrue(wrong.json()["detail"].startswith("Wrong password."))
+        self.assertEqual(self.login("WORKER1@gmail.com", "initial-pass123").status_code, 200)
+
+    def test_a_lockout_says_so_and_a_password_reset_lifts_it(self):
+        from apps.accounts.views import LOGIN_FAILURE_LIMIT, _login_failure_cache_key
+
+        cache.set(_login_failure_cache_key("worker1"), LOGIN_FAILURE_LIMIT, 900)
+        cache.set(_login_failure_cache_key("worker1@gmail.com"), LOGIN_FAILURE_LIMIT, 900)
+        locked = self.login("worker1", "initial-pass123")
+        self.assertEqual(locked.status_code, 400)
+        self.assertTrue(locked.json()["locked_out"])
+        self.assertIn("Wait 15 minutes", locked.json()["detail"])
+
+        _request, token = create_password_reset_request(self.user)
+        with patch("apps.accounts.views.send_password_reset_email"):
+            done = self.client.post(
+                reverse("reset-password"),
+                {"email": "worker1@gmail.com", "token": token, "new_password": "Fresh#Pass2026"},
+                content_type="application/json",
+            )
+        self.assertEqual(done.status_code, 200, done.json())
+        self.assertEqual(done.json()["username"], "worker1")
+        # The new password works at once, by username or by email.
+        self.assertEqual(self.login("worker1", "Fresh#Pass2026").status_code, 200)
+        self.assertEqual(self.login("worker1@gmail.com", "Fresh#Pass2026").status_code, 200)
 
 
 class ProfileUpdateTests(TestCase):
@@ -1174,13 +1212,19 @@ class AccountSecurityRegressionTests(TestCase):
 
         self.assertEqual(response.status_code, 400)
 
-    def test_forgot_password_reply_does_not_reveal_registration(self):
+    def test_forgot_password_says_when_no_account_uses_the_email(self):
+        # The old same-reply-either-way sent people to the code step for an
+        # address with no account, to wait for an email that never came.
         unknown = self.client.post(reverse("forgot-password"), {"email": "nobody@gmail.com"}, format="json")
         cache.clear()
         known = self.client.post(reverse("forgot-password"), {"email": "qa-worker@gmail.com"}, format="json")
 
-        self.assertEqual(unknown.status_code, known.status_code)
-        self.assertEqual(unknown.data, known.data)
+        self.assertEqual(unknown.status_code, 404)
+        self.assertIn("No GawaGo account uses that email address", unknown.data["detail"])
+        self.assertFalse(PasswordResetRequest.objects.filter(email="nobody@gmail.com").exists())
+        self.assertEqual(known.status_code, 200)
+        self.assertEqual(known.data["sent_to"], "qa-worker@gmail.com")
+        self.assertEqual(known.data["detail"], "We sent a reset code to qa-worker@gmail.com.")
 
     def test_reset_code_stops_working_after_five_wrong_guesses(self):
         reset_request, token = create_password_reset_request(self.worker)
@@ -1510,6 +1554,70 @@ class ThirdScanAccountTests(TestCase):
         code = re.search(r"code is: (\d{6})", mail.outbox[-1].body).group(1)
         self.assertEqual(self.client.post(reverse("verify-signup"), {"email": "new@example.com", "token": code}, format="json").status_code, 200)
         self.assertEqual(self.client.post(reverse("login"), {"username": "t3-new", "password": "Signup#2026"}, format="json").status_code, 200)
+
+    @override_settings(REQUIRE_SIGNUP_EMAIL_CODE=True, EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend")
+    def test_send_another_code_replaces_the_old_one(self):
+        # "Didn't get a code? Send another" inserted a second row for a
+        # one-per-account table and failed, so an account whose code had
+        # expired could never be confirmed or signed in (2026-12-01).
+        import re
+
+        self.client.force_authenticate(user=None)
+        payload = {
+            "username": "t3-resend", "email": "resend@example.com", "password": "Signup#2026", "role": "household",
+            "first_name": "Re", "last_name": "Send", "phone": "09170000002", "location_label": "Isabang, Tayabas City",
+            "latitude": "13.9622745", "longitude": "121.5632841",
+        }
+        self.assertEqual(self.client.post(reverse("register"), payload, format="json").status_code, 201)
+        first = re.search(r"code is: (\d{6})", mail.outbox[-1].body).group(1)
+        SignupVerificationRequest.objects.filter(email="resend@example.com").update(expires_at=timezone.now() - timedelta(minutes=1))
+
+        resent = self.client.post(reverse("resend-signup-code"), {"email": "resend@example.com"}, format="json")
+        self.assertEqual(resent.status_code, 200, resent.content)
+        second = re.search(r"code is: (\d{6})", mail.outbox[-1].body).group(1)
+        self.assertEqual(SignupVerificationRequest.objects.filter(email="resend@example.com").count(), 1)
+        if first != second:
+            self.assertEqual(self.client.post(reverse("verify-signup"), {"email": "resend@example.com", "token": first}, format="json").status_code, 400)
+        self.assertEqual(self.client.post(reverse("verify-signup"), {"email": "resend@example.com", "token": second}, format="json").status_code, 200)
+        self.assertEqual(self.client.post(reverse("login"), {"username": "t3-resend", "password": "Signup#2026"}, format="json").status_code, 200)
+
+    @override_settings(REQUIRE_SIGNUP_EMAIL_CODE=True, EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend")
+    def test_a_sign_up_code_dies_after_five_wrong_tries_and_a_new_one_works(self):
+        import re
+
+        cache.clear()
+        self.client.force_authenticate(user=None)
+        payload = {
+            "username": "t3-guess", "email": "guess@example.com", "password": "Signup#2026", "role": "household",
+            "first_name": "Gue", "last_name": "Ss", "phone": "09170000003", "location_label": "Isabang, Tayabas City",
+            "latitude": "13.9622745", "longitude": "121.5632841",
+        }
+        self.assertEqual(self.client.post(reverse("register"), payload, format="json").status_code, 201)
+        code = re.search(r"code is: (\d{6})", mail.outbox[-1].body).group(1)
+        wrong = "000000" if code != "000000" else "111111"
+        verify = lambda token: self.client.post(reverse("verify-signup"), {"email": "guess@example.com", "token": token}, format="json")
+        for _ in range(5):
+            self.assertEqual(verify(wrong).status_code, 400)
+        refused = verify(code)
+        self.assertEqual(refused.status_code, 400)
+        self.assertIn("Too many wrong codes", refused.data["detail"])
+        self.assertFalse(User.objects.get(username="t3-guess").is_active)
+
+        self.assertEqual(self.client.post(reverse("resend-signup-code"), {"email": "guess@example.com"}, format="json").status_code, 200)
+        fresh = re.search(r"code is: (\d{6})", mail.outbox[-1].body).group(1)
+        self.assertEqual(verify(fresh).status_code, 200)
+        self.assertTrue(User.objects.get(username="t3-guess").is_active)
+
+    def test_a_sign_in_lasts_a_week_not_an_hour(self):
+        from apps.common.authentication import decode_jwt_token
+
+        cache.clear()
+        self.client.force_authenticate(user=None)
+        signed_in = self.client.post(reverse("login"), {"username": "t3-home", "password": "x-Pass#2026"}, format="json")
+        self.assertEqual(signed_in.status_code, 200, signed_in.data)
+        claims = decode_jwt_token(signed_in.data["access"])
+        self.assertEqual(claims["exp"] - claims["iat"], settings.ACCESS_TOKEN_TTL_MINUTES * 60)
+        self.assertGreaterEqual(settings.ACCESS_TOKEN_TTL_MINUTES, 7 * 24 * 60)
 
     def test_with_the_setting_off_sign_up_works_as_before(self):
         created = self.client.post(

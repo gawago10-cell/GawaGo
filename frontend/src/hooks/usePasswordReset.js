@@ -37,6 +37,10 @@ export function usePasswordReset({
     setForgotPasswordNotice("");
     try {
       const data = await requestPasswordReset(email);
+      // Where the backend says the code actually went ("you@x.com", or
+      // "ma•••@gmail.com and by text to +63 9•• ••• 4567"); an address with
+      // no account is refused above and never reaches the code step.
+      setForgotPasswordForm((prev) => ({ ...prev, sentTo: data?.sent_to || "" }));
       setForgotPasswordStep("verify");
       setForgotPasswordNotice(data?.detail || "Reset code sent.");
     } catch (error) {
@@ -88,6 +92,14 @@ export function usePasswordReset({
         token: token.trim(),
         newPassword,
       });
+      // The username lets the done step say which account to sign in to and
+      // fill it in on the login form.
+      setForgotPasswordForm((prev) => ({
+        ...prev,
+        username: data?.username || "",
+        newPassword: "",
+        confirmPassword: "",
+      }));
       setForgotPasswordNotice(data?.detail || "Password reset successful.");
       setForgotPasswordStep("done");
     } catch (error) {

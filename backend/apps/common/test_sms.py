@@ -204,14 +204,19 @@ class CodeTextTests(TestCase):
             self.client.post(reverse("forgot-password"), {"email": "bymail@example.com"}, format="json")
         self.assertEqual(len(fake.sent), 1)
 
-    def test_unknown_number_gets_the_same_reply(self):
-        make_user("known", UserProfile.ROLE_WORKER, phone="9171234567")
+    def test_unknown_number_is_told_so_and_a_known_one_hears_where_the_code_went(self):
+        user = make_user("known", UserProfile.ROLE_WORKER, phone="9171234567")
         fake, patch = gateway()
         with patch:
             unknown = self.client.post(reverse("forgot-password"), {"phone": "09180000000"}, format="json")
             cache.clear()
             known = self.client.post(reverse("forgot-password"), {"phone": "09171234567"}, format="json")
-        self.assertEqual((unknown.status_code, unknown.data), (known.status_code, known.data))
+        self.assertEqual(unknown.status_code, 404)
+        self.assertIn("No GawaGo account uses that mobile number", unknown.data["detail"])
+        self.assertEqual(known.status_code, 200)
+        # Started from a number, the email is only hinted at.
+        self.assertEqual(known.data["sent_to"], f"{user.email[:2]}•••@{user.email.split('@')[1]} and by text to +63 9•• ••• 4567")
+        self.assertNotIn(user.email, known.data["detail"])
 
     def test_reset_needs_an_email_or_a_valid_number(self):
         self.assertEqual(self.client.post(reverse("forgot-password"), {}, format="json").status_code, 400)

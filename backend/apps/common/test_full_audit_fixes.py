@@ -87,7 +87,7 @@ class AdminSessionTests(TestCase):
         self.assertEqual(right.status_code, 403)
         self.assertIn("deactivated", right.data["detail"])
         self.assertEqual(wrong.status_code, 400)
-        self.assertEqual(wrong.data["detail"], "Invalid username or password.")
+        self.assertTrue(wrong.data["detail"].startswith("Wrong password."))
 
 
 class ReviewerTests(TestCase):

@@ -40,7 +40,7 @@ describe("ConfirmEmailView", () => {
     render(<ConfirmEmailView email="new@example.com" onConfirmed={() => {}} onOpenLogin={() => {}} />);
     fireEvent.click(screen.getByRole("button", { name: "Didn't get a code? Send another" }));
     expect(
-      await screen.findByText("A new code is on its way to new@example.com, and by text if your number is on file."),
+      await screen.findByText("A new code is on its way to new@example.com. Use the newest code."),
     ).toBeTruthy();
     expect(resendSignupCode).toHaveBeenCalledWith("new@example.com");
   });

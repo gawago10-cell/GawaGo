@@ -143,12 +143,16 @@ class GawaGoApi {
     return value.contains('@') ? {'email': value} : {'phone': value};
   }
 
-  static Future<void> requestPasswordReset(String email) async {
-    await post(
+  /// Where the backend sent the code ("you@x.com", or "ma•••@gmail.com and
+  /// by text to +63 9•• ••• 4567"). An email or number with no account is
+  /// refused with a 404 that says so.
+  static Future<String> requestPasswordReset(String email) async {
+    final data = await post(
       '/accounts/forgot-password/',
       authenticated: false,
       body: resetAccountKey(email),
     );
+    return data['sent_to']?.toString() ?? '';
   }
 
   static Future<void> verifyPasswordResetToken({
@@ -162,12 +166,13 @@ class GawaGoApi {
     );
   }
 
-  static Future<void> resetPassword({
+  /// Returns the account's username, to sign in with afterwards.
+  static Future<String> resetPassword({
     required String email,
     required String token,
     required String newPassword,
   }) async {
-    await post(
+    final data = await post(
       '/accounts/reset-password/',
       authenticated: false,
       body: {
@@ -176,6 +181,7 @@ class GawaGoApi {
         'new_password': newPassword,
       },
     );
+    return data['username']?.toString() ?? '';
   }
 
   /// The sign-up code emailed when the backend holds new accounts until
