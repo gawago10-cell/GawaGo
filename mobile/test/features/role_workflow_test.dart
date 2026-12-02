@@ -104,7 +104,7 @@ void main() {
     expect(find.text('Retry'), findsNothing);
     final jobsList = find
         .ancestor(
-          of: find.widgetWithText(FilledButton, 'Filter'),
+          of: find.text('Filter by Job Type'),
           matching: find.byType(Scrollable),
         )
         .first;
@@ -156,7 +156,7 @@ void main() {
 
     final jobsList = find
         .ancestor(
-          of: find.widgetWithText(FilledButton, 'Filter'),
+          of: find.text('Filter by Job Type'),
           matching: find.byType(Scrollable),
         )
         .first;
@@ -209,7 +209,7 @@ void main() {
     // its horizontal metric strip alive, so several Scrollables are live.
     final jobsList = find
         .ancestor(
-          of: find.widgetWithText(FilledButton, 'Filter'),
+          of: find.text('Filter by Job Type'),
           matching: find.byType(Scrollable),
         )
         .first;
@@ -1260,6 +1260,185 @@ void main() {
     expect(find.textContaining('Welcome'), findsOneWidget);
   });
 
+  testWidgets('worker Find Jobs filters like the web and says what it knows', (
+    tester,
+  ) async {
+    Map<String, dynamic> job(
+      int id,
+      String title,
+      String type,
+      String location, {
+      bool canApply = true,
+      String distanceLabel = '',
+      Map<String, dynamic>? application,
+    }) => {
+      'id': id,
+      'title': title,
+      'household_username': 'maria',
+      'household_name': 'Maria Santos',
+      'household_verification_status': 'verified',
+      'job_type': type,
+      'required_skill': type,
+      'schedule_type': 'Part-Time',
+      'job_start_date': '2026-12-05',
+      'job_end_date': '2026-12-06',
+      'location_label': location,
+      'service_rate': '500.00',
+      'rate_type_label': 'Per Day',
+      'status': 'open',
+      'can_apply': canApply,
+      'distance_label': distanceLabel,
+      'route_points': [],
+      'images': [],
+      'current_worker_application': ?application,
+    };
+    final jobs = [
+      job(51, 'Weekend cleaning', 'Cleaning', 'Isabang, Tayabas City'),
+      job(
+        52,
+        'House job',
+        'House Cleaning',
+        'Calumpang, Barangay Calumpang, Tayabas City',
+        distanceLabel: 'Within 1 km',
+      ),
+      job(
+        53,
+        'Fix the sink',
+        'Plumbing',
+        'Lita, Tayabas City',
+        canApply: false,
+        application: {
+          'id': 9,
+          'job_id': 53,
+          'job_title': 'Fix the sink',
+          'job_type': 'Plumbing',
+          'status': 'pending',
+        },
+      ),
+    ];
+    final jobQueries = <Map<String, String>>[];
+    await SessionStorage.save(
+      const AuthSession(accessToken: 'worker-token', role: 'worker'),
+    );
+    GawaGoApi.setClient(
+      MockClient((request) async {
+        if (request.url.path.endsWith('/jobs/')) {
+          jobQueries.add(request.url.queryParameters);
+          return _json(jobs);
+        }
+        return _workerResponses(request);
+      }),
+    );
+    tester.view.physicalSize = const Size(1200, 4000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(
+      MaterialApp(home: WorkerHomeScreen(onLogout: () {})),
+    );
+    await tester.pumpAndSettle();
+    await _openWorkerPage(tester, 'Find Jobs');
+    await tester.pumpAndSettle();
+
+    // Every job is fetched once; the filters work on the phone, by the
+    // exact type (the server's filter matched part of the name).
+    expect(jobQueries.last.containsKey('job_type'), isFalse);
+    expect(find.text('2'), findsWidgets);
+    expect(find.text('jobs you can apply to'), findsOneWidget);
+    expect(find.text('1 already applied'), findsOneWidget);
+    // The place without "Tayabas City", and the distance even when the
+    // road distance isn't known.
+    expect(find.text('Isabang'), findsOneWidget);
+    expect(find.text('Calumpang, Barangay Calumpang'), findsOneWidget);
+    expect(find.text('· Road distance unavailable'), findsWidgets);
+    expect(find.text('· Within 1 km'), findsOneWidget);
+    expect(find.text('Applied'), findsOneWidget);
+    // No Filter button: Clear, off until something is chosen.
+    expect(find.text('Filter'), findsNothing);
+    final clear = find.widgetWithText(OutlinedButton, 'Clear');
+    expect(tester.widget<OutlinedButton>(clear).onPressed, isNull);
+
+    // "Cleaning" is not in the skill list but a job uses it, so it can be
+    // chosen, and it doesn't bring House Cleaning with it.
+    await tester.tap(find.text('All Types'));
+    await tester.pumpAndSettle();
+    // It comes after the skill list, at the end of the menu, which builds
+    // its items as it scrolls.
+    final cleaningOption = find.text('Cleaning').last;
+    await tester.scrollUntilVisible(
+      find.descendant(
+        of: find.byType(Scrollable).last,
+        matching: find.text('Cleaning'),
+      ),
+      120,
+      scrollable: find.byType(Scrollable).last,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(cleaningOption);
+    await tester.pumpAndSettle();
+    expect(find.text('Weekend cleaning'), findsOneWidget);
+    expect(find.text('House job'), findsNothing);
+    expect(find.text('Fix the sink'), findsNothing);
+
+    // Clear brings every job back.
+    await tester.tap(clear);
+    await tester.pumpAndSettle();
+    expect(find.text('House job'), findsOneWidget);
+    expect(find.text('All Types'), findsOneWidget);
+
+    // The barangay filter works as it is typed.
+    await tester.enterText(
+      find.descendant(
+        of: find.ancestor(
+          of: find.text('e.g. Lita'),
+          matching: find.byType(TextField),
+        ),
+        matching: find.byType(EditableText),
+      ),
+      'lit',
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Fix the sink'), findsOneWidget);
+    expect(find.text('Weekend cleaning'), findsNothing);
+    expect(find.text('0'), findsWidgets);
+  });
+
+  testWidgets('a Dashboard category outside the skill list opens Find Jobs '
+      'filtered to it', (tester) async {
+    await SessionStorage.save(
+      const AuthSession(accessToken: 'worker-token', role: 'worker'),
+    );
+    GawaGoApi.setClient(MockClient(_workerResponses));
+    tester.view.physicalSize = const Size(1200, 4000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(
+      MaterialApp(home: WorkerHomeScreen(onLogout: () {})),
+    );
+    await tester.pumpAndSettle();
+
+    // "Cleaning" isn't in the skill list; its View All used to hand Find
+    // Jobs a type its filter menu didn't have.
+    final card = find
+        .ancestor(of: find.text('Cleaning'), matching: find.byType(Row))
+        .first;
+    await tester.tap(
+      find.descendant(of: card, matching: find.text('View All')),
+    );
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    expect(find.text('Filter by Job Type'), findsOneWidget);
+    expect(find.text('House cleaning'), findsWidgets);
+    expect(
+      tester
+          .widget<OutlinedButton>(find.widgetWithText(OutlinedButton, 'Clear'))
+          .onPressed,
+      isNotNull,
+    );
+  });
+
   testWidgets('household notifications page is laid out as on the web', (
     tester,
   ) async {
@@ -1493,7 +1672,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Open Worker'), findsNothing);
-    expect(find.text('FILTER BY JOB TYPE'), findsOneWidget);
+    expect(find.text('Filter by Job Type'), findsOneWidget);
   });
 
   testWidgets('household bottom navigation does not pop back to the launcher', (

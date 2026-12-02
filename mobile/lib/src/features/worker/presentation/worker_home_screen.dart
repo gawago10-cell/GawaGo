@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:file_selector/file_selector.dart';
@@ -21,7 +22,6 @@ import '../../../shared/widgets/change_password_dialog.dart';
 import '../../../shared/widgets/rejected_submission_note.dart';
 import '../../../shared/widgets/job_image_gallery.dart';
 import '../../../shared/widgets/job_schedule_box.dart';
-import '../../../shared/widgets/list_map_view_toggle.dart';
 import '../../../shared/widgets/location_route_map.dart';
 import '../../../shared/widgets/my_complaints_view.dart';
 import '../../../shared/widgets/notification_badge.dart';
@@ -763,37 +763,16 @@ class _JobMarketOverviewState extends State<_JobMarketOverview> {
   bool _expanded = false;
 
   // Jobs the worker can apply to, so the categories add up to the Open Jobs
-  // tile (and match the web).
+  // tile (and match the web); counted the way Find Jobs filters them, so
+  // View All shows exactly these.
   int _openCount(String skill) => widget.jobs
-      .where(
-        (job) =>
-            job.canApply &&
-            (_normalizeSkill(job.jobType) == _normalizeSkill(skill) ||
-                _normalizeSkill(job.requiredSkill) == _normalizeSkill(skill)),
-      )
+      .where((job) => job.canApply && _jobInCategory(job, skill))
       .length;
-
-  /// The skill catalog, then any service type a job was posted under that
-  /// isn't in it, A to Z, as the web lists them. Those used to be left out,
-  /// so their jobs counted in Open Jobs but had no category.
-  List<String> _categories() {
-    final catalog = gawagoSkills
-        .where((skill) => !isOtherSkillChoice(skill))
-        .toList();
-    final known = catalog.map(_normalizeSkill).toSet();
-    final custom = <String>{};
-    for (final job in widget.jobs) {
-      final type = job.jobType.trim();
-      if (type.isEmpty || isOtherSkillChoice(type)) continue;
-      if (known.add(_normalizeSkill(type))) custom.add(type);
-    }
-    return [...catalog, ...(custom.toList()..sort())];
-  }
 
   @override
   Widget build(BuildContext context) {
     final query = _search.trim().toLowerCase();
-    final visibleSkills = _categories()
+    final visibleSkills = _workerJobCategories(widget.jobs)
         .where((skill) => query.isEmpty || skill.toLowerCase().contains(query))
         .toList();
     final workerSkills = widget.profile.skills.map(_normalizeSkill).toSet();
@@ -1141,7 +1120,7 @@ class _WorkerJobs extends StatefulWidget {
 
 class _WorkerJobsState extends State<_WorkerJobs> {
   late String? _skill = widget.initialSkill;
-  final _location = TextEditingController();
+  final _barangay = TextEditingController();
   late Future<(List<WorkerJob>, WorkerProfile)> _future = _load();
 
   // AI mode swaps the browsable list for recommender-ranked jobs in place,
@@ -1153,16 +1132,12 @@ class _WorkerJobsState extends State<_WorkerJobs> {
   String? _aiError;
   List<RecommendedJob> _aiJobs = const [];
 
-  /// Whether the list on screen was filtered, so an empty one says so
-  /// instead of "There are no household job posts available right now"
-  /// (mobile worker audit, 2026-11-23).
-  bool _filtered = false;
-
   Future<(List<WorkerJob>, WorkerProfile)> _load() async {
-    _filtered =
-        (_skill?.isNotEmpty ?? false) || _location.text.trim().isNotEmpty;
+    // Every listed job once; the type and barangay filters then work on it
+    // as the worker types, as on the web. The server's job_type filter
+    // matched part of a name, so "Cleaning" brought "House Cleaning" too.
     final results = await Future.wait([
-      widget.repository.getJobs(skill: _skill, location: _location.text.trim()),
+      widget.repository.getJobs(),
       widget.repository.getProfile(),
     ]);
     return (results[0] as List<WorkerJob>, results[1] as WorkerProfile);
@@ -1174,20 +1149,53 @@ class _WorkerJobsState extends State<_WorkerJobs> {
     });
   }
 
+  bool get _filtered =>
+      (_skill?.isNotEmpty ?? false) || _barangay.text.trim().isNotEmpty;
+
+  void _clearFilters() {
+    setState(() {
+      _skill = null;
+      _barangay.clear();
+    });
+  }
+
+  /// The web's filteredWorkerVisibleJobs: the chosen type exactly, and a
+  /// barangay containing what was typed.
+  List<WorkerJob> _applyFilters(List<WorkerJob> jobs) {
+    final skill = _skill;
+    final place = _barangay.text.trim().toLowerCase();
+    return jobs.where((job) {
+      if (skill != null && skill.isNotEmpty && !_jobInCategory(job, skill)) {
+        return false;
+      }
+      if (place.isNotEmpty &&
+          !_jobLocationParts(
+            job.locationLabel,
+          ).barangay.toLowerCase().contains(place)) {
+        return false;
+      }
+      return true;
+    }).toList();
+  }
+
   Future<void> _runAiMatching() async {
     setState(() {
       _aiMode = true;
       _aiLoading = true;
       _aiError = null;
     });
+    // The scan shows at least as long as on the web, so it doesn't flash.
+    final minimum = Future<void>.delayed(const Duration(milliseconds: 2400));
     try {
       final matches = await widget.repository.getRecommendedJobs();
+      await minimum;
       if (!mounted) return;
       setState(() {
         _aiJobs = matches;
         _aiLoading = false;
       });
     } catch (error) {
+      await minimum;
       if (!mounted) return;
       setState(() {
         _aiJobs = const [];
@@ -1219,7 +1227,9 @@ class _WorkerJobsState extends State<_WorkerJobs> {
   }
 
   /// Apply straight from the card, so a worker who already knows the job
-  /// does not have to open the detail screen just to reach the button.
+  /// does not have to open the detail screen just to reach the button. A
+  /// tap on a phone is easy to make by mistake, so it asks first, with room
+  /// for a note to the household.
   Future<void> _apply(WorkerJob job) async {
     final note = await showDialog<String>(
       context: context,
@@ -1254,9 +1264,10 @@ class _WorkerJobsState extends State<_WorkerJobs> {
       // AI results, map view and filters the worker was working through.
       widget.onApplied?.call();
       if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('Application sent.')));
+      ScaffoldMessenger.of(context).showSnackBar(
+        // The web's words.
+        const SnackBar(content: Text('Application sent to the household.')),
+      );
       await _refreshAfterApplying(job.id);
     } catch (error) {
       if (!mounted) return;
@@ -1309,7 +1320,7 @@ class _WorkerJobsState extends State<_WorkerJobs> {
 
   @override
   void dispose() {
-    _location.dispose();
+    _barangay.dispose();
     super.dispose();
   }
 
@@ -1327,10 +1338,19 @@ class _WorkerJobsState extends State<_WorkerJobs> {
           );
         }
         if (!snapshot.hasData) return const AppLoadingState();
-        final jobs = snapshot.data!.$1;
-        final workerSkills = snapshot.data!.$2.skills
-            .map(_normalizeSkill)
-            .toSet();
+        final allJobs = snapshot.data!.$1;
+        final profile = snapshot.data!.$2;
+        final workerSkills = profile.skills.map(_normalizeSkill).toSet();
+        final categories = _workerJobCategories(allJobs);
+        // A type no job has any more (from an older Dashboard visit) still
+        // reads in the list rather than leaving it without a choice.
+        final skill = _skill;
+        if (skill != null &&
+            skill.isNotEmpty &&
+            !categories.any((item) => item == skill)) {
+          categories.add(skill);
+        }
+        final jobs = _applyFilters(allJobs);
         final sortedJobs = [...jobs]
           ..sort((first, second) {
             final firstMatches = _jobMatchesWorkerSkills(first, workerSkills);
@@ -1338,7 +1358,7 @@ class _WorkerJobsState extends State<_WorkerJobs> {
             if (firstMatches == secondMatches) return 0;
             return firstMatches ? -1 : 1;
           });
-        final viewToggle = ListMapViewToggle(
+        final viewToggle = _FindJobsViewToggle(
           mapView: _mapView,
           onChanged: (value) => setState(() => _mapView = value),
         );
@@ -1346,25 +1366,19 @@ class _WorkerJobsState extends State<_WorkerJobs> {
         // The map owns drag gestures, so it can't sit inside the scrolling
         // list: Map View fills the screen below the toggle instead.
         if (_mapView && !_aiMode) {
-          final profile = snapshot.data!.$2;
           return Padding(
-            padding: const EdgeInsets.fromLTRB(14, 16, 14, 14),
+            padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                viewToggle,
-                const SizedBox(height: 10),
                 const Text(
                   "Every household with an open job is pinned, near or far. "
                   "Tap a pin to see who's hiring.",
-                  style: TextStyle(
-                    color: GawaGoColors.textMuted,
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                    height: 1.35,
-                  ),
+                  style: _findJobsHintStyle,
                 ),
-                const SizedBox(height: 10),
+                const SizedBox(height: 12),
+                Align(alignment: Alignment.centerLeft, child: viewToggle),
+                const SizedBox(height: 8),
                 Expanded(
                   child: WorkerJobsMap(
                     jobs: sortedJobs,
@@ -1382,127 +1396,124 @@ class _WorkerJobsState extends State<_WorkerJobs> {
           );
         }
 
+        final showAiResults = _aiMode && !_aiLoading;
         return RefreshIndicator(
           onRefresh: () async => _refreshCurrentMode(),
           child: ListView(
-            padding: const EdgeInsets.fromLTRB(14, 16, 14, 28),
+            // The web's 12 px page padding; the bottom leaves room for the
+            // chat button.
+            padding: const EdgeInsets.fromLTRB(12, 12, 12, 96),
             children: [
-              _WorkerAiHero(
-                // Applied and held-from jobs stay listed but aren't open to them.
-                openJobCount: jobs.where((job) => job.canApply).length,
-                aiMode: _aiMode,
-                loading: _aiLoading,
-                onFindForMe: _runAiMatching,
-                onBackToBrowsing: _exitAiMatching,
-              ),
+              if (showAiResults)
+                _AiResultsBar(count: _aiJobs.length, onBack: _exitAiMatching)
+              else
+                _WorkerAiHero(
+                  // Applied and held-from jobs stay listed, but only the ones
+                  // the worker can still apply to count as open to them.
+                  openJobCount: jobs.where((job) => job.canApply).length,
+                  appliedCount: jobs
+                      .where((job) => job.application?.status == 'pending')
+                      .length,
+                  loading: _aiLoading,
+                  skills: profile.skills,
+                  onFindForMe: _runAiMatching,
+                ),
               const SizedBox(height: 16),
               if (!_aiMode) ...[
                 _WorkerJobsFilterCard(
+                  categories: categories,
                   skill: _skill,
-                  location: _location,
+                  barangay: _barangay,
+                  canClear: _filtered,
                   onSkillChanged: (value) => setState(() => _skill = value),
-                  onFilter: _filter,
+                  onBarangayChanged: () => setState(() {}),
+                  onClear: _clearFilters,
                 ),
                 const SizedBox(height: 16),
-                viewToggle,
-                const SizedBox(height: 12),
                 const Text(
                   'Green labels match your skills. Neutral labels are other '
                   'available jobs.',
-                  style: TextStyle(
-                    color: GawaGoColors.textMuted,
-                    fontSize: 13.5,
-                    fontWeight: FontWeight.w600,
-                    height: 1.35,
-                  ),
+                  style: _findJobsHintStyle,
                 ),
-                const SizedBox(height: 14),
+                const SizedBox(height: 12),
+                Align(alignment: Alignment.centerLeft, child: viewToggle),
+                const SizedBox(height: 8),
               ],
-              if (_aiMode) ...[
-                if (_aiLoading)
-                  const Padding(
-                    padding: EdgeInsets.symmetric(vertical: 40),
-                    child: Center(child: CircularProgressIndicator()),
-                  )
-                else ...[
-                  const Text(
-                    'Ranked for you by skill match and distance. Higher score '
-                    '= better fit.',
-                    style: TextStyle(
-                      color: GawaGoColors.textMuted,
-                      fontSize: 13.5,
-                      fontWeight: FontWeight.w600,
-                      height: 1.35,
+              if (showAiResults) ...[
+                const Text(
+                  'Ranked for you by skill match and distance. Higher score '
+                  '= better fit.',
+                  style: _findJobsHintStyle,
+                ),
+                const SizedBox(height: 8),
+                if (_aiError != null)
+                  Container(
+                    margin: const EdgeInsets.only(bottom: 8),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 8,
+                    ),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFFFF3CD),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: const Color(0xFFFFE69C)),
+                    ),
+                    child: Text(
+                      _aiError!,
+                      style: const TextStyle(
+                        color: Color(0xFF664D03),
+                        fontSize: 14,
+                        height: 1.5,
+                      ),
                     ),
                   ),
-                  const SizedBox(height: 14),
-                  if (_aiError != null)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 14),
-                      child: Text(
-                        _aiError!,
-                        style: const TextStyle(
-                          color: Color(0xFF9A6B1C),
-                          fontSize: 13,
-                        ),
+                if (_aiJobs.isEmpty)
+                  const _FindJobsEmptyCard(
+                    message:
+                        'No job that fits your skills is within the distance '
+                        'its household set. Each household chooses how far '
+                        'away its workers can be. Jobs farther off still show '
+                        'when you go back to browsing, and you can apply to '
+                        'them there.',
+                  )
+                else
+                  for (final (index, match) in _aiJobs.indexed) ...[
+                    if (index > 0) const SizedBox(height: 16),
+                    _AvailableJobCard(
+                      job: match.job,
+                      matchesSkills: match.exactSkillMatch,
+                      matchPercent: match.matchPercent,
+                      breakdown: AiMatchBreakdown(
+                        skillContribution: match.skillContribution,
+                        proximityContribution: match.proximityContribution,
+                        skillSimilarity: match.skillSimilarity,
+                        distanceKm: match.distanceKm,
+                        exactSkillMatch: match.exactSkillMatch,
                       ),
+                      onViewDetails: () => _openJob(match.job),
+                      onApply: () => _apply(match.job),
                     ),
-                  if (_aiJobs.isEmpty)
-                    const AppEmptyState(
-                      message:
-                          'No job that fits your skills is within the distance '
-                          'its household set. Each household chooses how far '
-                          'away its workers can be. Jobs farther off still '
-                          'show when you go back to browsing, and you can '
-                          'apply to them there.',
-                    )
-                  else
-                    ..._aiJobs.map(
-                      (match) => Padding(
-                        padding: const EdgeInsets.only(bottom: 16),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            AiMatchBreakdown(
-                              skillContribution: match.skillContribution,
-                              proximityContribution:
-                                  match.proximityContribution,
-                              skillSimilarity: match.skillSimilarity,
-                              distanceKm: match.distanceKm,
-                              exactSkillMatch: match.exactSkillMatch,
-                            ),
-                            const SizedBox(height: 8),
-                            _AvailableJobCard(
-                              job: match.job,
-                              matchesSkills: match.exactSkillMatch,
-                              matchPercent: match.matchPercent,
-                              onViewDetails: () => _openJob(match.job),
-                              onApply: () => _apply(match.job),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                ],
-              ] else if (sortedJobs.isEmpty)
-                AppEmptyState(
-                  message: _filtered
-                      ? 'No jobs match these filters. Try another job type '
-                            'or barangay.'
-                      : 'There are no household job posts available right now.',
-                )
-              else
-                ...sortedJobs.map(
-                  (job) => Padding(
-                    padding: const EdgeInsets.only(bottom: 16),
-                    child: _AvailableJobCard(
+                  ],
+              ] else if (!_aiMode) ...[
+                if (sortedJobs.isEmpty)
+                  _FindJobsEmptyCard(
+                    message: _filtered
+                        ? 'No jobs match these filters. Try another job type '
+                              'or barangay.'
+                        : 'There are no household job posts available right '
+                              'now.',
+                  )
+                else
+                  for (final (index, job) in sortedJobs.indexed) ...[
+                    if (index > 0) const SizedBox(height: 16),
+                    _AvailableJobCard(
                       job: job,
                       matchesSkills: _jobMatchesWorkerSkills(job, workerSkills),
                       onViewDetails: () => _openJob(job),
                       onApply: () => _apply(job),
                     ),
-                  ),
-                ),
+                  ],
+              ],
             ],
           ),
         );
@@ -1511,227 +1522,711 @@ class _WorkerJobsState extends State<_WorkerJobs> {
   }
 }
 
-/// The "Let AI find your next job" panel at the top of Find Jobs. In AI
-/// mode it collapses to the way back to browsing.
+const _findJobsHintStyle = TextStyle(
+  color: GawaGoColors.inkMuted,
+  fontSize: 14,
+  height: 1.5,
+  fontWeight: FontWeight.w600,
+);
+
+/// The kind of work a job is, as the web names it (serviceType): the
+/// required skill, or the job type when that's empty.
+String _jobServiceType(WorkerJob job) => job.requiredSkill.trim().isNotEmpty
+    ? job.requiredSkill.trim()
+    : job.jobType.trim();
+
+/// Whether [job] belongs under the [category] the worker picked.
+bool _jobInCategory(WorkerJob job, String category) =>
+    _normalizeSkill(_jobServiceType(job)) == _normalizeSkill(category);
+
+/// The skill catalog, then any kind of work a job was posted under that
+/// isn't in it, A to Z: the web's job types for the Dashboard and the Find
+/// Jobs filter. Jobs of those other kinds used to have no category, so
+/// their filter couldn't be chosen.
+List<String> _workerJobCategories(List<WorkerJob> jobs) {
+  final catalog = gawagoSkills
+      .where((skill) => !isOtherSkillChoice(skill))
+      .toList();
+  final known = catalog.map(_normalizeSkill).toSet();
+  final custom = <String>{};
+  for (final job in jobs) {
+    final type = _jobServiceType(job);
+    if (type.isEmpty || isOtherSkillChoice(type)) continue;
+    if (known.add(_normalizeSkill(type))) custom.add(type);
+  }
+  return [...catalog, ...(custom.toList()..sort())];
+}
+
+/// A saved place split like the web's parseLocationLabel: the Tayabas
+/// barangay, and the rest without the city, province or country.
+({String barangay, String street}) _jobLocationParts(String label) {
+  final parts = label
+      .split(',')
+      .map((part) => part.trim())
+      .where((part) => part.isNotEmpty)
+      .toList();
+  String bare(String part) =>
+      part.replaceFirst(RegExp(r'^barangay\s+', caseSensitive: false), '');
+  final index = parts.indexWhere(
+    (part) => gawagoBarangays.any(
+      (barangay) => barangay.toLowerCase() == bare(part).toLowerCase(),
+    ),
+  );
+  if (index < 0) {
+    return (
+      barangay: parts.isEmpty ? '' : parts.first,
+      street: parts.skip(1).join(', '),
+    );
+  }
+  final barangay = gawagoBarangays.firstWhere(
+    (item) => item.toLowerCase() == bare(parts[index]).toLowerCase(),
+  );
+  final notStreet = RegExp(
+    r'^(tayabas|tayabas city|quezon|qz|philippines)$',
+    caseSensitive: false,
+  );
+  final street = [
+    for (var i = 0; i < parts.length; i++)
+      if (i != index && !notStreet.hasMatch(parts[i])) parts[i],
+  ].join(', ');
+  return (barangay: barangay, street: street);
+}
+
+/// "Isabang" or "Isabang, Purok 2", as the web's job card writes it.
+String _jobCardLocation(String label) {
+  final parts = _jobLocationParts(label);
+  final text = [
+    parts.barangay,
+    parts.street,
+  ].where((part) => part.isNotEmpty).join(', ');
+  return text.isEmpty ? 'Location not set' : text;
+}
+
+/// The web's .worker-ai-hero: dark green with two faint circles, the
+/// "Find Jobs for Me" button, and while the AI works, the worker's skills
+/// drifting over a status line.
 class _WorkerAiHero extends StatelessWidget {
   const _WorkerAiHero({
     required this.openJobCount,
-    required this.aiMode,
+    required this.appliedCount,
     required this.loading,
+    required this.skills,
     required this.onFindForMe,
-    required this.onBackToBrowsing,
   });
 
   final int openJobCount;
-  final bool aiMode;
+  final int appliedCount;
   final bool loading;
+  final List<String> skills;
   final VoidCallback onFindForMe;
-  final VoidCallback onBackToBrowsing;
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.fromLTRB(20, 20, 20, 22),
-      decoration: BoxDecoration(
-        color: GawaGoColors.cardGreen,
-        borderRadius: BorderRadius.circular(14),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Expanded(
-                child: Text(
-                  'FIND JOBS',
-                  style: TextStyle(
-                    color: GawaGoColors.mutedText,
-                    fontSize: 12,
-                    fontWeight: FontWeight.w900,
-                    letterSpacing: 1.4,
-                  ),
-                ),
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(16),
+      child: DecoratedBox(
+        decoration: const BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [Color(0xFF1A2415), Color(0xFF29341F)],
+          ),
+        ),
+        child: Stack(
+          children: [
+            Positioned(right: -60, top: -80, child: _heroCircle(220, 0.05)),
+            Positioned(left: 76, bottom: -60, child: _heroCircle(120, 0.04)),
+            Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: 25.6,
+                vertical: 24,
               ),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.end,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    '$openJobCount',
-                    style: const TextStyle(
-                      fontFamily: GawaGoColors.fontHeading,
-                      color: Colors.white,
-                      fontSize: 26,
-                      fontWeight: FontWeight.w700,
-                      height: 1,
+                  const Text(
+                    'FIND JOBS',
+                    style: TextStyle(
+                      fontSize: 12.48,
+                      height: 1.5,
+                      fontWeight: FontWeight.w600,
+                      letterSpacing: 0.5,
+                      color: GawaGoColors.primary,
                     ),
                   ),
-                  Text(
-                    openJobCount == 1
-                        ? 'job you can apply to'
-                        : 'jobs you can apply to',
-                    style: const TextStyle(
+                  const SizedBox(height: 6),
+                  Semantics(
+                    header: true,
+                    child: Text(
+                      'Let AI find your next job',
+                      style: gawagoHeading(
+                        fontSize: 24.8,
+                        height: 1.2,
+                        color: GawaGoColors.cream,
+                      ).copyWith(letterSpacing: -0.248),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  const Text(
+                    'We match open jobs near you to your skills, so you spend '
+                    'less time scrolling and more time earning.',
+                    style: TextStyle(
+                      fontSize: 14.4,
+                      height: 1.5,
                       color: GawaGoColors.mutedText,
-                      fontSize: 11,
                     ),
                   ),
+                  const SizedBox(height: 20),
+                  // The count sits under the words at phone width, its lines
+                  // right-aligned to each other, as on the web.
+                  IntrinsicWidth(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        Text(
+                          '$openJobCount',
+                          style: const TextStyle(
+                            fontFamily: GawaGoColors.fontHeading,
+                            fontSize: 38.4,
+                            height: 1,
+                            fontWeight: FontWeight.w700,
+                            color: GawaGoColors.cream,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          openJobCount == 1
+                              ? 'job you can apply to'
+                              : 'jobs you can apply to',
+                          style: const TextStyle(
+                            fontSize: 12.16,
+                            height: 1.5,
+                            color: GawaGoColors.primary,
+                          ),
+                        ),
+                        if (appliedCount > 0)
+                          Text(
+                            '$appliedCount already applied',
+                            style: const TextStyle(
+                              fontSize: 12.16,
+                              height: 1.5,
+                              color: GawaGoColors.mutedText,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 24),
+                  if (loading)
+                    _WorkerAiScan(skills: skills)
+                  else
+                    Wrap(
+                      spacing: 14,
+                      runSpacing: 14,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        FilledButton(
+                          onPressed: onFindForMe,
+                          style: FilledButton.styleFrom(
+                            backgroundColor: GawaGoColors.primary,
+                            foregroundColor: GawaGoColors.onPrimary,
+                            minimumSize: const Size(0, 49.6),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 21.6,
+                            ),
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            visualDensity: VisualDensity.standard,
+                            elevation: 4,
+                            shadowColor: const Color(0x40000000),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            textStyle: const TextStyle(
+                              fontFamily: GawaGoColors.fontBody,
+                              fontSize: 14.72,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          child: const Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              // The web's sparkle.
+                              Icon(
+                                Icons.auto_awesome,
+                                size: 18,
+                                color: Color(0xFFF2B53A),
+                              ),
+                              SizedBox(width: 8),
+                              Text('Find Jobs for Me'),
+                            ],
+                          ),
+                        ),
+                        const Text(
+                          'or browse manually below',
+                          style: TextStyle(
+                            fontSize: 13.6,
+                            height: 1.5,
+                            color: GawaGoColors.mutedText,
+                          ),
+                        ),
+                      ],
+                    ),
                 ],
               ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          const Text(
-            'Let AI find your next job',
-            style: TextStyle(
-              fontFamily: GawaGoColors.fontHeading,
-              color: Colors.white,
-              fontSize: 24,
-              fontWeight: FontWeight.w700,
-              letterSpacing: 0,
-              height: 1.2,
-            ),
-          ),
-          const SizedBox(height: 10),
-          const Text(
-            'We match open jobs near you to your skills, so you spend less '
-            'time scrolling and more time earning.',
-            style: TextStyle(
-              color: GawaGoColors.mutedText,
-              fontSize: 14,
-              height: 1.4,
-            ),
-          ),
-          const SizedBox(height: 18),
-          if (aiMode)
-            Align(
-              alignment: Alignment.centerLeft,
-              child: OutlinedButton.icon(
-                onPressed: loading ? null : onBackToBrowsing,
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: Colors.white,
-                  side: const BorderSide(color: GawaGoColors.mutedText),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 18,
-                    vertical: 14,
-                  ),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                ),
-                icon: const Icon(Icons.arrow_back, size: 18),
-                label: const Text('Back to Browsing'),
-              ),
-            )
-          else ...[
-            Align(
-              alignment: Alignment.centerLeft,
-              child: FilledButton.icon(
-                onPressed: loading ? null : onFindForMe,
-                style: FilledButton.styleFrom(
-                  backgroundColor: GawaGoColors.primary,
-                  foregroundColor: GawaGoColors.onPrimary,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 20,
-                    vertical: 16,
-                  ),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  textStyle: const TextStyle(
-                    fontFamily: GawaGoColors.fontBody,
-                    fontSize: 15,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: 0,
-                  ),
-                ),
-                icon: const Text('*', style: TextStyle(fontSize: 15)),
-                label: const Text('Find Jobs for Me'),
-              ),
-            ),
-            const SizedBox(height: 12),
-            const Text(
-              'or browse manually below',
-              style: TextStyle(color: GawaGoColors.mutedText, fontSize: 13.5),
             ),
           ],
+        ),
+      ),
+    );
+  }
+
+  static Widget _heroCircle(double size, double alpha) => Container(
+    width: size,
+    height: size,
+    decoration: BoxDecoration(
+      shape: BoxShape.circle,
+      color: Colors.white.withValues(alpha: alpha),
+    ),
+  );
+}
+
+/// While the AI ranks jobs: the worker's skills drift about a 170 px stage
+/// and the status line steps through the web's three phases.
+class _WorkerAiScan extends StatefulWidget {
+  const _WorkerAiScan({required this.skills});
+
+  final List<String> skills;
+
+  @override
+  State<_WorkerAiScan> createState() => _WorkerAiScanState();
+}
+
+class _WorkerAiScanState extends State<_WorkerAiScan> {
+  static const _phases = [
+    'Scanning open jobs near you…',
+    'Comparing your skills to job requirements…',
+    'Ranking by relevance and distance…',
+  ];
+  final _random = math.Random();
+  late final List<String> _labels = widget.skills
+      .where((skill) => skill.trim().isNotEmpty)
+      .take(6)
+      .toList();
+  late List<({double left, double top, double rotate})> _tags = [
+    for (final _ in (_labels.isEmpty ? ['Matching your profile'] : _labels))
+      (
+        left: _random.nextDouble() * 70 + 5,
+        top: _random.nextDouble() * 55 + 10,
+        rotate: _random.nextDouble() * 24 - 12,
+      ),
+  ];
+  int _phase = 0;
+  Timer? _phaseTimer;
+  Timer? _jitterTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    _phaseTimer = Timer.periodic(const Duration(milliseconds: 900), (_) {
+      if (mounted) setState(() => _phase = (_phase + 1) % _phases.length);
+    });
+    _jitterTimer = Timer.periodic(const Duration(milliseconds: 420), (_) {
+      if (!mounted) return;
+      setState(() {
+        _tags = [
+          for (final tag in _tags)
+            (
+              left: (tag.left + _random.nextDouble() * 18 - 9).clamp(2, 88),
+              top: (tag.top + _random.nextDouble() * 14 - 7).clamp(2, 78),
+              rotate: _random.nextDouble() * 22 - 11,
+            ),
+        ];
+      });
+    });
+  }
+
+  @override
+  void dispose() {
+    _phaseTimer?.cancel();
+    _jitterTimer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final labels = _labels.isEmpty ? ['Matching your profile'] : _labels;
+    return Semantics(
+      liveRegion: true,
+      label: _phases[_phase],
+      excludeSemantics: true,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SizedBox(
+            height: 170,
+            child: LayoutBuilder(
+              builder: (context, constraints) => Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  for (var i = 0; i < labels.length; i++)
+                    AnimatedPositioned(
+                      duration: const Duration(milliseconds: 400),
+                      curve: Curves.easeInOut,
+                      left: constraints.maxWidth * _tags[i].left / 100 * 0.7,
+                      top: 170 * _tags[i].top / 100,
+                      child: AnimatedRotation(
+                        duration: const Duration(milliseconds: 400),
+                        turns: _tags[i].rotate / 360,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 8,
+                          ),
+                          decoration: BoxDecoration(
+                            color: Colors.white.withValues(alpha: 0.1),
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(
+                              color: Colors.white.withValues(alpha: 0.28),
+                            ),
+                          ),
+                          child: Text(
+                            labels[i],
+                            style: const TextStyle(
+                              fontSize: 13.12,
+                              fontWeight: FontWeight.w600,
+                              color: Color(0xFFEAFFF0),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            _phases[_phase],
+            textAlign: TextAlign.center,
+            style: const TextStyle(
+              fontSize: 13.6,
+              height: 1.5,
+              color: GawaGoColors.mutedText,
+            ),
+          ),
         ],
       ),
     );
   }
 }
 
-class _WorkerJobsFilterCard extends StatelessWidget {
-  const _WorkerJobsFilterCard({
-    required this.skill,
-    required this.location,
-    required this.onSkillChanged,
-    required this.onFilter,
-  });
+/// AI results: "AI Recommended Jobs" with the count, and the way back.
+class _AiResultsBar extends StatelessWidget {
+  const _AiResultsBar({required this.count, required this.onBack});
 
-  final String? skill;
-  final TextEditingController location;
-  final ValueChanged<String?> onSkillChanged;
-  final VoidCallback onFilter;
+  final int count;
+  final VoidCallback onBack;
 
   @override
   Widget build(BuildContext context) {
+    return Wrap(
+      spacing: 8,
+      runSpacing: 8,
+      alignment: WrapAlignment.spaceBetween,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        Semantics(
+          header: true,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                'AI Recommended Jobs',
+                style: gawagoHeading(fontSize: 20, height: 1.2),
+              ),
+              const SizedBox(width: 8),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 4,
+                ),
+                decoration: BoxDecoration(
+                  color: GawaGoColors.leafTint,
+                  borderRadius: BorderRadius.circular(999),
+                  border: Border.all(color: const Color(0x739EBF5E)),
+                ),
+                child: Text(
+                  '$count',
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: GawaGoColors.leafText,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        OutlinedButton(
+          onPressed: onBack,
+          style: OutlinedButton.styleFrom(
+            foregroundColor: GawaGoColors.ink,
+            side: const BorderSide(color: GawaGoColors.lineStrong),
+            minimumSize: const Size(0, 31),
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            visualDensity: VisualDensity.standard,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(10),
+            ),
+            textStyle: const TextStyle(
+              fontFamily: GawaGoColors.fontBody,
+              fontSize: 14,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          child: const Text('Back to Browsing'),
+        ),
+      ],
+    );
+  }
+}
+
+/// The web's .jobs-filter-panel: Filter by Job Type and Barangay apply as
+/// they change, and Clear resets them (there is no Filter button).
+class _WorkerJobsFilterCard extends StatelessWidget {
+  const _WorkerJobsFilterCard({
+    required this.categories,
+    required this.skill,
+    required this.barangay,
+    required this.canClear,
+    required this.onSkillChanged,
+    required this.onBarangayChanged,
+    required this.onClear,
+  });
+
+  final List<String> categories;
+  final String? skill;
+  final TextEditingController barangay;
+  final bool canClear;
+  final ValueChanged<String?> onSkillChanged;
+  final VoidCallback onBarangayChanged;
+  final VoidCallback onClear;
+
+  static const _labelStyle = TextStyle(
+    fontFamily: GawaGoColors.fontHeading,
+    fontSize: 16,
+    height: 1.5,
+    fontWeight: FontWeight.w700,
+    color: GawaGoColors.ink,
+  );
+
+  static const _fieldText = TextStyle(
+    fontFamily: GawaGoColors.fontBody,
+    fontSize: 16,
+    height: 1.5,
+    leadingDistribution: TextLeadingDistribution.even,
+    color: GawaGoColors.ink,
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    final box = BoxDecoration(
+      color: GawaGoColors.input,
+      borderRadius: BorderRadius.circular(10),
+      border: Border.all(color: GawaGoColors.inputBorder),
+    );
     return Container(
-      padding: const EdgeInsets.fromLTRB(18, 18, 18, 20),
+      padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: GawaGoColors.surface,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: GawaGoColors.border, width: 1.2),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: GawaGoColors.line),
+        boxShadow: _workerStatShadow,
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const _FieldLabel('Filter by Job Type'),
-          const SizedBox(height: 8),
-          DropdownButtonFormField<String>(
-            isExpanded: true,
-            initialValue: skill,
-            decoration: _filterFieldDecoration(hintText: 'All Types'),
-            items: [
-              const DropdownMenuItem(value: null, child: Text('All Types')),
-              ...gawagoSkills
-                  .where((item) => !isOtherSkillChoice(item))
-                  .map(
-                    (item) => DropdownMenuItem(value: item, child: Text(item)),
+          const Text('Filter by Job Type', style: _labelStyle),
+          const SizedBox(height: 4),
+          Container(
+            height: 38,
+            padding: const EdgeInsets.only(left: 12, right: 6),
+            decoration: box,
+            child: DropdownButtonHideUnderline(
+              child: DropdownButton<String?>(
+                // Keyed by the choice so Clear resets what it shows.
+                key: ValueKey(skill),
+                value: skill,
+                isExpanded: true,
+                isDense: true,
+                menuMaxHeight: 360,
+                borderRadius: BorderRadius.circular(10),
+                dropdownColor: GawaGoColors.surface,
+                icon: const Icon(
+                  Icons.arrow_drop_down,
+                  color: GawaGoColors.inkMuted,
+                ),
+                style: _fieldText,
+                items: [
+                  const DropdownMenuItem<String?>(
+                    value: null,
+                    child: Text('All Types'),
                   ),
-            ],
-            onChanged: onSkillChanged,
-          ),
-          const SizedBox(height: 16),
-          const _FieldLabel('Barangay'),
-          const SizedBox(height: 8),
-          TextField(
-            controller: location,
-            onSubmitted: (_) => onFilter(),
-            decoration: _filterFieldDecoration(hintText: 'e.g. Lita'),
-          ),
-          const SizedBox(height: 18),
-          SizedBox(
-            height: 48,
-            child: FilledButton(
-              onPressed: onFilter,
-              style: FilledButton.styleFrom(
-                backgroundColor: GawaGoColors.primary,
-                foregroundColor: GawaGoColors.onPrimary,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                textStyle: const TextStyle(
-                  fontFamily: GawaGoColors.fontBody,
-                  fontSize: 16,
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: 0,
-                ),
+                  for (final item in categories)
+                    DropdownMenuItem<String?>(value: item, child: Text(item)),
+                ],
+                onChanged: onSkillChanged,
               ),
-              child: const Text('Filter'),
             ),
           ),
+          const SizedBox(height: 9),
+          const Text('Barangay', style: _labelStyle),
+          const SizedBox(height: 4),
+          Container(
+            height: 38,
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            alignment: Alignment.centerLeft,
+            decoration: box,
+            child: TextField(
+              controller: barangay,
+              onChanged: (_) => onBarangayChanged(),
+              textInputAction: TextInputAction.search,
+              style: _fieldText,
+              // Every border, fill and padding off, or the app theme's input
+              // style draws a second box inside this one.
+              decoration: InputDecoration(
+                isCollapsed: true,
+                filled: false,
+                contentPadding: EdgeInsets.zero,
+                border: InputBorder.none,
+                enabledBorder: InputBorder.none,
+                focusedBorder: InputBorder.none,
+                hintText: 'e.g. Lita',
+                hintStyle: _fieldText.copyWith(color: GawaGoColors.textFaint),
+              ),
+            ),
+          ),
+          const SizedBox(height: 8),
+          OutlinedButton(
+            onPressed: canClear ? onClear : null,
+            style: ButtonStyle(
+              foregroundColor: WidgetStateProperty.resolveWith(
+                (states) => states.contains(WidgetState.disabled)
+                    ? GawaGoColors.ink.withValues(alpha: 0.55)
+                    : GawaGoColors.ink,
+              ),
+              side: const WidgetStatePropertyAll(
+                BorderSide(color: GawaGoColors.lineStrong),
+              ),
+              minimumSize: const WidgetStatePropertyAll(Size.fromHeight(38)),
+              padding: const WidgetStatePropertyAll(
+                EdgeInsets.symmetric(horizontal: 12),
+              ),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              visualDensity: VisualDensity.standard,
+              shape: WidgetStatePropertyAll(
+                RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+              ),
+              textStyle: const WidgetStatePropertyAll(
+                TextStyle(
+                  fontFamily: GawaGoColors.fontBody,
+                  fontSize: 16,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+            child: const Text('Clear'),
+          ),
         ],
+      ),
+    );
+  }
+}
+
+/// The web's small List View / Map View switch.
+class _FindJobsViewToggle extends StatelessWidget {
+  const _FindJobsViewToggle({required this.mapView, required this.onChanged});
+
+  final bool mapView;
+  final ValueChanged<bool> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    Widget button(String label, bool map) {
+      final active = mapView == map;
+      return Semantics(
+        button: true,
+        selected: active,
+        child: Material(
+          color: active ? GawaGoColors.primary : Colors.transparent,
+          borderRadius: BorderRadius.circular(9),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(9),
+            onTap: () => onChanged(map),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+              child: Text(
+                label,
+                style: TextStyle(
+                  fontSize: 13.6,
+                  height: 1.5,
+                  fontWeight: FontWeight.w700,
+                  color: active
+                      ? GawaGoColors.onPrimary
+                      : GawaGoColors.inkMuted,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Container(
+      padding: const EdgeInsets.all(4),
+      decoration: BoxDecoration(
+        color: GawaGoColors.surface,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: GawaGoColors.line),
+        boxShadow: _workerStatShadow,
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          button('List View', false),
+          const SizedBox(width: 4),
+          button('Map View', true),
+        ],
+      ),
+    );
+  }
+}
+
+/// An empty list: the web's centred muted note in a card.
+class _FindJobsEmptyCard extends StatelessWidget {
+  const _FindJobsEmptyCard({required this.message});
+
+  final String message;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(24),
+      decoration: BoxDecoration(
+        color: GawaGoColors.surface,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: GawaGoColors.line),
+        boxShadow: _workerStatShadow,
+      ),
+      child: Text(
+        message,
+        textAlign: TextAlign.center,
+        style: const TextStyle(
+          fontSize: 16,
+          height: 1.5,
+          color: GawaGoColors.inkMuted,
+        ),
       ),
     );
   }
@@ -1780,9 +2275,10 @@ class _FieldLabel extends StatelessWidget {
   }
 }
 
-/// A job on the worker's Find Jobs list. A dark household panel identifies
-/// who posted it, then the white body carries the facts a worker scans
-/// before deciding: rate, where, when, how far, and what kind of work.
+/// A job on the worker's Find Jobs list, part for part the web's
+/// .worker-jobcard: a dark household panel (verified, the skill pill, the
+/// monogram and name), then the title and rate, where, when and how far,
+/// the chips, and View Details / Apply Now.
 class _AvailableJobCard extends StatelessWidget {
   const _AvailableJobCard({
     required this.job,
@@ -1790,6 +2286,7 @@ class _AvailableJobCard extends StatelessWidget {
     required this.onViewDetails,
     required this.onApply,
     this.matchPercent,
+    this.breakdown,
   });
 
   final WorkerJob job;
@@ -1801,132 +2298,111 @@ class _AvailableJobCard extends StatelessWidget {
   /// matches/does-not-match label.
   final int? matchPercent;
 
+  /// The AI match explanation, under the date line as on the web.
+  final Widget? breakdown;
+
   @override
   Widget build(BuildContext context) {
-    final title = job.title.isNotEmpty ? job.title : job.jobType;
+    final title = job.title.isNotEmpty ? job.title : _jobServiceType(job);
     final householdName = job.householdName.isNotEmpty
         ? job.householdName
         : job.householdUsername;
+    final serviceType = _jobServiceType(job);
+    final unavailable =
+        !job.canApply &&
+        job.applyBlockedReason.isEmpty &&
+        job.application == null;
     return Container(
       decoration: BoxDecoration(
         color: GawaGoColors.surface,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: GawaGoColors.border),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: GawaGoColors.line),
         boxShadow: const [
           BoxShadow(
-            color: Color(0x14000000),
-            blurRadius: 10,
-            offset: Offset(0, 4),
+            color: Color(0x1F1F2A19),
+            blurRadius: 21.7,
+            offset: Offset(0, 10),
           ),
         ],
       ),
-      clipBehavior: Clip.antiAlias,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          _JobCardHouseholdPanel(
-            householdName: householdName,
-            verified:
-                job.householdVerificationStatus.trim().toLowerCase() ==
-                'verified',
-            matchesSkills: matchesSkills,
-            matchPercent: matchPercent,
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(18, 16, 18, 18),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Expanded(
-                      child: Text(
-                        title.isEmpty ? 'Untitled job' : title,
-                        style: const TextStyle(
-                          fontFamily: GawaGoColors.fontHeading,
-                          color: GawaGoColors.ink,
-                          fontSize: 19,
-                          fontWeight: FontWeight.w700,
-                          letterSpacing: 0,
-                          height: 1.2,
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(17),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _JobCardHouseholdPanel(
+              householdName: householdName,
+              verified:
+                  job.householdVerificationStatus.trim().toLowerCase() ==
+                  'verified',
+              matchesSkills: matchesSkills,
+              matchPercent: matchPercent,
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(18.4, 16, 18.4, 18.4),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: Text(
+                          title.isEmpty ? 'Untitled job' : title,
+                          style: gawagoHeading(
+                            fontSize: 19.2,
+                            height: 1.25,
+                          ).copyWith(letterSpacing: -0.192),
                         ),
                       ),
-                    ),
-                    const SizedBox(width: 10),
-                    _JobCardRate(
-                      serviceRate: job.serviceRate,
-                      rateTypeLabel: job.rateTypeLabel,
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  job.locationLabel.isEmpty
-                      ? 'Location not set'
-                      : job.locationLabel,
-                  style: const TextStyle(
-                    color: GawaGoColors.textMuted,
-                    fontSize: 14.5,
-                    height: 1.35,
+                      const SizedBox(width: 12),
+                      _JobCardRate(
+                        serviceRate: job.serviceRate,
+                        rateTypeLabel: job.rateTypeLabel,
+                      ),
+                    ],
                   ),
-                ),
-                const SizedBox(height: 10),
-                _JobCardWhenRow(job: job),
-                const SizedBox(height: 12),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    if (job.jobType.isNotEmpty)
-                      _JobCardChip(
-                        label: job.jobType,
-                        highlight: matchesSkills,
-                      ),
-                    if (job.scheduleType.isNotEmpty)
-                      _JobCardChip(label: job.scheduleType),
-                    // A job needing several workers says how many are
-                    // still wanted.
-                    if (job.workerSlots > 1)
-                      _JobCardChip(
-                        label:
-                            '${(job.workerSlots - job.hiredCount).clamp(0, job.workerSlots)} '
-                            'of ${job.workerSlots} spots open',
-                      ),
-                  ],
-                ),
-                if (job.applyBlockedReason.isNotEmpty) ...[
+                  const SizedBox(height: 3.2),
+                  Text(
+                    _jobCardLocation(job.locationLabel),
+                    style: const TextStyle(
+                      color: GawaGoColors.inkMuted,
+                      fontSize: 15.2,
+                      height: 1.5,
+                    ),
+                  ),
+                  const SizedBox(height: 9.6),
+                  _JobCardWhenRow(job: job),
+                  ?breakdown,
                   const SizedBox(height: 12),
-                  ApplyBlockedNote(
-                    lead: job.applyBlockedTitle,
-                    reason: job.applyBlockedReason,
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      if (serviceType.isNotEmpty)
+                        _JobCardChip(
+                          label: serviceType,
+                          highlight: matchesSkills,
+                        ),
+                      if (job.scheduleType.isNotEmpty)
+                        _JobCardChip(label: job.scheduleType),
+                      // A job needing several workers says how many are
+                      // still wanted.
+                      if (job.workerSlots > 1)
+                        _JobCardChip(
+                          label:
+                              '${(job.workerSlots - job.hiredCount).clamp(0, job.workerSlots)} '
+                              'of ${job.workerSlots} spots open',
+                        ),
+                    ],
                   ),
-                ],
-                const SizedBox(height: 16),
-                Row(
-                  children: [
-                    Expanded(
-                      child: SizedBox(
-                        height: 48,
+                  const SizedBox(height: 16),
+                  Row(
+                    children: [
+                      Expanded(
                         child: OutlinedButton(
                           onPressed: onViewDetails,
-                          style: OutlinedButton.styleFrom(
-                            foregroundColor: GawaGoColors.ink,
-                            backgroundColor: Colors.transparent,
-                            side: const BorderSide(
-                              color: GawaGoColors.lineStrong,
-                              width: 1.5,
-                            ),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(10),
-                            ),
-                            textStyle: const TextStyle(
-                              fontFamily: GawaGoColors.fontBody,
-                              fontSize: 15,
-                              fontWeight: FontWeight.w800,
-                              letterSpacing: 0,
-                            ),
-                          ),
+                          style: _jobCardButtonStyle(filled: false),
                           child: const Text(
                             'View Details',
                             maxLines: 1,
@@ -1934,26 +2410,11 @@ class _AvailableJobCard extends StatelessWidget {
                           ),
                         ),
                       ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: SizedBox(
-                        height: 48,
+                      const SizedBox(width: 9.6),
+                      Expanded(
                         child: FilledButton(
                           onPressed: job.canApply ? onApply : null,
-                          style: FilledButton.styleFrom(
-                            backgroundColor: GawaGoColors.primary,
-                            foregroundColor: GawaGoColors.onPrimary,
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(10),
-                            ),
-                            textStyle: const TextStyle(
-                              fontFamily: GawaGoColors.fontBody,
-                              fontSize: 15,
-                              fontWeight: FontWeight.w800,
-                              letterSpacing: 0,
-                            ),
-                          ),
+                          style: _jobCardButtonStyle(filled: true),
                           child: Text(
                             applyButtonLabel(
                               canApply: job.canApply,
@@ -1964,16 +2425,73 @@ class _AvailableJobCard extends StatelessWidget {
                           ),
                         ),
                       ),
+                    ],
+                  ),
+                  if (job.applyBlockedReason.isNotEmpty) ...[
+                    const SizedBox(height: 12),
+                    ApplyBlockedNote(
+                      lead: job.applyBlockedTitle,
+                      reason: job.applyBlockedReason,
+                    ),
+                  ] else if (unavailable) ...[
+                    const SizedBox(height: 10),
+                    const Text(
+                      'Applications are unavailable for this job right now.',
+                      style: TextStyle(
+                        color: GawaGoColors.inkMuted,
+                        fontSize: 13.6,
+                        height: 1.5,
+                      ),
                     ),
                   ],
-                ),
-              ],
+                ],
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
+}
+
+/// The card's 48 px buttons: an outline View Details and a green Apply
+/// Now, faded when it can't be pressed.
+ButtonStyle _jobCardButtonStyle({required bool filled}) {
+  final ink = filled ? GawaGoColors.onPrimary : GawaGoColors.ink;
+  return ButtonStyle(
+    backgroundColor: WidgetStateProperty.resolveWith(
+      (states) => !filled
+          ? Colors.transparent
+          : states.contains(WidgetState.disabled)
+          ? GawaGoColors.primary.withValues(alpha: 0.55)
+          : GawaGoColors.primary,
+    ),
+    foregroundColor: WidgetStateProperty.resolveWith(
+      (states) => states.contains(WidgetState.disabled)
+          ? ink.withValues(alpha: 0.6)
+          : ink,
+    ),
+    side: WidgetStatePropertyAll(
+      BorderSide(
+        color: filled ? GawaGoColors.primary : GawaGoColors.lineStrong,
+      ),
+    ),
+    minimumSize: const WidgetStatePropertyAll(Size.fromHeight(48)),
+    padding: const WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 8)),
+    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+    visualDensity: VisualDensity.standard,
+    elevation: const WidgetStatePropertyAll(0),
+    shape: WidgetStatePropertyAll(
+      RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+    ),
+    textStyle: const WidgetStatePropertyAll(
+      TextStyle(
+        fontFamily: GawaGoColors.fontBody,
+        fontSize: 15.68,
+        fontWeight: FontWeight.w800,
+      ),
+    ),
+  );
 }
 
 /// The dark panel at the top of a job card: who posted, whether they are
@@ -1994,75 +2512,66 @@ class _JobCardHouseholdPanel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      color: GawaGoColors.deepGreen,
-      padding: const EdgeInsets.fromLTRB(16, 14, 16, 22),
+      color: const Color(0xFF1A2415),
+      padding: const EdgeInsets.fromLTRB(16, 11.2, 16, 12.8),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              if (verified) ...[
+                const Text(
+                  '✓ Verified',
+                  style: TextStyle(
+                    color: GawaGoColors.primary,
+                    fontSize: 13.6,
+                    height: 1.5,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                const SizedBox(width: 8),
+              ],
+              // On the right, as on the web; it shrinks instead of
+              // overflowing the row at phone widths (F-07).
               Expanded(
-                child: verified
-                    ? Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: const [
-                          Icon(
-                            Icons.check,
-                            size: 15,
-                            color: GawaGoColors.primaryLight,
-                          ),
-                          SizedBox(width: 4),
-                          Text(
-                            'Verified',
-                            style: TextStyle(
-                              color: GawaGoColors.primaryLight,
-                              fontSize: 13.5,
-                              fontWeight: FontWeight.w900,
-                              letterSpacing: 0,
-                            ),
-                          ),
-                        ],
-                      )
-                    : const SizedBox.shrink(),
-              ),
-              const SizedBox(width: 8),
-              // Flexible so the pill shrinks instead of overflowing the row
-              // at phone widths once the household name/verified badge
-              // claims its share (F-07).
-              Flexible(
-                child: matchPercent != null
-                    ? _JobCardMatchPill(
-                        label: '$matchPercent% match',
-                        filled: true,
-                      )
-                    : _JobCardMatchPill(
-                        label: matchesSkills ? 'Matches Skills' : 'Other Job',
-                        filled: matchesSkills,
-                      ),
+                child: Align(
+                  alignment: Alignment.centerRight,
+                  child: matchPercent != null
+                      ? _JobCardMatchPill(
+                          label: '$matchPercent% match',
+                          filled: true,
+                        )
+                      : _JobCardMatchPill(
+                          label: matchesSkills ? 'Matches Skills' : 'Other Job',
+                          filled: matchesSkills,
+                        ),
+                ),
               ),
             ],
           ),
-          const SizedBox(height: 10),
           Text(
             _householdInitials(householdName),
             textAlign: TextAlign.center,
             style: const TextStyle(
               fontFamily: GawaGoColors.fontHeading,
-              color: Colors.white,
-              fontSize: 42,
-              fontWeight: FontWeight.w700,
-              letterSpacing: 1,
+              color: GawaGoColors.cream,
+              fontSize: 30.4,
+              fontWeight: FontWeight.w900,
+              letterSpacing: 1.52,
               height: 1.1,
             ),
           ),
-          const SizedBox(height: 2),
           Text(
             householdName.isEmpty ? 'Household' : householdName,
             textAlign: TextAlign.center,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: const TextStyle(color: GawaGoColors.mutedText, fontSize: 14),
+            style: const TextStyle(
+              color: GawaGoColors.mutedText,
+              fontSize: 14.4,
+              height: 1.5,
+            ),
           ),
         ],
       ),
@@ -2081,25 +2590,21 @@ class _JobCardMatchPill extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+      padding: const EdgeInsets.symmetric(horizontal: 14.4, vertical: 6.4),
       decoration: BoxDecoration(
         color: filled ? GawaGoColors.primary : Colors.transparent,
         borderRadius: BorderRadius.circular(999),
-        border: filled
-            ? null
-            : Border.all(color: Colors.white.withValues(alpha: 0.45)),
+        border: filled ? null : Border.all(color: const Color(0x59F5F1E6)),
       ),
       child: Text(
         label,
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
         style: TextStyle(
-          color: filled
-              ? GawaGoColors.onPrimary
-              : Colors.white.withValues(alpha: 0.9),
-          fontSize: 12.5,
-          fontWeight: FontWeight.w800,
-          letterSpacing: 0,
+          color: filled ? GawaGoColors.onPrimary : GawaGoColors.mutedText,
+          fontSize: 12.8,
+          height: 1.5,
+          fontWeight: FontWeight.w700,
         ),
       ),
     );
@@ -2123,28 +2628,29 @@ class _JobCardRate extends StatelessWidget {
             text: 'PHP ${serviceRate.toStringAsFixed(2)}',
             style: const TextStyle(
               color: GawaGoColors.leafDeep,
-              fontSize: 16.5,
-              fontWeight: FontWeight.w900,
+              fontSize: 16.8,
+              height: 1.5,
+              fontWeight: FontWeight.w800,
             ),
           ),
           TextSpan(
             text: ' / ${rateUnit(rateTypeLabel)}',
-            style: TextStyle(
-              color: GawaGoColors.ink,
-              fontSize: 14,
-              fontWeight: FontWeight.w600,
+            style: const TextStyle(
+              color: GawaGoColors.inkMuted,
+              fontSize: 14.4,
+              height: 1.5,
             ),
           ),
         ],
       ),
       textAlign: TextAlign.right,
-      style: const TextStyle(letterSpacing: 0),
     );
   }
 }
 
-/// When the job is, and how far it is. Distance carries its own colour so it
-/// reads as the one number a worker compares across cards.
+/// When the job is, then how far: the distance moves to its own line when
+/// both don't fit, as on the web, and says so when the road distance isn't
+/// known (it used to be left out).
 class _JobCardWhenRow extends StatelessWidget {
   const _JobCardWhenRow({required this.job});
 
@@ -2153,42 +2659,37 @@ class _JobCardWhenRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final when = _jobCardWhenLabel(job);
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
+    final distance = job.distanceLabel.isNotEmpty
+        ? job.distanceLabel
+        : job.distanceKm != null
+        ? _distanceLabel(job.distanceKm)
+        : 'Road distance unavailable';
+    const text = TextStyle(
+      color: GawaGoColors.ink,
+      fontSize: 14.72,
+      height: 1.5,
+    );
+    return Wrap(
+      spacing: 6.4,
+      crossAxisAlignment: WrapCrossAlignment.center,
       children: [
-        const Padding(
-          padding: EdgeInsets.only(top: 1),
-          child: Icon(
-            Icons.calendar_today_outlined,
-            size: 15,
-            color: GawaGoColors.textFaint,
-          ),
-        ),
-        const SizedBox(width: 7),
-        Expanded(
-          child: Text.rich(
-            TextSpan(
-              children: [
-                TextSpan(
-                  text: when,
-                  style: const TextStyle(
-                    color: GawaGoColors.text,
-                    fontSize: 14,
-                  ),
-                ),
-                if (job.distanceKm != null)
-                  TextSpan(
-                    text:
-                        '  · ${job.distanceLabel.isNotEmpty ? job.distanceLabel : '${job.distanceKm!.toStringAsFixed(1)} km away'}',
-                    style: const TextStyle(
-                      color: GawaGoColors.leafDeep,
-                      fontSize: 14,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-              ],
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(
+              Icons.calendar_today_outlined,
+              size: 15,
+              color: GawaGoColors.inkMuted,
             ),
-            style: const TextStyle(letterSpacing: 0, height: 1.35),
+            const SizedBox(width: 6.4),
+            Flexible(child: Text(when, style: text)),
+          ],
+        ),
+        Text(
+          '· $distance',
+          style: text.copyWith(
+            color: GawaGoColors.leafDeep,
+            fontWeight: FontWeight.w700,
           ),
         ),
       ],
@@ -2205,23 +2706,20 @@ class _JobCardChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+      padding: const EdgeInsets.symmetric(horizontal: 13.6, vertical: 5.6),
       decoration: BoxDecoration(
-        color: highlight ? GawaGoColors.leafTint : Colors.white,
+        color: highlight ? const Color(0x1F9EBF5E) : Colors.transparent,
         borderRadius: BorderRadius.circular(999),
         border: Border.all(
-          color: highlight
-              ? GawaGoColors.primary.withValues(alpha: 0.55)
-              : GawaGoColors.border,
+          color: highlight ? const Color(0x739EBF5E) : GawaGoColors.lineStrong,
         ),
       ),
       child: Text(
         label,
         style: TextStyle(
-          color: highlight ? GawaGoColors.leafDeep : GawaGoColors.text,
-          fontSize: 13.5,
-          fontWeight: FontWeight.w600,
-          letterSpacing: 0,
+          color: highlight ? GawaGoColors.leafText : GawaGoColors.inkMuted,
+          fontSize: 14.08,
+          height: 1.5,
         ),
       ),
     );
