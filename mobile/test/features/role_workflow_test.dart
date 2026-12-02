@@ -357,7 +357,12 @@ void main() {
     // scroll position doesn't hold them all.
     // Reviews has its own menu entry now: only a review notification reached
     // it before (mobile worker audit, 2026-11-23).
-    for (final label in ['My Profile', 'Reviews & Feedback', 'Verified']) {
+    for (final label in [
+      'My Profile',
+      'Reviews & Feedback',
+      'Verified',
+      'Notifications',
+    ]) {
       final item = find.descendant(of: drawer, matching: find.text(label));
       await tester.scrollUntilVisible(
         item,
@@ -369,6 +374,21 @@ void main() {
       expect(item, findsOneWidget);
     }
     expect(find.text('Get Verified'), findsNothing);
+    // Notifications is the last item, under ACCOUNT after Verified.
+    expect(
+      tester
+          .getTopLeft(
+            find.descendant(of: drawer, matching: find.text('Notifications')),
+          )
+          .dy,
+      greaterThan(
+        tester
+            .getTopLeft(
+              find.descendant(of: drawer, matching: find.text('Verified')),
+            )
+            .dy,
+      ),
+    );
     // Chat is the floating button, as on the web, not a menu page.
     expect(
       find.descendant(of: drawer, matching: find.text('Messages')),

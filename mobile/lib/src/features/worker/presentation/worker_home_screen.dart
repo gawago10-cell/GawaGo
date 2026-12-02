@@ -83,7 +83,6 @@ class _WorkerHomeScreenState extends State<WorkerHomeScreen>
     _WorkerPage.applications,
     _WorkerPage.myJobs,
     _WorkerPage.myReports,
-    _WorkerPage.notifications,
   ];
 
   // Reviews & Feedback had no menu entry: only a review notification reached
@@ -92,6 +91,8 @@ class _WorkerHomeScreenState extends State<WorkerHomeScreen>
     _WorkerPage.profile,
     _WorkerPage.reviews,
     _WorkerPage.verification,
+    // Under ACCOUNT, after Verified, as on the web.
+    _WorkerPage.notifications,
   ];
 
   WorkerRepository get _repository => widget.repository;

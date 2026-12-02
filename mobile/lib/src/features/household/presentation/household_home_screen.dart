@@ -89,10 +89,14 @@ class _HouseholdHomeScreenState extends State<HouseholdHomeScreen>
     _Page.postJob,
     _Page.jobs,
     _Page.myReports,
-    _Page.notifications,
   ];
 
-  static const _accountPages = [_Page.profile, _Page.verification];
+  // Notifications sits under ACCOUNT, after Verified, as on the web.
+  static const _accountPages = [
+    _Page.profile,
+    _Page.verification,
+    _Page.notifications,
+  ];
 
   HouseholdRepository get _repository => widget.repository;
   final _notificationKey = GlobalKey<_NotificationsState>();
