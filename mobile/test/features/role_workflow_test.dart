@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:gawago_mobile/src/core/api/gawago_api.dart';
@@ -747,8 +748,9 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('PHP 7000.00'), findsOneWidget);
+    // The web's note under Estimated Spend.
     expect(
-      find.text('Estimated Spend (1 hourly job not counted)'),
+      find.text('At the agreed rates; 1 hourly job not counted'),
       findsOneWidget,
     );
     expect(find.text('5.0'), findsOneWidget);
@@ -788,21 +790,24 @@ void main() {
       find.textContaining('+63 9248273643', findRichText: true),
       findsOneWidget,
     );
-    expect(find.text('Save Changes'), findsOneWidget);
+    // Locked until Edit Profile, as on the web.
     expect(
-      find.text('Current password (needed to change your email)'),
-      findsNothing,
+      find.text('Press Edit Profile to change these details.'),
+      findsOneWidget,
     );
-
-    await tester.enterText(
-      find.widgetWithText(TextField, 'juan@example.com'),
-      'juan.new@example.com',
-    );
+    expect(find.text('Save Changes'), findsNothing);
+    final emailField = find.widgetWithText(TextField, 'juan@example.com');
+    expect(tester.widget<TextField>(emailField).enabled, isFalse);
+    await tester.ensureVisible(find.text('Edit Profile'));
+    await tester.tap(find.text('Edit Profile'));
     await tester.pump();
-    final passwordLabel = find.text(
-      'Current password (needed to change your email)',
-    );
-    expect(passwordLabel, findsOneWidget);
+    expect(find.text('Save Changes'), findsOneWidget);
+    expect(find.text('Cancel'), findsOneWidget);
+    expect(find.text('Needed to change your email.'), findsNothing);
+
+    await tester.enterText(emailField, 'juan.new@example.com');
+    await tester.pump();
+    expect(find.text('Needed to change your email.'), findsOneWidget);
 
     // Without the password nothing is sent.
     await tester.ensureVisible(find.text('Save Changes'));
@@ -829,6 +834,11 @@ void main() {
     expect(patches.single['email'], 'juan.new@example.com');
     expect(patches.single['current_password'], 'Secret123');
     expect(patches.single['phone'], '9248273643');
+    // No map pin is sent from here, as on the web.
+    expect(patches.single.containsKey('latitude'), isFalse);
+    // Saved: locked again with the web's green line.
+    expect(find.text('Profile saved.'), findsOneWidget);
+    expect(find.text('Edit Profile'), findsOneWidget);
   });
 
   testWidgets('household reviews: only ones written, named by worker and '
@@ -911,11 +921,13 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // My Jobs: the automatic 3.5 no longer hides Rate Worker.
+    // My Jobs: the automatic 3.5 no longer hides the Rate button, worded
+    // "Rate now" as on the web.
     await _openDashboardPage(tester, 'My Jobs');
     await tester.pumpAndSettle();
-    expect(find.textContaining('given because the job wasn'), findsOneWidget);
-    expect(find.text('Rate Worker'), findsOneWidget);
+    expect(find.text('AUTOMATIC RATING'), findsOneWidget);
+    expect(find.textContaining('Given automatically because'), findsOneWidget);
+    expect(find.text('Rate now'), findsOneWidget);
 
     await _openDashboardPage(tester, 'My Profile');
     for (var i = 0; i < 6; i++) {
@@ -925,19 +937,23 @@ void main() {
     for (var i = 0; i < 4; i++) {
       await tester.pump(const Duration(milliseconds: 300));
     }
-    // The latest written review, named by the worker and the job.
-    expect(find.text('Maria Santos'), findsOneWidget);
+    // The job the automatic 3.5 stands in for waits for a real rating.
+    expect(find.text('Waiting for your rating'), findsOneWidget);
+    expect(find.textContaining('An automatic 3.5 stands in'), findsOneWidget);
+    // The two latest written reviews, named by the worker and the job.
     expect(find.text('For Window washing'), findsOneWidget);
+    expect(find.text('For Deep clean'), findsOneWidget);
     expect(find.text('Juan Cruz'), findsNothing);
     expect(find.text('Nov 3, 2026'), findsOneWidget);
+    // The automatic one isn't listed as written.
+    expect(find.text('For Laundry'), findsNothing);
 
     await tester.tap(find.text('View All').last);
     for (var i = 0; i < 6; i++) {
       await tester.pump(const Duration(milliseconds: 300));
     }
     expect(find.text('For Window washing'), findsWidgets);
-    expect(find.text('For Deep clean'), findsOneWidget);
-    // The automatic one isn't listed as written.
+    expect(find.text('For Deep clean'), findsWidgets);
     expect(find.text('For Laundry'), findsNothing);
   });
 
@@ -985,7 +1001,232 @@ void main() {
     expect(find.text('No worker was hired'), findsWidgets);
   });
 
-  testWidgets('household notification tools remain available when empty', (
+  testWidgets('household My Jobs cards and tabs work as on the web', (
+    tester,
+  ) async {
+    var jobs = <Map<String, dynamic>>[
+      {
+        'id': 41,
+        'household_username': 'maria',
+        'title': 'Aircon cleaning',
+        'job_type': 'Cleaning',
+        'location_label': 'Isabang, Tayabas City',
+        'service_rate': '500.00',
+        'rate_type': 'daily',
+        'status': 'completed',
+        'can_review': true,
+        'job_start_date': '2026-11-30',
+        'job_end_date': '2026-12-01',
+        'applications': [
+          {
+            'id': 7,
+            'worker_id': 70,
+            'worker_username': 'cora',
+            'worker_name': 'Cora Santos',
+            'status': 'completed',
+            'household_can_review': true,
+            'worker_verification_status': 'verified',
+            'worker_rating_label': 'No ratings yet',
+            'worker_rating_count': 0,
+            'worker_skills': ['Cleaning'],
+          },
+        ],
+        'images': [],
+      },
+      {
+        'id': 42,
+        'household_username': 'maria',
+        'title': 'Move furniture',
+        'job_type': 'Moving',
+        'location_label': 'Isabang, Tayabas City',
+        'service_rate': '500.00',
+        'status': 'cancelled',
+        'cancel_reason': 'Plans changed.',
+        'job_start_date': '2026-12-06',
+        'job_end_date': '2026-12-06',
+        'applications': [],
+        'images': [],
+      },
+    ];
+    await SessionStorage.save(
+      const AuthSession(accessToken: 'household-token', role: 'household'),
+    );
+    GawaGoApi.setClient(
+      MockClient((request) async {
+        final path = request.url.path;
+        if (path.endsWith('/jobs/')) return _json(jobs);
+        if (path.endsWith('/reviews/')) return _json([]);
+        return _householdDashboardResponses(request);
+      }),
+    );
+    tester.view.physicalSize = const Size(1200, 2400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(
+      MaterialApp(home: HouseholdHomeScreen(onLogout: () {})),
+    );
+    await tester.pumpAndSettle();
+    await _openDashboardPage(tester, 'My Jobs');
+    await tester.pumpAndSettle();
+
+    // The unrated job: worker row, Rate Worker and File a Complaint.
+    expect(find.text('New · 0 reviews'), findsOneWidget);
+    expect(find.text('Rate Worker'), findsOneWidget);
+    // The cancelled job with no applicants has no complaint link.
+    expect(find.text('No worker was hired'), findsOneWidget);
+    expect(
+      find.text(
+        'Job was cancelled before a worker was hired. Your reason: '
+        '“Plans changed.”',
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('File a Complaint'), findsOneWidget);
+
+    await tester.tap(find.text('File a Complaint'));
+    await tester.pumpAndSettle();
+    expect(find.text('File a Complaint'), findsWidgets);
+    await tester.tap(find.byIcon(Icons.close).last);
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Rate Worker'));
+    await tester.pumpAndSettle();
+    expect(find.text('How was your experience?'), findsOneWidget);
+    await tester.tap(find.byIcon(Icons.close).last);
+    await tester.pumpAndSettle();
+
+    // Each tab shows its own jobs.
+    await tester.tap(find.text('Cancelled').first);
+    await tester.pumpAndSettle();
+    expect(find.text('Aircon cleaning'), findsNothing);
+    expect(find.text('Move furniture'), findsOneWidget);
+
+    // With nothing finished, the web's note links to the Dashboard.
+    jobs = [];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: HouseholdHomeScreen(key: UniqueKey(), onLogout: () {}),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await _openDashboardPage(tester, 'My Jobs');
+    await tester.pumpAndSettle();
+    expect(find.textContaining('No finished jobs yet.'), findsOneWidget);
+    expect(find.text('All Jobs'), findsNothing);
+    final link = tester.widget<RichText>(
+      find.byWidgetPredicate(
+        (widget) =>
+            widget is RichText &&
+            widget.text.toPlainText().startsWith('No finished jobs yet.'),
+      ),
+    );
+    TextSpan? dashboard;
+    link.text.visitChildren((span) {
+      if (span is TextSpan && span.text == 'Dashboard') {
+        dashboard = span;
+        return false;
+      }
+      return true;
+    });
+    (dashboard!.recognizer! as TapGestureRecognizer).onTap!();
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Welcome'), findsOneWidget);
+  });
+
+  testWidgets('household Get Verified shows the three web states', (
+    tester,
+  ) async {
+    var status = 'verified';
+    var requests = <Map<String, dynamic>>[];
+    await SessionStorage.save(
+      const AuthSession(accessToken: 'household-token', role: 'household'),
+    );
+    GawaGoApi.setClient(
+      MockClient((request) async {
+        final path = request.url.path;
+        if (path.endsWith('/common/verification-requests/')) {
+          return _json(requests);
+        }
+        if (path.endsWith('/accounts/me/')) {
+          return _json({
+            'user': {
+              'username': 'juan',
+              'email': '',
+              'first_name': 'juan',
+              'last_name': 'dela cruz',
+            },
+            'profile': {
+              'phone': '',
+              'location_label': 'Mainit',
+              'verification_status': status,
+              if (requests.isNotEmpty)
+                'verification_request': {'status': requests.first['status']},
+            },
+          });
+        }
+        return _householdDashboardResponses(request);
+      }),
+    );
+    tester.view.physicalSize = const Size(1200, 2400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    Future<void> open(String menu) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: HouseholdHomeScreen(key: UniqueKey(), onLogout: () {}),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await _openDashboardPage(tester, menu);
+      await tester.pumpAndSettle();
+    }
+
+    // Verified with no request on file: this showed the upload form.
+    await open('Verified');
+    expect(find.text("You're verified"), findsOneWidget);
+    expect(find.text('Approved by the admin team.'), findsOneWidget);
+    expect(find.text('Submit Documents'), findsNothing);
+
+    // Waiting for an admin.
+    status = 'pending';
+    requests = [
+      {
+        'id': 4,
+        'status': 'pending',
+        'primary_id_name': 'National ID (PhilSys)',
+        'secondary_doc_name': 'Barangay clearance',
+        'submitted_at': '2026-12-02T22:27:00+08:00',
+        'review_note': '',
+      },
+    ];
+    await open('Under Review');
+    expect(find.text('Verification Under Review'), findsOneWidget);
+    expect(find.text('Your documents have been submitted'), findsOneWidget);
+    expect(find.text('National ID (PhilSys)'), findsOneWidget);
+    expect(
+      find.textContaining('Submitted December 2, 2026 at 10:27 PM.'),
+      findsOneWidget,
+    );
+
+    // Rejected: the form again, with the reason, and Cancel goes home.
+    status = 'rejected';
+    requests = [
+      {...requests.first, 'status': 'rejected', 'review_note': 'Blurry.'},
+    ];
+    await open('Verify Again');
+    expect(find.text('Submit Verification Documents'), findsOneWidget);
+    expect(
+      find.textContaining('Reason: “Blurry.”', findRichText: true),
+      findsOneWidget,
+    );
+    expect(find.text('---Select ID Type---'), findsOneWidget);
+    await tester.tap(find.widgetWithText(OutlinedButton, 'Cancel'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Welcome'), findsOneWidget);
+  });
+
+  testWidgets('household notifications page is laid out as on the web', (
     tester,
   ) async {
     await SessionStorage.save(
@@ -1001,9 +1242,186 @@ void main() {
     await tester.tap(find.byTooltip('Notifications'));
     await tester.pumpAndSettle();
 
-    expect(find.byTooltip('Filter notifications by date'), findsOneWidget);
-    expect(find.byTooltip('Notification actions'), findsOneWidget);
-    expect(find.text('No notifications.'), findsOneWidget);
+    // The page's own tools, none in the top bar (the web has none there).
+    expect(find.byTooltip('Filter notifications by date'), findsNothing);
+    expect(find.byTooltip('Notification actions'), findsNothing);
+    expect(find.text('Filter Date'), findsOneWidget);
+    expect(find.text('mm/dd/yyyy'), findsOneWidget);
+    expect(find.text('No notifications found'), findsOneWidget);
+    expect(
+      find.text(
+        'There are no applications or updates for this household account '
+        'yet.',
+      ),
+      findsOneWidget,
+    );
+    // Nothing unread: no count and "Mark all as read" is off.
+    final markAll = tester.widget<OutlinedButton>(
+      find.widgetWithText(OutlinedButton, 'Mark all as read'),
+    );
+    expect(markAll.onPressed, isNull);
+  });
+
+  testWidgets('household notifications open where the web sends them', (
+    tester,
+  ) async {
+    final now = DateTime.now();
+    final read = <String>[];
+    final deleted = <String>[];
+    var readAll = 0;
+    var notifications = [
+      {
+        'id': 31,
+        'title': 'New review',
+        'message': 'Ana Reyes rated you 5 stars.',
+        'notification_type': 'review',
+        'is_read': false,
+        'related_job_id': null,
+        'action_type': '',
+        'action_url': '',
+        'created_at': now
+            .subtract(const Duration(minutes: 40))
+            .toUtc()
+            .toIso8601String(),
+      },
+      {
+        'id': 32,
+        'title': 'New application',
+        'message': 'Ana Reyes applied to Weekend house cleaning.',
+        'notification_type': 'application',
+        'is_read': false,
+        'related_job_id': 8,
+        'action_type': 'job_detail',
+        'action_url': '',
+        'created_at': now
+            .subtract(const Duration(hours: 1))
+            .toUtc()
+            .toIso8601String(),
+      },
+      {
+        'id': 33,
+        'title': 'Verification approved',
+        'message': 'Your household account is now Verified.',
+        'notification_type': 'verification',
+        'is_read': true,
+        'related_job_id': null,
+        'action_type': '',
+        'action_url': '',
+        'created_at': '2026-06-09T10:01:00+08:00',
+      },
+    ];
+    await SessionStorage.save(
+      const AuthSession(accessToken: 'household-token', role: 'household'),
+    );
+    GawaGoApi.setClient(
+      MockClient((request) async {
+        final path = request.url.path;
+        final readMatch = RegExp(
+          r'/notifications/(\d+)/read/$',
+        ).firstMatch(path);
+        if (readMatch != null) {
+          read.add(readMatch.group(1)!);
+          return _json({});
+        }
+        if (path.endsWith('/notifications/read-all/')) {
+          readAll += 1;
+          return _json({'updated': 2});
+        }
+        final deleteMatch = RegExp(r'/notifications/(\d+)/$').firstMatch(path);
+        if (deleteMatch != null && request.method == 'DELETE') {
+          deleted.add(deleteMatch.group(1)!);
+          notifications = notifications
+              .where((item) => '${item['id']}' != deleteMatch.group(1))
+              .toList();
+          return http.Response('', 204);
+        }
+        if (path.endsWith('/notifications/unread-count/')) {
+          return _json({'unread': 2});
+        }
+        if (path.endsWith('/notifications/')) return _json(notifications);
+        if (path.endsWith('/reviews/')) return _json([]);
+        return _householdResponses(request);
+      }),
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(home: HouseholdHomeScreen(onLogout: () {})),
+    );
+    await tester.pumpAndSettle();
+    Future<void> openNotifications() async {
+      await tester.tap(find.byTooltip('Notifications'));
+      await tester.pumpAndSettle();
+    }
+
+    await openNotifications();
+
+    // Unread count by the title, Today/Earlier groups, a "New" tag on the
+    // unread ones, and the full date only under Earlier.
+    expect(find.text('2'), findsOneWidget);
+    expect(find.text('TODAY'), findsOneWidget);
+    expect(find.text('EARLIER'), findsOneWidget);
+    expect(find.text('New'), findsNWidgets(2));
+    expect(find.text('Jun 9, 2026 · 10:01 AM'), findsOneWidget);
+
+    // The ⋮ menu: Mark as read only while unread, and Delete.
+    await tester.tap(find.byTooltip('Actions for New review'));
+    await tester.pumpAndSettle();
+    expect(find.text('Mark as read'), findsOneWidget);
+    expect(find.text('Delete'), findsOneWidget);
+    await tester.tap(find.text('Mark as read'));
+    await tester.pumpAndSettle();
+    expect(read, ['31']);
+
+    await tester.ensureVisible(
+      find.byTooltip('Actions for Verification approved'),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Actions for Verification approved'));
+    await tester.pumpAndSettle();
+    expect(find.text('Mark as read'), findsNothing);
+    await tester.tap(find.text('Delete'));
+    await tester.pumpAndSettle();
+    expect(find.text('Delete this notification?'), findsOneWidget);
+    await tester.tap(find.widgetWithText(FilledButton, 'Delete'));
+    await tester.pumpAndSettle();
+    expect(deleted, ['33']);
+    expect(find.text('Verification approved'), findsNothing);
+
+    // The date filter: today's date keeps today's, Clear brings back all.
+    await tester.ensureVisible(find.text('mm/dd/yyyy'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('mm/dd/yyyy'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('OK'));
+    await tester.pumpAndSettle();
+    expect(find.text('mm/dd/yyyy'), findsNothing);
+    expect(find.text('New application'), findsOneWidget);
+    await tester.tap(find.text('Clear'));
+    await tester.pumpAndSettle();
+    expect(find.text('mm/dd/yyyy'), findsOneWidget);
+
+    // One request marks them all read.
+    await tester.ensureVisible(find.text('Mark all as read'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Mark all as read'));
+    await tester.pumpAndSettle();
+    expect(readAll, 1);
+
+    // A job's notification opens the Dashboard, where its card is.
+    await tester.ensureVisible(find.text('New application'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('New application'));
+    await tester.pumpAndSettle();
+    expect(read.last, '32');
+    expect(find.textContaining('Welcome'), findsOneWidget);
+
+    // A worker's review opens My Profile on Feedback & Reviews.
+    await openNotifications();
+    await tester.ensureVisible(find.text('New review'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('New review'));
+    await tester.pumpAndSettle();
+    expect(find.text('Feedback from Workers'), findsWidgets);
   });
 
   testWidgets('worker bottom navigation does not pop back to the launcher', (

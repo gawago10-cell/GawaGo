@@ -20,9 +20,9 @@ import '../../../shared/utils/display_formatters.dart';
 import '../../../shared/utils/signup_validation.dart';
 import '../../../shared/utils/map_tile_guard.dart';
 import '../../../shared/widgets/async_state.dart';
+import '../../../shared/widgets/authenticated_image.dart';
 import '../../../shared/widgets/authenticated_shell.dart';
 import '../../../shared/widgets/change_password_dialog.dart';
-import '../../../shared/widgets/rejected_submission_note.dart';
 import '../../../shared/widgets/job_schedule_box.dart';
 import '../../../shared/widgets/list_map_view_toggle.dart';
 import '../../../shared/widgets/location_route_map.dart';
@@ -41,7 +41,7 @@ import '../../../shared/widgets/reason_dialog.dart';
 import '../../../shared/widgets/status_card.dart';
 import '../../../shared/widgets/worker_cards.dart';
 import '../../chat/presentation/chat_dock.dart';
-import '../../worker/data/worker_models.dart';
+import '../../worker/data/worker_models.dart' hide parseBackendDateTime;
 import '../data/household_models.dart';
 import '../data/household_repository.dart';
 import 'household_workers_map.dart';
@@ -99,7 +99,9 @@ class _HouseholdHomeScreenState extends State<HouseholdHomeScreen>
   ];
 
   HouseholdRepository get _repository => widget.repository;
-  final _notificationKey = GlobalKey<_NotificationsState>();
+  // Which My Profile tab opens next: 1 (Feedback & Reviews) when a
+  // worker's review notification is tapped, as on the web.
+  int _profileTab = 0;
   _Page _page = _Page.dashboard;
   final Set<_Page> _visitedPages = {_Page.dashboard};
   late Future<int> _unreadCount;
@@ -263,43 +265,10 @@ class _HouseholdHomeScreenState extends State<HouseholdHomeScreen>
           ),
         ],
         onLogout: _logout,
+        // The web's top bar has no notification tools; the page has its
+        // own date filter and "Mark all as read".
         actions: _page == _Page.notifications
-            ? [
-                IconButton(
-                  tooltip: 'Filter notifications by date',
-                  onPressed: () => _notificationKey.currentState?.chooseDate(),
-                  icon: const Icon(Icons.calendar_month_outlined),
-                ),
-                PopupMenuButton<String>(
-                  tooltip: 'Notification actions',
-                  onSelected: (value) {
-                    if (value == 'mark_all') {
-                      _notificationKey.currentState?.markAllRead();
-                    } else {
-                      _notificationKey.currentState?.clearDateFilter();
-                    }
-                  },
-                  itemBuilder: (_) => [
-                    const PopupMenuItem(
-                      value: 'mark_all',
-                      child: ListTile(
-                        leading: Icon(Icons.done_all),
-                        title: Text('Mark all as read'),
-                        contentPadding: EdgeInsets.zero,
-                      ),
-                    ),
-                    if (_notificationKey.currentState?.hasDateFilter ?? false)
-                      const PopupMenuItem(
-                        value: 'clear_filter',
-                        child: ListTile(
-                          leading: Icon(Icons.filter_alt_off_outlined),
-                          title: Text('Clear date filter'),
-                          contentPadding: EdgeInsets.zero,
-                        ),
-                      ),
-                  ],
-                ),
-              ]
+            ? const []
             : [
                 FutureBuilder<int>(
                   future: _unreadCount,
@@ -347,14 +316,21 @@ class _HouseholdHomeScreenState extends State<HouseholdHomeScreen>
       _Page.jobs => _MyJobs(
         repository: _repository,
         onChanged: _changed,
-        onPostNew: () => _select(_Page.postJob),
+        onOpenDashboard: () => _select(_Page.dashboard),
       ),
       _Page.myReports => _HouseholdMyReports(
         repository: _repository,
         onGoToDashboard: () => _select(_Page.dashboard),
         onGoToMyJobs: () => _select(_Page.jobs),
       ),
-      _Page.profile => _Profile(repository: _repository, onSaved: _changed),
+      _Page.profile => _Profile(
+        repository: _repository,
+        // The Dashboard greets the household by name; this page keeps its
+        // own state, so its "Profile saved." line stays.
+        onSaved: () => _changed(page: _Page.dashboard),
+        onReviewed: () => _changed(page: _Page.jobs),
+        initialTab: _profileTab,
+      ),
       _Page.reviews => ReviewHistory(
         receivedLoader: _repository.getReceivedReviews,
         givenLoader: _repository.getGivenReviews,
@@ -364,16 +340,26 @@ class _HouseholdHomeScreenState extends State<HouseholdHomeScreen>
       _Page.verification => _Verification(
         repository: _repository,
         onSubmitted: _changed,
+        onCancel: () => _select(_Page.dashboard),
       ),
       _Page.notifications => _Notifications(
-        key: _notificationKey,
         repository: _repository,
-        onOpenJob: _openJob,
-        onOpenMyReports: () => _select(_Page.myReports),
-        onToolbarChanged: () => setState(() {}),
+        onOpenPage: _openFromNotification,
+        onOpenProfileFeedback: () {
+          _profileTab = 1;
+          _openFromNotification(_Page.profile);
+          // Later reloads of My Profile open on its first tab again.
+          WidgetsBinding.instance.addPostFrameCallback((_) => _profileTab = 0);
+        },
         onNotificationsChanged: _refreshUnreadCount,
       ),
     };
+  }
+
+  /// A tapped notification opens its page freshly loaded, as on the web.
+  void _openFromNotification(_Page page) {
+    _changed(page: page);
+    _select(page);
   }
 
   Future<void> _openJob(int id) async {
@@ -620,30 +606,7 @@ class _DashboardState extends State<_Dashboard> {
   /// "Report" on a completed job opens the complaint form directly. The job
   /// detail screen has its own copy of this, but a household should not have
   /// to go looking for it.
-  Future<void> _reportJob(HouseholdJob job) async {
-    final submitted = await showReportIssueDialog(
-      context: context,
-      jobId: job.id,
-      jobTitle: job.title,
-      isHousehold: true,
-      applicants: job.applications
-          .map(
-            (application) => ReportApplicantOption(
-              workerId: application.workerId,
-              label: application.workerName.isEmpty
-                  ? application.workerUsername
-                  : application.workerName,
-            ),
-          )
-          .toList(),
-    );
-    if (!submitted || !mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('Complaint submitted. Our admin team will review it.'),
-      ),
-    );
-  }
+  Future<void> _reportJob(HouseholdJob job) => _fileJobComplaint(context, job);
 
   @override
   Widget build(BuildContext context) {
@@ -1907,9 +1870,6 @@ String _barangay(HouseholdJob job) {
   if (label.isEmpty) return 'Not specified';
   return label.split(',').first.trim();
 }
-
-String _profileBarangay(HouseholdProfile profile) =>
-    _barangayFromText(profile.locationLabel) ?? 'Not set';
 
 String? _barangayFromText(String value) {
   final parts = value
@@ -3620,11 +3580,15 @@ class _DashedBoxPainter extends CustomPainter {
     required this.color,
     required this.radius,
     required this.strokeWidth,
+    this.dash = 6,
+    this.gap = 4,
   });
 
   final Color color;
   final double radius;
   final double strokeWidth;
+  final double dash;
+  final double gap;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -3645,8 +3609,6 @@ class _DashedBoxPainter extends CustomPainter {
           Radius.circular(radius - inset),
         ),
       );
-    const dash = 6.0;
-    const gap = 4.0;
     for (final metric in path.computeMetrics()) {
       var distance = 0.0;
       while (distance < metric.length) {
@@ -3660,7 +3622,9 @@ class _DashedBoxPainter extends CustomPainter {
   bool shouldRepaint(_DashedBoxPainter oldDelegate) =>
       oldDelegate.color != color ||
       oldDelegate.radius != radius ||
-      oldDelegate.strokeWidth != strokeWidth;
+      oldDelegate.strokeWidth != strokeWidth ||
+      oldDelegate.dash != dash ||
+      oldDelegate.gap != gap;
 }
 
 /// "Reference Images", laid out as the web's JobImageUpload: a dashed box
@@ -3932,140 +3896,6 @@ class _JobImagePreview extends StatelessWidget {
   }
 }
 
-class _PostJobMapPanel extends StatefulWidget {
-  const _PostJobMapPanel({
-    required this.pin,
-    required this.profilePin,
-    required this.onSetPin,
-    required this.onLocate,
-  });
-
-  final LatLng? pin;
-  final LatLng? profilePin;
-  final ValueChanged<LatLng> onSetPin;
-  final VoidCallback onLocate;
-
-  @override
-  State<_PostJobMapPanel> createState() => _PostJobMapPanelState();
-}
-
-/// The household's own pin on My Profile. Post a Job has its own map
-/// (_JobSiteMap), laid out like the web's.
-class _PostJobMapPanelState extends State<_PostJobMapPanel> {
-  final MapController _controller = MapController();
-
-  LatLng? get pin => widget.pin;
-  LatLng? get profilePin => widget.profilePin;
-  ValueChanged<LatLng> get onSetPin => widget.onSetPin;
-  VoidCallback get onLocate => widget.onLocate;
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        ClipRRect(
-          borderRadius: BorderRadius.circular(14),
-          child: SizedBox(
-            // Shorter, and one finger scrolls the page: at 462 px with every
-            // gesture on, a swipe over the map moved it instead of the page,
-            // and the form couldn't be scrolled past (mobile household audit,
-            // 2026-11-23). Two fingers move or zoom the map; a tap pins.
-            height: 320,
-            child: FlutterMap(
-              mapController: _controller,
-              options: MapOptions(
-                interactionOptions: const InteractionOptions(
-                  flags:
-                      InteractiveFlag.pinchZoom |
-                      InteractiveFlag.pinchMove |
-                      InteractiveFlag.doubleTapZoom,
-                ),
-                // Fallback is Tayabas City (the service area), the same
-                // center the worker screens use -- not the whole country,
-                // where a tap can't place a usable pin.
-                initialCenter:
-                    pin ?? profilePin ?? const LatLng(14.0253, 121.5929),
-                initialZoom: pin == null && profilePin == null ? 13 : 14,
-                onTap: (_, point) => onSetPin(point),
-              ),
-              children: [
-                if (shouldLoadMapTiles) _tiles(),
-                if (pin != null)
-                  MarkerLayer(
-                    markers: [
-                      Marker(
-                        point: pin!,
-                        child: const Icon(
-                          Icons.location_on,
-                          color: Colors.deepOrange,
-                          size: 38,
-                        ),
-                      ),
-                    ],
-                  ),
-                if (shouldLoadMapTiles) osmAttribution(),
-              ],
-            ),
-          ),
-        ),
-        const SizedBox(height: 6),
-        const Text(
-          'Tap the map to place the pin. Use two fingers to move or zoom it.',
-          style: TextStyle(color: GawaGoColors.textMuted, fontSize: 12),
-        ),
-        const SizedBox(height: 10),
-        Wrap(
-          spacing: 10,
-          runSpacing: 10,
-          children: [
-            FilledButton.icon(
-              onPressed: onLocate,
-              icon: const Icon(Icons.my_location, size: 18),
-              label: const Text('Use My Current Location'),
-              style: FilledButton.styleFrom(
-                backgroundColor: GawaGoColors.primary,
-                foregroundColor: GawaGoColors.onPrimary,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(8),
-                ),
-              ),
-            ),
-            OutlinedButton(
-              onPressed: () {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(content: Text('Tap the map to place a pin.')),
-                );
-              },
-              style: OutlinedButton.styleFrom(
-                foregroundColor: GawaGoColors.ink,
-                side: const BorderSide(color: GawaGoColors.border),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(8),
-                ),
-              ),
-              child: const Text('Pin on Map Manually'),
-            ),
-            if (profilePin != null)
-              OutlinedButton.icon(
-                onPressed: () => onSetPin(profilePin!),
-                icon: const Icon(Icons.home_work_outlined, size: 18),
-                label: const Text('Use Profile Pin'),
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: GawaGoColors.ink,
-                  side: const BorderSide(color: GawaGoColors.border),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                ),
-              ),
-          ],
-        ),
-      ],
-    );
-  }
-}
-
 class _HouseholdMyReports extends StatelessWidget {
   const _HouseholdMyReports({
     required this.repository,
@@ -4101,12 +3931,14 @@ class _MyJobs extends StatefulWidget {
   const _MyJobs({
     required this.repository,
     required this.onChanged,
-    required this.onPostNew,
+    required this.onOpenDashboard,
   });
 
   final HouseholdRepository repository;
   final VoidCallback onChanged;
-  final VoidCallback onPostNew;
+
+  /// The empty page's "Dashboard" link, where still-active jobs live.
+  final VoidCallback onOpenDashboard;
 
   @override
   State<_MyJobs> createState() => _MyJobsState();
@@ -4128,20 +3960,6 @@ class _MyJobsState extends State<_MyJobs> {
     setState(() {
       _future = _load();
     });
-  }
-
-  Future<void> _openJobDetail(int jobId) async {
-    await Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) => _JobDetail(
-          repository: widget.repository,
-          jobId: jobId,
-          onChanged: widget.onChanged,
-        ),
-      ),
-    );
-    widget.onChanged();
-    _reload();
   }
 
   Future<void> _rateWorker(HouseholdJob job) async {
@@ -4247,126 +4065,116 @@ class _MyJobsState extends State<_MyJobs> {
           'cancelled' => cancelledJobs,
           _ => historyJobs,
         };
+        Widget padded(Widget child) => Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          child: child,
+        );
 
         return RefreshIndicator(
           onRefresh: () async => _reload(),
           child: ListView(
-            padding: const EdgeInsets.fromLTRB(12, 12, 12, 24),
+            // The web's 12 px page padding; the bottom leaves room for the
+            // chat button. The tabs run to the screen's edge, as on the web.
+            padding: const EdgeInsets.fromLTRB(0, 12, 0, 96),
             children: [
-              const Text(
-                'My Jobs',
-                style: TextStyle(
-                  fontFamily: GawaGoColors.fontHeading,
-                  color: GawaGoColors.ink,
-                  fontSize: 24,
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: 0,
+              padded(
+                Semantics(
+                  header: true,
+                  child: Text(
+                    'My Jobs',
+                    style: gawagoHeading(
+                      fontSize: 24.8,
+                      height: 1.15,
+                    ).copyWith(letterSpacing: -0.248),
+                  ),
                 ),
               ),
               const SizedBox(height: 4),
-              const Text(
-                'Your complete job history — every completed and cancelled '
-                'job in one place.',
-                style: TextStyle(
-                  color: GawaGoColors.textMuted,
-                  fontSize: 12.5,
-                  height: 1.35,
+              padded(
+                const Text(
+                  'Your complete job history — every completed and cancelled '
+                  'job in one place.',
+                  style: TextStyle(
+                    color: GawaGoColors.inkMuted,
+                    fontSize: 14.08,
+                    height: 1.5,
+                  ),
                 ),
               ),
               const SizedBox(height: 16),
-              _HistoryStatCard(
-                icon: Icons.check_circle_outline,
-                iconColor: GawaGoColors.onPrimary,
-                background: GawaGoColors.primary,
-                value: '${completedJobs.length}',
-                label: 'Jobs Completed',
-              ),
-              const SizedBox(height: 10),
-              _HistoryStatCard(
-                glyph: '₱',
-                iconColor: GawaGoColors.cream,
-                background: GawaGoColors.leafDeep,
-                value: 'PHP ${totalSpent.toStringAsFixed(2)}',
-                label: hourlyLeftOut > 0
-                    ? 'Estimated Spend ($hourlyLeftOut hourly '
-                          'job${hourlyLeftOut == 1 ? '' : 's'} not counted)'
-                    : 'Estimated Spend',
-              ),
-              const SizedBox(height: 10),
-              _HistoryStatCard(
-                icon: Icons.star_rounded,
-                iconColor: GawaGoColors.leafDeep,
-                background: const Color(0x4D9EBF5E),
-                value: avgRatingGiven == null
-                    ? '—'
-                    : avgRatingGiven.toStringAsFixed(1),
-                label: 'Avg Rating Given',
-              ),
-              const SizedBox(height: 18),
-              _MyJobsTabs(
-                selected: _filter,
-                allCount: historyJobs.length,
-                completedCount: completedJobs.length,
-                cancelledCount: cancelledJobs.length,
-                onChanged: (value) => setState(() => _filter = value),
-              ),
-              const SizedBox(height: 14),
-              if (historyJobs.isEmpty)
-                _Card(
-                  child: Column(
+              padded(
+                IntrinsicHeight(
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      const Text(
-                        'No finished jobs yet.',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          fontFamily: GawaGoColors.fontHeading,
-                          color: GawaGoColors.ink,
-                          fontSize: 18,
-                          fontWeight: FontWeight.w700,
+                      Expanded(
+                        child: _HistoryStatCard(
+                          icon: Icons.check,
+                          iconColor: GawaGoColors.onPrimary,
+                          background: GawaGoColors.primary,
+                          value: '${completedJobs.length}',
+                          label: 'Jobs Completed',
                         ),
                       ),
-                      const SizedBox(height: 8),
-                      const Text(
-                        'Once a job is completed or cancelled, it will show '
-                        'up here. Still-active jobs live on your Dashboard.',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          color: GawaGoColors.textMuted,
-                          fontSize: 13.5,
-                          height: 1.35,
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: _HistoryStatCard(
+                          glyph: '₱',
+                          iconColor: GawaGoColors.cream,
+                          background: GawaGoColors.leafDeep,
+                          value: 'PHP ${totalSpent.toStringAsFixed(2)}',
+                          label: 'Estimated Spend',
+                          note: hourlyLeftOut > 0
+                              ? 'At the agreed rates; $hourlyLeftOut hourly '
+                                    'job${hourlyLeftOut == 1 ? '' : 's'} not '
+                                    'counted'
+                              : 'At the agreed rates',
                         ),
                       ),
-                      const SizedBox(height: 16),
-                      FilledButton.icon(
-                        onPressed: widget.onPostNew,
-                        icon: const Icon(Icons.post_add),
-                        label: const Text('Post a New Job'),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: _HistoryStatCard(
+                          icon: Icons.star_rounded,
+                          iconColor: GawaGoColors.leafDeep,
+                          background: const Color(0x4D9EBF5E),
+                          value: avgRatingGiven == null
+                              ? '—'
+                              : avgRatingGiven.toStringAsFixed(1),
+                          label: 'Avg Rating Given',
+                        ),
                       ),
                     ],
                   ),
+                ),
+              ),
+              const SizedBox(height: 16),
+              if (historyJobs.isEmpty)
+                padded(
+                  _MyJobsEmptyCard(onOpenDashboard: widget.onOpenDashboard),
                 )
-              else if (visible.isEmpty)
-                const _Card(
-                  child: Text(
-                    'Nothing matches this filter yet.',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(color: GawaGoColors.textMuted),
-                  ),
-                )
-              else
-                ...visible.map(
-                  (job) => Padding(
-                    padding: const EdgeInsets.only(bottom: 12),
-                    child: _HistoryJobCard(
+              else ...[
+                _MyJobsTabs(
+                  selected: _filter,
+                  allCount: historyJobs.length,
+                  completedCount: completedJobs.length,
+                  cancelledCount: cancelledJobs.length,
+                  onChanged: (value) => setState(() => _filter = value),
+                ),
+                const SizedBox(height: 17.6),
+                for (final (index, job) in visible.indexed) ...[
+                  if (index > 0) const SizedBox(height: 24),
+                  padded(
+                    _HistoryJobCard(
                       job: job,
                       review: givenReviews
                           .where((review) => review.jobId == job.id)
                           .firstOrNull,
                       onRate: () => _rateWorker(job),
-                      onViewDetails: () => _openJobDetail(job.id),
+                      onReport: () => _fileJobComplaint(context, job),
                     ),
                   ),
-                ),
+                ],
+              ],
             ],
           ),
         );
@@ -4375,6 +4183,8 @@ class _MyJobsState extends State<_MyJobs> {
   }
 }
 
+/// One of the three tiles over My Jobs (the web's .household-history-stat):
+/// a small coloured icon, the figure, and its label, side by side.
 class _HistoryStatCard extends StatelessWidget {
   const _HistoryStatCard({
     this.icon,
@@ -4383,6 +4193,7 @@ class _HistoryStatCard extends StatelessWidget {
     required this.background,
     required this.value,
     required this.label,
+    this.note,
   });
 
   // An icon, or a currency sign Material has no icon for (the peso).
@@ -4392,71 +4203,157 @@ class _HistoryStatCard extends StatelessWidget {
   final Color background;
   final String value;
   final String label;
+  final String? note;
 
   @override
   Widget build(BuildContext context) {
     return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(14),
+      padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
         color: GawaGoColors.surface,
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(18),
         border: Border.all(color: GawaGoColors.line),
-        boxShadow: gawagoCardShadow,
+        boxShadow: const [
+          BoxShadow(
+            color: GawaGoColors.line,
+            blurRadius: 16.5,
+            offset: Offset(0, 8),
+          ),
+        ],
       ),
-      child: Row(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Container(
-            width: 42,
-            height: 42,
+            width: 30.4,
+            height: 30.4,
             alignment: Alignment.center,
             decoration: BoxDecoration(
               color: background,
-              borderRadius: BorderRadius.circular(12),
+              borderRadius: BorderRadius.circular(10),
             ),
             child: glyph != null
                 ? Text(
                     glyph!,
                     style: TextStyle(
-                      fontSize: 20,
+                      fontSize: 17,
                       height: 1,
                       fontWeight: FontWeight.w700,
                       color: iconColor,
                     ),
                   )
-                : Icon(icon, size: 20, color: iconColor),
+                : Icon(icon, size: 18, color: iconColor),
           ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  value,
-                  style: const TextStyle(
-                    fontFamily: GawaGoColors.fontHeading,
-                    fontSize: 20,
-                    fontWeight: FontWeight.w700,
-                    color: GawaGoColors.ink,
-                  ),
-                ),
-                Text(
-                  label,
-                  style: const TextStyle(
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w600,
-                    color: GawaGoColors.textMuted,
-                  ),
-                ),
-              ],
+          const SizedBox(height: 5.6),
+          Text(
+            value,
+            style: const TextStyle(
+              fontFamily: GawaGoColors.fontHeading,
+              fontSize: 16,
+              height: 1.5,
+              fontWeight: FontWeight.w800,
+              color: GawaGoColors.ink,
             ),
           ),
+          // A small label on the card's 24 px lines, as on the web.
+          Text(
+            label,
+            style: const TextStyle(
+              fontSize: 11.52,
+              height: 24 / 11.52,
+              leadingDistribution: TextLeadingDistribution.even,
+              fontWeight: FontWeight.w600,
+              color: GawaGoColors.inkMuted,
+            ),
+          ),
+          if (note != null) ...[
+            const SizedBox(height: 2),
+            Text(
+              note!,
+              style: const TextStyle(
+                fontSize: 11.84,
+                height: 1.5,
+                color: GawaGoColors.textFaint,
+              ),
+            ),
+          ],
         ],
       ),
     );
   }
 }
 
+/// No finished jobs: the web's centred note pointing to the Dashboard.
+class _MyJobsEmptyCard extends StatefulWidget {
+  const _MyJobsEmptyCard({required this.onOpenDashboard});
+
+  final VoidCallback onOpenDashboard;
+
+  @override
+  State<_MyJobsEmptyCard> createState() => _MyJobsEmptyCardState();
+}
+
+class _MyJobsEmptyCardState extends State<_MyJobsEmptyCard> {
+  late final _link = TapGestureRecognizer()
+    ..onTap = () => widget.onOpenDashboard();
+
+  @override
+  void dispose() {
+    _link.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(24),
+      decoration: BoxDecoration(
+        color: GawaGoColors.surface,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: GawaGoColors.line),
+        boxShadow: const [
+          BoxShadow(
+            color: GawaGoColors.line,
+            blurRadius: 16.5,
+            offset: Offset(0, 8),
+          ),
+        ],
+      ),
+      child: Text.rich(
+        TextSpan(
+          children: [
+            const TextSpan(
+              text:
+                  'No finished jobs yet. Once a job is completed or '
+                  'cancelled, it’ll show up here. Still-active jobs live '
+                  'on your ',
+            ),
+            TextSpan(
+              text: 'Dashboard',
+              recognizer: _link,
+              style: const TextStyle(
+                color: GawaGoColors.leafText,
+                decoration: TextDecoration.underline,
+                decorationColor: GawaGoColors.leafText,
+              ),
+            ),
+            const TextSpan(text: '.'),
+          ],
+        ),
+        textAlign: TextAlign.center,
+        style: const TextStyle(
+          fontSize: 16,
+          height: 1.5,
+          color: GawaGoColors.inkMuted,
+        ),
+      ),
+    );
+  }
+}
+
+/// All Jobs / Completed / Cancelled in one pale bar (the web's
+/// .household-history-tabs). Like the web it is wider than a phone; here it
+/// scrolls sideways.
 class _MyJobsTabs extends StatelessWidget {
   const _MyJobsTabs({
     required this.selected,
@@ -4474,33 +4371,35 @@ class _MyJobsTabs extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Wrap(
-      spacing: 8,
-      runSpacing: 8,
-      alignment: WrapAlignment.start,
-      children: [
-        _MyJobsTabButton(
-          label: 'All Jobs',
-          count: allCount,
-          value: 'all',
-          selected: selected == 'all',
-          onChanged: onChanged,
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      padding: const EdgeInsets.symmetric(horizontal: 12),
+      child: Container(
+        padding: const EdgeInsets.all(5),
+        decoration: BoxDecoration(
+          color: GawaGoColors.surface,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: GawaGoColors.line),
         ),
-        _MyJobsTabButton(
-          label: 'Completed',
-          count: completedCount,
-          value: 'completed',
-          selected: selected == 'completed',
-          onChanged: onChanged,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (final (index, (value, label, count)) in [
+              ('all', 'All Jobs', allCount),
+              ('completed', 'Completed', completedCount),
+              ('cancelled', 'Cancelled', cancelledCount),
+            ].indexed) ...[
+              if (index > 0) const SizedBox(width: 4),
+              _MyJobsTabButton(
+                label: label,
+                count: count,
+                selected: selected == value,
+                onTap: () => onChanged(value),
+              ),
+            ],
+          ],
         ),
-        _MyJobsTabButton(
-          label: 'Cancelled',
-          count: cancelledCount,
-          value: 'cancelled',
-          selected: selected == 'cancelled',
-          onChanged: onChanged,
-        ),
-      ],
+      ),
     );
   }
 }
@@ -4509,87 +4408,455 @@ class _MyJobsTabButton extends StatelessWidget {
   const _MyJobsTabButton({
     required this.label,
     required this.count,
-    required this.value,
     required this.selected,
-    required this.onChanged,
+    required this.onTap,
   });
 
   final String label;
   final int count;
-  final String value;
   final bool selected;
-  final ValueChanged<String> onChanged;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    return SizedBox(
-      height: 40,
-      child: OutlinedButton(
-        onPressed: () => onChanged(value),
-        style: OutlinedButton.styleFrom(
-          backgroundColor: selected ? GawaGoColors.ink : Colors.transparent,
-          foregroundColor: selected
-              ? GawaGoColors.cream
-              : GawaGoColors.textMuted,
+    final ink = selected ? GawaGoColors.cream : GawaGoColors.inkMuted;
+    return Semantics(
+      selected: selected,
+      button: true,
+      child: Material(
+        color: selected ? GawaGoColors.ink : Colors.transparent,
+        shadowColor: const Color(0x0F000000),
+        elevation: selected ? 1 : 0,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(11),
           side: BorderSide(
-            color: selected ? GawaGoColors.ink : GawaGoColors.lineStrong,
-            width: 1.2,
-          ),
-          padding: const EdgeInsets.symmetric(horizontal: 14),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(999),
-          ),
-          textStyle: const TextStyle(
-            fontFamily: GawaGoColors.fontBody,
-            fontSize: 13,
-            fontWeight: FontWeight.w800,
-            letterSpacing: 0,
+            color: selected ? GawaGoColors.ink : Colors.transparent,
           ),
         ),
-        child: Text('$label $count'),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: Container(
+            height: 40.5,
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            alignment: Alignment.center,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: 13.92,
+                    fontWeight: FontWeight.w700,
+                    color: ink,
+                  ),
+                ),
+                if (count > 0) ...[
+                  const SizedBox(width: 7.2),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 0.8,
+                    ),
+                    decoration: BoxDecoration(
+                      color: selected
+                          ? GawaGoColors.cream.withValues(alpha: 0.2)
+                          : GawaGoColors.line,
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      '$count',
+                      style: TextStyle(
+                        fontSize: 11.52,
+                        height: 1.5,
+                        fontWeight: FontWeight.w800,
+                        color: ink,
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }
 }
 
-/// One finished-job row on My Jobs -- mirrors web's .household-history-card
-/// (AppViews.jsx / main.css): a status pill, either a "no worker was hired"
-/// note (cancelled) or the assigned worker's avatar/name/rating/tags plus
-/// the rate and, once given, the household's own star rating.
+const _historyCancelledStripe = Color(0xFFB6AA8F);
+const _historyMutedChip = Color(0xFFF0EFE9);
+
+/// One finished job on My Jobs, part for part the web's
+/// .household-history-card: a 4 px stripe (green, or grey when cancelled),
+/// the title and status, the dates, then either the cancellation note or
+/// the worker, the rate and the household's rating.
 class _HistoryJobCard extends StatelessWidget {
   const _HistoryJobCard({
     required this.job,
     required this.review,
     required this.onRate,
-    required this.onViewDetails,
+    required this.onReport,
   });
 
   final HouseholdJob job;
   final GawaGoReview? review;
   final VoidCallback onRate;
-  final VoidCallback onViewDetails;
+  final VoidCallback onReport;
 
   @override
   Widget build(BuildContext context) {
     final isCancelled = _normalizedJobStatus(job.status) == 'cancelled';
-    final assignedApp = _selectedWorker(job);
-    final workerName = assignedApp?.workerName ?? '';
+    final card = Container(
+      decoration: BoxDecoration(
+        color: isCancelled ? GawaGoColors.surfaceMuted : GawaGoColors.surface,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: GawaGoColors.line),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x1F1F2A19),
+            blurRadius: 21.7,
+            offset: Offset(0, 10),
+          ),
+        ],
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(17),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Container(
+              height: 4,
+              color: isCancelled
+                  ? _historyCancelledStripe
+                  : GawaGoColors.primary,
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+              child: Row(
+                children: [
+                  Flexible(
+                    child: Text(
+                      job.title,
+                      style: const TextStyle(
+                        fontFamily: GawaGoColors.fontHeading,
+                        fontSize: 16.8,
+                        height: 1.2,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: -0.168,
+                        color: GawaGoColors.ink,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 11.2),
+                  _HistoryPill(
+                    label: statusText(job.statusLabel, job.status),
+                    color: isCancelled
+                        ? const Color(0xFF6A6A62)
+                        : GawaGoColors.leafText,
+                    background: isCancelled
+                        ? _historyMutedChip
+                        : GawaGoColors.leafTint,
+                    vertical: 3.52,
+                    horizontal: 10.4,
+                  ),
+                ],
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 5.6, 16, 0),
+              child: Text(
+                '${job.jobType} · '
+                '${job.locationLabel.trim().isEmpty ? "Location not set" : _barangay(job)}',
+                style: const TextStyle(
+                  fontSize: 13.28,
+                  height: 1.5,
+                  color: GawaGoColors.inkMuted,
+                ),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 10.4, 16, 6.4),
+              child: JobScheduleBox(
+                startDate: job.jobStartDate,
+                endDate: job.jobEndDate,
+                workingDays: job.estimatedWorkingDays,
+                finished: _normalizedJobStatus(job.status) == 'completed',
+                cancelled: isCancelled,
+              ),
+            ),
+            if (isCancelled)
+              _HistoryCancelledNote(job: job, onReport: onReport)
+            else
+              _HistoryCardBody(
+                job: job,
+                review: review,
+                onRate: onRate,
+                onReport: onReport,
+              ),
+          ],
+        ),
+      ),
+    );
+    // The web fades a cancelled card a little (opacity: 0.88).
+    return isCancelled ? Opacity(opacity: 0.88, child: card) : card;
+  }
+}
+
+class _HistoryPill extends StatelessWidget {
+  const _HistoryPill({
+    required this.label,
+    required this.color,
+    required this.background,
+    required this.vertical,
+    required this.horizontal,
+  });
+
+  final String label;
+  final Color color;
+  final Color background;
+  final double vertical;
+  final double horizontal;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: EdgeInsets.symmetric(horizontal: horizontal, vertical: vertical),
+      decoration: BoxDecoration(
+        color: background,
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(
+          fontSize: 11.52,
+          height: 1.5,
+          fontWeight: FontWeight.w700,
+          color: color,
+        ),
+      ),
+    );
+  }
+}
+
+/// "File a Complaint" in the web's small red link style, flag optional.
+class _HistoryComplaintLink extends StatelessWidget {
+  const _HistoryComplaintLink({required this.onTap, this.flag = true});
+
+  final VoidCallback onTap;
+  final bool flag;
+
+  @override
+  Widget build(BuildContext context) {
+    return TextButton(
+      onPressed: onTap,
+      style: TextButton.styleFrom(
+        foregroundColor: _complaintInk,
+        padding: EdgeInsets.zero,
+        minimumSize: const Size(0, 19.2),
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        visualDensity: VisualDensity.standard,
+        alignment: Alignment.centerLeft,
+        textStyle: _complaintStyle,
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (flag) ...[
+            const Icon(Icons.flag_outlined, size: 12, color: _complaintInk),
+            const SizedBox(width: 5.6),
+          ],
+          const Text('File a Complaint'),
+        ],
+      ),
+    );
+  }
+}
+
+/// The dark round "Rate Worker" / "Rate now" button.
+class _HistoryRateButton extends StatelessWidget {
+  const _HistoryRateButton({
+    required this.label,
+    required this.onPressed,
+    this.star = false,
+  });
+
+  final String label;
+  final VoidCallback? onPressed;
+  final bool star;
+
+  @override
+  Widget build(BuildContext context) {
+    return FilledButton(
+      onPressed: onPressed,
+      style: FilledButton.styleFrom(
+        backgroundColor: GawaGoColors.ink,
+        foregroundColor: Colors.white,
+        disabledBackgroundColor: GawaGoColors.ink.withValues(alpha: 0.5),
+        disabledForegroundColor: Colors.white,
+        minimumSize: const Size(0, 36),
+        padding: const EdgeInsets.symmetric(horizontal: 16),
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        visualDensity: VisualDensity.standard,
+        shape: const StadiumBorder(),
+        textStyle: const TextStyle(
+          fontFamily: GawaGoColors.fontBody,
+          fontSize: 13.28,
+          fontWeight: FontWeight.w700,
+        ),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (star) ...[
+            const Icon(
+              Icons.star_rounded,
+              size: 15,
+              color: GawaGoColors.primary,
+            ),
+            const SizedBox(width: 6.4),
+          ],
+          Text(label),
+        ],
+      ),
+    );
+  }
+}
+
+/// "×" and who, if anyone, was booked when the job was called off.
+class _HistoryCancelledNote extends StatelessWidget {
+  const _HistoryCancelledNote({required this.job, required this.onReport});
+
+  final HouseholdJob job;
+  final VoidCallback onReport;
+
+  @override
+  Widget build(BuildContext context) {
     // Who was booked when the job was called off (hires stay on record).
+    // Every cancelled job said nobody was hired, even one called off after
+    // hiring (My Jobs audit, 2026-11-13).
     final bookedNames = job.applications
         .where(
           (application) =>
               application.status == 'hired' ||
               application.status == 'completed',
         )
-        .map((application) => application.workerName)
+        .map(
+          (application) => application.workerName.isNotEmpty
+              ? application.workerName
+              : (application.workerUsername.isNotEmpty
+                    ? application.workerUsername
+                    : 'A worker'),
+        )
         .toList();
+    final reason = job.cancelReason.trim();
+    // 14.4 px above on the web, its margin merging with the dates' 6.4.
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            width: 29,
+            height: 29,
+            alignment: Alignment.center,
+            decoration: const BoxDecoration(
+              color: _historyMutedChip,
+              shape: BoxShape.circle,
+            ),
+            child: const Text(
+              '×',
+              style: TextStyle(
+                fontSize: 17.6,
+                height: 1,
+                color: Color(0xFF888275),
+              ),
+            ),
+          ),
+          const SizedBox(width: 11.2),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  bookedNames.isEmpty
+                      ? 'No worker was hired'
+                      : 'Cancelled after hiring ${bookedNames.join(', ')}',
+                  style: const TextStyle(
+                    fontSize: 14.4,
+                    height: 1.5,
+                    fontWeight: FontWeight.w700,
+                    color: GawaGoColors.ink,
+                  ),
+                ),
+                const SizedBox(height: 2.4),
+                Text(
+                  bookedNames.isEmpty
+                      ? 'Job was cancelled before a worker was hired.'
+                            '${reason.isEmpty ? '' : ' Your reason: “$reason”'}'
+                      : (reason.isEmpty
+                            ? 'No reason was recorded.'
+                            : 'Your reason: “$reason”'),
+                  style: const TextStyle(
+                    fontSize: 13.28,
+                    height: 1.5,
+                    color: GawaGoColors.inkMuted,
+                  ),
+                ),
+                if (job.applications.isNotEmpty) ...[
+                  const SizedBox(height: 4),
+                  _HistoryComplaintLink(onTap: onReport, flag: false),
+                ],
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
 
+/// Under a rule: the worker (avatar, name, rating, tags), the rate, then
+/// the household's rating or the Rate Worker button.
+class _HistoryCardBody extends StatelessWidget {
+  const _HistoryCardBody({
+    required this.job,
+    required this.review,
+    required this.onRate,
+    required this.onReport,
+  });
+
+  final HouseholdJob job;
+  final GawaGoReview? review;
+  final VoidCallback onRate;
+  final VoidCallback onReport;
+
+  @override
+  Widget build(BuildContext context) {
+    final worker = _workerToReview(job);
+    final name = worker == null
+        ? ''
+        : (worker.workerName.isNotEmpty
+              ? worker.workerName
+              : worker.workerUsername);
+    final verified =
+        (worker?.workerVerificationStatus ?? '').toLowerCase() == 'verified';
+    final ratingLabel = worker == null
+        ? ''
+        : (double.tryParse(worker.workerRatingLabel) ?? 0) > 0
+        ? worker.workerRatingLabel
+        : 'New';
+    final reviews = worker?.workerRatingCount ?? 0;
+    final skill = worker?.workerSkills.firstOrNull;
+    final given = review;
+    final score = given?.rating ?? 0;
+    final stars = score.round();
     return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: GawaGoColors.surface,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: GawaGoColors.border, width: 1.2),
+      // 12 px above on the web, its margin merging with the dates' 6.4.
+      margin: const EdgeInsets.only(top: 5.6),
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+      decoration: const BoxDecoration(
+        border: Border(top: BorderSide(color: GawaGoColors.line)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -4597,270 +4864,236 @@ class _HistoryJobCard extends StatelessWidget {
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Expanded(
+              Container(
+                width: 42,
+                height: 42,
+                alignment: Alignment.center,
+                decoration: const BoxDecoration(
+                  color: GawaGoColors.primary,
+                  shape: BoxShape.circle,
+                ),
                 child: Text(
-                  job.title,
+                  worker == null
+                      ? '?'
+                      : name.characters.take(2).toString().toUpperCase(),
                   style: const TextStyle(
+                    fontSize: 12.48,
                     fontWeight: FontWeight.w800,
-                    fontSize: 15,
-                    color: GawaGoColors.ink,
+                    color: GawaGoColors.onPrimary,
                   ),
                 ),
               ),
-              Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 10,
-                  vertical: 4,
-                ),
-                decoration: BoxDecoration(
-                  color: isCancelled
-                      ? const Color(0xFFFBE2E2)
-                      : GawaGoColors.leafTint,
-                  borderRadius: BorderRadius.circular(999),
-                ),
-                child: Text(
-                  statusText(job.statusLabel, job.status),
-                  style: TextStyle(
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w800,
-                    color: isCancelled
-                        ? GawaGoColors.danger
-                        : GawaGoColors.leafDeep,
-                  ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text.rich(
+                      TextSpan(
+                        text: worker == null
+                            ? 'Worker record unavailable'
+                            : name,
+                        children: [
+                          if (verified)
+                            const TextSpan(
+                              text: '  ✓',
+                              semanticsLabel: ', verified',
+                              style: TextStyle(
+                                fontSize: 12.8,
+                                color: GawaGoColors.leafText,
+                              ),
+                            ),
+                        ],
+                      ),
+                      style: const TextStyle(
+                        fontSize: 15.2,
+                        height: 1.5,
+                        fontWeight: FontWeight.w800,
+                        color: GawaGoColors.ink,
+                      ),
+                    ),
+                    if (worker != null) ...[
+                      const SizedBox(height: 3.2),
+                      Row(
+                        children: [
+                          const Icon(
+                            Icons.star_rounded,
+                            size: 13,
+                            color: GawaGoColors.primary,
+                          ),
+                          const SizedBox(width: 4.8),
+                          Flexible(
+                            child: Text(
+                              '$ratingLabel · $reviews '
+                              '${reviews == 1 ? 'review' : 'reviews'}',
+                              style: const TextStyle(
+                                fontSize: 12.8,
+                                height: 1.5,
+                                color: GawaGoColors.inkMuted,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 7.2),
+                      Wrap(
+                        spacing: 5.6,
+                        runSpacing: 5.6,
+                        children: [
+                          if (skill != null)
+                            _HistoryPill(
+                              label: skill,
+                              color: GawaGoColors.inkMuted,
+                              background: const Color(0xFFF1EFE8),
+                              vertical: 2.56,
+                              horizontal: 9.6,
+                            ),
+                          _HistoryPill(
+                            label: verified ? 'Verified' : 'Not Yet Verified',
+                            color: GawaGoColors.leafText,
+                            background: GawaGoColors.leafTint,
+                            vertical: 2.56,
+                            horizontal: 9.6,
+                          ),
+                        ],
+                      ),
+                    ],
+                  ],
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 4),
+          const SizedBox(height: 9.6),
           Text(
-            '${job.jobType} · '
-            '${job.locationLabel.trim().isEmpty ? "Location not set" : _barangay(job)}',
-            style: const TextStyle(fontSize: 12, color: GawaGoColors.textMuted),
-          ),
-          if ((job.jobStartDate ?? '').isNotEmpty ||
-              (job.jobEndDate ?? '').isNotEmpty) ...[
-            const SizedBox(height: 10),
-            JobScheduleBox(
-              startDate: job.jobStartDate,
-              endDate: job.jobEndDate,
-              workingDays: job.estimatedWorkingDays,
-              finished: _normalizedJobStatus(job.status) == 'completed',
-              cancelled: _normalizedJobStatus(job.status) == 'cancelled',
+            _rateLabel(job),
+            style: const TextStyle(
+              fontSize: 16.8,
+              height: 1.5,
+              fontWeight: FontWeight.w800,
+              color: GawaGoColors.ink,
             ),
-          ] else ...[
-            const SizedBox(height: 2),
+          ),
+          const SizedBox(height: 8.8),
+          if (given != null) ...[
             Text(
-              _jobScheduleDisplay(job),
+              given.isAutomatic ? 'AUTOMATIC RATING' : 'YOUR RATING',
               style: const TextStyle(
-                fontSize: 12,
-                color: GawaGoColors.textMuted,
+                fontSize: 11.2,
+                height: 1.5,
+                fontWeight: FontWeight.w800,
+                letterSpacing: 0.56,
+                color: GawaGoColors.inkMuted,
               ),
             ),
-          ],
-          const SizedBox(height: 12),
-          if (isCancelled)
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Container(
-                  width: 26,
-                  height: 26,
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    color: GawaGoColors.surfaceMuted,
-                    shape: BoxShape.circle,
-                  ),
-                  child: const Icon(
-                    Icons.close,
-                    size: 15,
-                    color: GawaGoColors.textFaint,
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    // Every cancelled job said nobody was hired, even one
-                    // called off after hiring (My Jobs audit, 2026-11-13).
-                    children: [
-                      Text(
-                        bookedNames.isEmpty
-                            ? 'No worker was hired'
-                            : 'Cancelled after hiring ${bookedNames.join(', ')}',
-                        style: const TextStyle(
-                          fontWeight: FontWeight.w800,
-                          fontSize: 13,
-                          color: GawaGoColors.ink,
-                        ),
-                      ),
-                      Text(
-                        [
-                          if (bookedNames.isEmpty)
-                            'Job was cancelled before a worker was hired.',
-                          if (job.cancelReason.isNotEmpty)
-                            'Your reason: \u201c${job.cancelReason}\u201d'
-                          else if (bookedNames.isNotEmpty)
-                            'No reason was recorded.',
-                        ].join(' '),
-                        style: const TextStyle(
-                          fontSize: 12,
-                          color: GawaGoColors.textMuted,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            )
-          else ...[
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                CircleAvatar(
-                  radius: 15,
-                  backgroundColor: assignedApp != null
-                      ? GawaGoColors.primary
-                      : GawaGoColors.surfaceMuted,
-                  child: Text(
-                    assignedApp != null ? _initial(workerName) : '?',
-                    style: TextStyle(
-                      color: assignedApp != null
-                          ? GawaGoColors.onPrimary
-                          : GawaGoColors.textFaint,
-                      fontWeight: FontWeight.w800,
-                      fontSize: 12,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Flexible(
-                            child: Text(
-                              assignedApp != null
-                                  ? workerName
-                                  : 'Worker record unavailable',
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                fontWeight: FontWeight.w700,
-                                fontSize: 13.5,
-                                color: GawaGoColors.ink,
-                              ),
-                            ),
-                          ),
-                          if ((assignedApp?.workerVerificationStatus ?? '')
-                                  .toLowerCase() ==
-                              'verified') ...[
-                            const SizedBox(width: 4),
-                            const Icon(
-                              Icons.check_circle,
-                              size: 14,
-                              color: GawaGoColors.leafDeep,
-                            ),
-                          ],
-                        ],
-                      ),
-                      if (assignedApp != null)
-                        Text(
-                          assignedApp.workerRatingLabel,
-                          style: const TextStyle(
-                            fontSize: 11.5,
-                            color: GawaGoColors.textMuted,
-                          ),
-                        ),
-                    ],
-                  ),
-                ),
-                Text(
-                  _rateLabel(job),
-                  style: const TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w800,
-                    color: GawaGoColors.ink,
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            if (review != null) ...[
-              Row(
+            const SizedBox(height: 3.2),
+            Semantics(
+              label: 'Rated ${score.toStringAsFixed(1)} out of 5',
+              excludeSemantics: true,
+              child: Row(
                 children: [
-                  ...List.generate(5, (index) {
-                    final starRating = (review!.rating ?? 0).round();
-                    return Icon(
-                      index < starRating
-                          ? Icons.star_rounded
-                          : Icons.star_border_rounded,
-                      size: 16,
-                      color: const Color(0xFFE0A82E),
-                    );
-                  }),
-                  const SizedBox(width: 6),
+                  for (var star = 1; star <= 5; star++) ...[
+                    Icon(
+                      Icons.star_rounded,
+                      size: 15,
+                      color: star > stars
+                          ? GawaGoColors.line
+                          : GawaGoColors.primary,
+                    ),
+                    const SizedBox(width: 6),
+                  ],
+                  const SizedBox(width: 2),
                   Text(
-                    '${(review!.rating ?? 0).toStringAsFixed(1)}/5',
+                    '${score.toStringAsFixed(1)}/5',
                     style: const TextStyle(
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w800,
+                      fontSize: 13.6,
+                      height: 1.5,
+                      fontWeight: FontWeight.w700,
                       color: GawaGoColors.ink,
                     ),
                   ),
                 ],
               ),
-              if (review!.isAutomatic) ...[
-                const SizedBox(height: 4),
-                const Text(
-                  'Automatic rating: given because the job wasn\'t rated in time.',
-                  style: TextStyle(fontSize: 12, color: GawaGoColors.textMuted),
+            ),
+            if (given.isAutomatic) ...[
+              const SizedBox(height: 4),
+              const Text(
+                'Given automatically because the job wasn’t rated in '
+                'time.',
+                style: TextStyle(
+                  fontSize: 12.48,
+                  height: 1.5,
+                  color: GawaGoColors.textFaint,
                 ),
-              ],
-              if (review!.feedback.trim().isNotEmpty) ...[
-                const SizedBox(height: 4),
-                Text(
-                  '"${review!.feedback}"',
-                  style: const TextStyle(
-                    fontSize: 12,
-                    fontStyle: FontStyle.italic,
-                    color: GawaGoColors.textMuted,
-                  ),
-                ),
-              ],
-            ],
-            if (job.canReview && (review == null || review!.isAutomatic))
-              SizedBox(
-                width: double.infinity,
-                child: OutlinedButton.icon(
-                  onPressed: onRate,
-                  icon: const Icon(Icons.star_border_rounded, size: 16),
-                  label: const Text('Rate Worker'),
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: GawaGoColors.ink,
-                    side: const BorderSide(color: GawaGoColors.ink, width: 1.4),
-                    padding: const EdgeInsets.symmetric(vertical: 10),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                  ),
-                ),
-              )
-            else
-              TextButton(
-                onPressed: onViewDetails,
-                style: TextButton.styleFrom(
-                  foregroundColor: GawaGoColors.leafDeep,
-                  padding: EdgeInsets.zero,
-                  alignment: Alignment.centerLeft,
-                ),
-                child: const Text('View Details'),
               ),
-          ],
+            ],
+            // The automatic 3.5 hid the Rate button, though a real rating
+            // still replaces it.
+            if (given.isAutomatic && job.canReview) ...[
+              const SizedBox(height: 8),
+              _HistoryRateButton(
+                label: 'Rate now',
+                onPressed: worker == null ? null : onRate,
+              ),
+            ],
+            if (given.feedback.trim().isNotEmpty) ...[
+              const SizedBox(height: 5.6),
+              Text(
+                '“${given.feedback.trim()}”',
+                style: const TextStyle(
+                  fontSize: 13.76,
+                  height: 1.45,
+                  fontStyle: FontStyle.italic,
+                  color: GawaGoColors.ink,
+                ),
+              ),
+            ],
+            const SizedBox(height: 8),
+            _HistoryComplaintLink(onTap: onReport),
+          ] else
+            Wrap(
+              spacing: 11.2,
+              runSpacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                _HistoryRateButton(
+                  label: 'Rate Worker',
+                  star: true,
+                  onPressed: worker == null ? null : onRate,
+                ),
+                _HistoryComplaintLink(onTap: onReport),
+              ],
+            ),
         ],
       ),
     );
   }
+}
+
+/// The complaint form for one of the household's jobs, with its applicants
+/// to choose from (Dashboard and My Jobs).
+Future<void> _fileJobComplaint(BuildContext context, HouseholdJob job) async {
+  final submitted = await showReportIssueDialog(
+    context: context,
+    jobId: job.id,
+    jobTitle: job.title,
+    isHousehold: true,
+    applicants: job.applications
+        .map(
+          (application) => ReportApplicantOption(
+            workerId: application.workerId,
+            label: application.workerName.isEmpty
+                ? application.workerUsername
+                : application.workerName,
+          ),
+        )
+        .toList(),
+  );
+  if (!submitted || !context.mounted) return;
+  ScaffoldMessenger.of(context).showSnackBar(
+    const SnackBar(
+      content: Text('Complaint submitted. Our admin team will review it.'),
+    ),
+  );
 }
 
 class _JobDetail extends StatefulWidget {
@@ -6190,51 +6423,6 @@ Future<void> _showWorkerMatchProfile(
   );
 }
 
-class _CompactProfileFact extends StatelessWidget {
-  const _CompactProfileFact({required this.label, required this.value});
-
-  final String label;
-  final String value;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: double.infinity,
-      margin: const EdgeInsets.only(bottom: 10),
-      padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
-      decoration: BoxDecoration(
-        color: GawaGoColors.surface,
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: GawaGoColors.border),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            label,
-            style: const TextStyle(
-              color: GawaGoColors.ink,
-              fontSize: 13,
-              fontWeight: FontWeight.w900,
-              letterSpacing: 0,
-            ),
-          ),
-          const SizedBox(height: 6),
-          Text(
-            value.isEmpty ? 'Not available' : value,
-            style: const TextStyle(
-              color: GawaGoColors.textMuted,
-              fontSize: 15,
-              height: 1.25,
-              letterSpacing: 0,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
 class _ApplicantFeedbackItem extends StatelessWidget {
   const _ApplicantFeedbackItem({required this.review});
 
@@ -6450,43 +6638,82 @@ class _ApplicantDetailState extends State<_ApplicantDetail> {
 }
 
 class _Profile extends StatefulWidget {
-  const _Profile({required this.repository, required this.onSaved});
+  const _Profile({
+    required this.repository,
+    required this.onSaved,
+    required this.onReviewed,
+    this.initialTab = 0,
+  });
 
   final HouseholdRepository repository;
   final VoidCallback onSaved;
+
+  /// A worker was rated from the Feedback tab: My Jobs changes too.
+  final VoidCallback onReviewed;
+
+  /// 0 Profile, 1 Feedback & Reviews, 2 Password.
+  final int initialTab;
 
   @override
   State<_Profile> createState() => _ProfileState();
 }
 
+typedef _ProfileData = (
+  HouseholdProfile,
+  List<GawaGoReview>,
+  List<GawaGoReview>,
+  List<HouseholdJob>,
+);
+
 class _ProfileState extends State<_Profile> {
+  late final int _initialTab = widget.initialTab;
+  late Future<_ProfileData> _future = _load();
+
+  Future<_ProfileData> _load() async {
+    final values = await Future.wait([
+      widget.repository.getProfile(),
+      widget.repository.getReceivedReviews(),
+      widget.repository.getGivenReviews(),
+      widget.repository.getMyJobs(),
+    ]);
+    return (
+      values[0] as HouseholdProfile,
+      values[1] as List<GawaGoReview>,
+      values[2] as List<GawaGoReview>,
+      values[3] as List<HouseholdJob>,
+    );
+  }
+
+  void _reload() {
+    setState(() {
+      _future = _load();
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
-    return FutureBuilder(
-      future: Future.wait([
-        widget.repository.getProfile(),
-        widget.repository.getReceivedReviews(),
-        widget.repository.getGivenReviews(),
-      ]),
+    return FutureBuilder<_ProfileData>(
+      future: _future,
       builder: (context, snapshot) {
-        if (snapshot.hasError) {
-          return AppErrorState(
-            error: snapshot.error,
-            onRetry: () => (context as Element).markNeedsBuild(),
-          );
+        if (snapshot.hasError && !snapshot.hasData) {
+          return AppErrorState(error: snapshot.error, onRetry: _reload);
         }
         if (!snapshot.hasData) return const AppLoadingState();
-        final profile = snapshot.data![0] as HouseholdProfile;
-        final received = snapshot.data![1] as List<GawaGoReview>;
-        final given = snapshot.data![2] as List<GawaGoReview>;
+        final (profile, received, given, jobs) = snapshot.data!;
         return _ProfileForm(
           profile: profile,
           receivedReviews: received,
           givenReviews: given,
+          jobs: jobs,
           repository: widget.repository,
+          initialTab: _initialTab,
           onSaved: () {
             widget.onSaved();
-            setState(() {});
+            _reload();
+          },
+          onReviewed: () {
+            widget.onReviewed();
+            _reload();
           },
         );
       },
@@ -6499,20 +6726,30 @@ class _ProfileForm extends StatefulWidget {
     required this.profile,
     required this.receivedReviews,
     required this.givenReviews,
+    required this.jobs,
     required this.repository,
     required this.onSaved,
+    required this.onReviewed,
+    this.initialTab = 0,
   });
 
   final HouseholdProfile profile;
   final List<GawaGoReview> receivedReviews;
   final List<GawaGoReview> givenReviews;
+  final List<HouseholdJob> jobs;
   final HouseholdRepository repository;
   final VoidCallback onSaved;
+  final VoidCallback onReviewed;
+  final int initialTab;
 
   @override
   State<_ProfileForm> createState() => _ProfileFormState();
 }
 
+/// The household's My Profile, laid out as the website's at phone width:
+/// the summary card, then "Edit Profile Information" -- locked (dashed
+/// boxes) until Edit Profile is pressed, as on the web. Feedback & Reviews
+/// and Password are the other two tabs.
 class _ProfileFormState extends State<_ProfileForm> {
   late final _first = TextEditingController(text: widget.profile.firstName);
   late final _last = TextEditingController(text: widget.profile.lastName);
@@ -6525,6 +6762,26 @@ class _ProfileFormState extends State<_ProfileForm> {
   // The backend asks for it before an email change, and this form had
   // nowhere to type it, so changing the email always failed.
   final _emailPassword = TextEditingController();
+  late final _street = TextEditingController(
+    text: _streetFromLocation(widget.profile.locationLabel),
+  );
+  late String? _barangay = _barangayFromText(widget.profile.locationLabel);
+  String? _photoPath;
+  bool _saving = false;
+  late int _tab = widget.initialTab;
+
+  /// The web's form is locked until Edit Profile is pressed.
+  bool _editing = false;
+
+  /// The line under the form after a save: "Profile saved." or what went
+  /// wrong (the web's .household-profile-notice).
+  ({bool ok, String message})? _notice;
+
+  /// Problems shown under each field. The phone (and any other refusal) only
+  /// came back as a passing SnackBar from the server (mobile household
+  /// audit, 2026-11-23).
+  Map<String, String> _fieldErrors = {};
+
   bool get _emailChanged =>
       _email.text.trim().toLowerCase() !=
       widget.profile.email.trim().toLowerCase();
@@ -6545,55 +6802,33 @@ class _ProfileFormState extends State<_ProfileForm> {
     super.dispose();
   }
 
-  late final _street = TextEditingController(
-    text: _streetFromLocation(widget.profile.locationLabel),
-  );
-  late String? _barangay = _barangayFromText(widget.profile.locationLabel);
-  // Mutable, and with a map picker below to set it: this used to be
-  // `late final`, computed once from the profile's (possibly null -- web
-  // registration can save a label with no coordinates, see P-07)
-  // lat/lng and never settable afterward, so a household with no pin
-  // saved was told "select your location" with no way to do it (F-12).
-  late LatLng? _profilePin =
-      widget.profile.latitude == null || widget.profile.longitude == null
-      ? null
-      : LatLng(widget.profile.latitude!, widget.profile.longitude!);
-  String? _photoPath;
-  bool _saving = false;
-  int _tab = 0;
-
-  /// Problems shown under each field. The phone (and any other refusal) only
-  /// came back as a passing SnackBar from the server (mobile household
-  /// audit, 2026-11-23).
-  Map<String, String> _fieldErrors = {};
-
   void _clearFieldError(String field) {
-    if (_fieldErrors.containsKey(field)) {
-      setState(() => _fieldErrors = {..._fieldErrors}..remove(field));
-    }
+    setState(() => _fieldErrors = {..._fieldErrors}..remove(field));
   }
 
-  Future<void> _locateProfilePin() async {
-    try {
-      var permission = await Geolocator.checkPermission();
-      if (permission == LocationPermission.denied) {
-        permission = await Geolocator.requestPermission();
-      }
-      if (permission == LocationPermission.denied ||
-          permission == LocationPermission.deniedForever) {
-        throw Exception('Location permission was denied.');
-      }
-      final value = await Geolocator.getCurrentPosition();
-      if (mounted) {
-        setState(() => _profilePin = LatLng(value.latitude, value.longitude));
-      }
-    } catch (error) {
-      if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(friendlyApiError(error))));
-      }
-    }
+  void _startEditing() {
+    setState(() {
+      _editing = true;
+      _notice = null;
+    });
+  }
+
+  /// Back out of editing: the saved details come back, as on the web.
+  void _cancelEditing() {
+    final profile = widget.profile;
+    setState(() {
+      _first.text = profile.firstName;
+      _last.text = profile.lastName;
+      _email.text = profile.email;
+      _phone.text = sanitizePhilippinesPhone(profile.phone);
+      _street.text = _streetFromLocation(profile.locationLabel);
+      _barangay = _barangayFromText(profile.locationLabel);
+      _emailPassword.clear();
+      _photoPath = null;
+      _fieldErrors = {};
+      _notice = null;
+      _editing = false;
+    });
   }
 
   Future<void> _pickPhoto() async {
@@ -6608,21 +6843,6 @@ class _ProfileFormState extends State<_ProfileForm> {
 
   Future<void> _save() async {
     if (_saving) return;
-    final pin = _profilePin;
-    if (pin == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Select your exact Tayabas location on the map.'),
-        ),
-      );
-      return;
-    }
-    if (_barangay == null) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('Select your barangay.')));
-      return;
-    }
     final errors = <String, String>{};
     if (_first.text.trim().isEmpty) errors['first'] = 'Enter your first name.';
     if (_last.text.trim().isEmpty) errors['last'] = 'Enter your last name.';
@@ -6637,10 +6857,15 @@ class _ProfileFormState extends State<_ProfileForm> {
     if (!isValidMobileNumber(_phone.text)) {
       errors['phone'] = phoneFormatMessage;
     }
-    setState(() => _fieldErrors = errors);
+    if (_barangay == null) errors['barangay'] = 'Select your barangay.';
+    setState(() {
+      _fieldErrors = errors;
+      _notice = null;
+    });
     if (errors.isNotEmpty) return;
     setState(() => _saving = true);
     try {
+      // The website sends no map pin from here; the saved one is kept.
       await widget.repository.updateProfile({
         'first_name': _first.text.trim(),
         'last_name': _last.text.trim(),
@@ -6651,16 +6876,14 @@ class _ProfileFormState extends State<_ProfileForm> {
           _barangay!,
           _street.text.trim(),
         ].where((part) => part.trim().isNotEmpty).join(', '),
-        'latitude': _coordinateForApi(pin.latitude),
-        'longitude': _coordinateForApi(pin.longitude),
       }, profilePhotoPath: _photoPath);
-      _emailPassword.clear();
+      if (!mounted) return;
+      setState(() {
+        _emailPassword.clear();
+        _editing = false;
+        _notice = (ok: true, message: 'Profile saved.');
+      });
       widget.onSaved();
-      if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('Profile saved.')));
-      }
     } catch (error) {
       if (!mounted) return;
       final fieldErrors = error is ApiException
@@ -6672,313 +6895,545 @@ class _ProfileFormState extends State<_ProfileForm> {
               'phone': 'phone',
             })
           : const <String, String>{};
-      if (fieldErrors.isNotEmpty) {
-        setState(() => _fieldErrors = fieldErrors);
-      } else {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(friendlyApiError(error))));
-      }
+      setState(() {
+        if (fieldErrors.isNotEmpty) {
+          _fieldErrors = fieldErrors;
+        } else {
+          _notice = (ok: false, message: friendlyApiError(error));
+        }
+      });
     } finally {
       if (mounted) setState(() => _saving = false);
     }
   }
 
+  Future<void> _rate(HouseholdJob job) async {
+    final submitted = await _rateJobWorker(context, widget.repository, job);
+    if (submitted) widget.onReviewed();
+  }
+
   @override
   Widget build(BuildContext context) {
-    final latestReceived = widget.receivedReviews.take(1).toList();
-    // Only what the household wrote: the automatic 3.5 for a job it didn't
-    // rate in time isn't a review it submitted (it can still replace it
-    // from My Jobs).
-    final writtenReviews = widget.givenReviews
-        .where((review) => !review.isAutomatic)
-        .toList();
-    final latestGiven = writtenReviews.take(1).toList();
     return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 18, 16, 24),
+      // The web's 12 px page padding; the bottom leaves room for the chat
+      // button.
+      padding: const EdgeInsets.fromLTRB(12, 12, 12, 96),
       children: [
-        const Text(
-          'My Profile',
-          style: TextStyle(
-            fontFamily: GawaGoColors.fontHeading,
-            color: GawaGoColors.ink,
-            fontSize: 24,
-            fontWeight: FontWeight.w700,
-            letterSpacing: 0,
+        Semantics(
+          header: true,
+          child: Text(
+            'My Profile',
+            style: gawagoHeading(
+              fontSize: 24.8,
+              height: 1.2,
+            ).copyWith(letterSpacing: -0.248),
           ),
         ),
-        const SizedBox(height: 14),
+        const SizedBox(height: 12),
         ProfileTabs(
           labels: const ['Profile', 'Feedback & Reviews', 'Password'],
           selected: _tab,
           onChanged: (index) => setState(() => _tab = index),
         ),
         const SizedBox(height: 16),
-        if (_tab == 0) ...[
-          _ProfilePanel(
-            title: 'My Profile',
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Center(
-                  child: Column(
-                    children: [
-                      _ProfileAvatar(
-                        profile: widget.profile,
-                        localPhotoPath: _photoPath,
-                      ),
-                      const SizedBox(height: 12),
-                      Text(
-                        widget.profile.fullName,
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(
-                          fontFamily: GawaGoColors.fontHeading,
-                          color: GawaGoColors.ink,
-                          fontSize: 20,
-                          fontWeight: FontWeight.w700,
-                          letterSpacing: 0,
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        '@${widget.profile.username}',
-                        style: const TextStyle(
-                          color: GawaGoColors.textMuted,
-                          fontSize: 14,
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      Wrap(
-                        spacing: 10,
-                        runSpacing: 10,
-                        alignment: WrapAlignment.center,
-                        children: [
-                          const _ProfileChip(label: 'Household'),
-                          _ProfileChip(
-                            label: formatStatus(
-                              widget.profile.verificationStatus,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 18),
-                _ProfileInfoLine(label: 'Account Type', value: 'Household'),
-                _ProfileInfoLine(
-                  label: 'Barangay',
-                  value: _barangay ?? _profileBarangay(widget.profile),
-                ),
-                _ProfileInfoLine(
-                  label: 'Phone Number',
-                  value: widget.profile.phone.isEmpty
-                      ? 'Not set'
-                      : '+63 ${sanitizePhilippinesPhone(widget.profile.phone)}',
-                ),
-                _ProfileInfoLine(
-                  label: 'Email',
-                  value: widget.profile.email.isEmpty
-                      ? 'Not set'
-                      : widget.profile.email,
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 18),
-          _ProfilePanel(
-            title: 'Edit Profile Information',
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                const Text(
-                  'Profile Photo',
-                  style: TextStyle(
-                    color: GawaGoColors.ink,
-                    fontSize: 16,
-                    fontWeight: FontWeight.w900,
-                  ),
-                ),
-                const SizedBox(height: 10),
-                _FileChooserRow(
-                  filename: _photoPath == null
-                      ? 'No file chosen'
-                      : _photoPath!.split(RegExp(r'[/\\]')).last,
-                  onChoose: _pickPhoto,
-                ),
-                const SizedBox(height: 10),
-                const Text(
-                  'Choose a clear photo from your phone.',
-                  style: TextStyle(color: GawaGoColors.ink, fontSize: 13),
-                ),
-                const SizedBox(height: 16),
-                _ProfileTextField(
-                  label: 'First Name',
-                  controller: _first,
-                  errorText: _fieldErrors['first'],
-                  onChanged: (_) => _clearFieldError('first'),
-                ),
-                _ProfileTextField(
-                  label: 'Last Name',
-                  controller: _last,
-                  errorText: _fieldErrors['last'],
-                  onChanged: (_) => _clearFieldError('last'),
-                ),
-                _ProfileTextField(
-                  label: 'Username',
-                  controller: _username,
-                  enabled: false,
-                ),
-                _ProfileTextField(
-                  label: 'Email',
-                  controller: _email,
-                  keyboardType: TextInputType.emailAddress,
-                  errorText: _fieldErrors['email'],
-                  onChanged: (_) => setState(
-                    () => _fieldErrors = {..._fieldErrors}..remove('email'),
-                  ),
-                ),
-                if (_emailChanged)
-                  _ProfileTextField(
-                    key: const ValueKey('household-email-password'),
-                    label: 'Current password (needed to change your email)',
-                    controller: _emailPassword,
-                    obscureText: true,
-                    errorText: _fieldErrors['emailPassword'],
-                    onChanged: (_) => _clearFieldError('emailPassword'),
-                  ),
-                _ProfileTextField(
-                  key: const ValueKey('household-profile-phone'),
-                  label: 'Phone Number',
-                  controller: _phone,
-                  prefixText: '+63 ',
-                  hint: '9XXXXXXXXX',
-                  keyboardType: TextInputType.phone,
-                  maxLength: 10,
-                  errorText: _fieldErrors['phone'],
-                  onChanged: (_) => _clearFieldError('phone'),
-                ),
-                _ProfileDropdownField(
-                  label: 'Barangay',
-                  value: _barangay,
-                  hint: '---Select Barangay---',
-                  items: gawagoBarangays,
-                  onChanged: (value) => setState(() => _barangay = value),
-                ),
-                _ProfileTextField(
-                  label: 'Street / House No.',
-                  controller: _street,
-                  hint: 'QZ, Philippines',
-                ),
-                const SizedBox(height: 14),
-                const Text(
-                  'Exact Household Location',
-                  style: TextStyle(
-                    color: GawaGoColors.ink,
-                    fontSize: 13,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: 0,
-                  ),
-                ),
-                const SizedBox(height: 7),
-                _PostJobMapPanel(
-                  pin: _profilePin,
-                  profilePin: null,
-                  onSetPin: (point) => setState(() => _profilePin = point),
-                  onLocate: _locateProfilePin,
-                ),
-                const SizedBox(height: 14),
-                SizedBox(
-                  width: double.infinity,
-                  height: 48,
-                  child: FilledButton(
-                    onPressed: _saving ? null : _save,
-                    style: FilledButton.styleFrom(
-                      backgroundColor: GawaGoColors.primary,
-                      foregroundColor: GawaGoColors.onPrimary,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      textStyle: const TextStyle(
-                        fontFamily: GawaGoColors.fontBody,
-                        fontSize: 15,
-                        fontWeight: FontWeight.w800,
-                        letterSpacing: 0,
-                      ),
-                    ),
-                    // The form is always open here; the button saves.
-                    child: Text(_saving ? 'Saving...' : 'Save Changes'),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-        if (_tab == 1) ...[
-          const Text(
-            'Feedback & Rating',
-            style: TextStyle(
-              fontFamily: GawaGoColors.fontHeading,
-              color: GawaGoColors.ink,
-              fontSize: 22,
-              fontWeight: FontWeight.w700,
-              letterSpacing: 0,
-            ),
-          ),
-          const SizedBox(height: 14),
-          _ReviewsPanel(
-            title: 'Feedback from Workers',
-            reviews: latestReceived,
-            allReviews: widget.receivedReviews,
-            emptyMessage: 'No feedback from workers yet.',
-          ),
-          const SizedBox(height: 18),
-          _ReviewsPanel(
-            title: 'Reviews You Submitted',
-            reviews: latestGiven,
-            allReviews: writtenReviews,
-            given: true,
-            emptyMessage: 'No submitted reviews yet.',
-          ),
-        ],
+        if (_tab == 0) ..._profileTab(),
+        if (_tab == 1) ..._feedbackTab(),
         if (_tab == 2)
-          const ProfileSection(
+          const _ProfileCard(
             title: 'Change Password',
-            child: ChangePasswordForm(),
+            headerInset: false,
+            // The web's form sits 16 px under the header with 16/20 px
+            // padding of its own.
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(20, 32, 20, 16),
+              child: ChangePasswordForm(),
+            ),
           ),
       ],
     );
   }
+
+  List<Widget> _profileTab() {
+    final profile = widget.profile;
+    final name = [
+      _first.text.trim(),
+      _last.text.trim(),
+    ].where((part) => part.isNotEmpty).join(' ');
+    final phone = sanitizePhilippinesPhone(_phone.text);
+    final email = _email.text.trim();
+    final locked = !_editing;
+    return [
+      _ProfileCard(
+        title: 'My Profile',
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(24, 24, 24, 16),
+              child: Column(
+                children: [
+                  _ProfileAvatar(
+                    letter: _first.text.trim().isEmpty
+                        ? 'H'
+                        : _first.text.trim().characters.first.toUpperCase(),
+                    localPhotoPath: _photoPath,
+                    photoUrl: profile.profilePhotoUrl,
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    name.isEmpty ? profile.username : name,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      fontFamily: GawaGoColors.fontHeading,
+                      fontSize: 20,
+                      height: 1.2,
+                      fontWeight: FontWeight.w500,
+                      letterSpacing: -0.2,
+                      color: GawaGoColors.ink,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    '@${profile.username.isEmpty ? 'household' : profile.username}',
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      fontSize: 16,
+                      height: 1.5,
+                      color: Color(0xFF6B7280),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    alignment: WrapAlignment.center,
+                    children: [
+                      const _ProfileBadge(
+                        label: 'Household',
+                        tone: _ProfileBadgeTone.leaf,
+                      ),
+                      _verificationBadge(profile),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const _ProfileFact(label: 'Account Type', value: 'Household'),
+                  _ProfileFact(label: 'Barangay', value: _barangay ?? ''),
+                  _ProfileFact(
+                    label: 'Phone Number',
+                    value: phone.isEmpty ? '' : '+63 $phone',
+                  ),
+                  _ProfileFact(label: 'Email', value: email),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+      const SizedBox(height: 20),
+      _ProfileCard(
+        title: 'Edit Profile Information',
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (locked) ...[
+                const Text(
+                  'Press Edit Profile to change these details.',
+                  style: TextStyle(
+                    fontSize: 13.6,
+                    height: 1.5,
+                    color: GawaGoColors.textFaint,
+                  ),
+                ),
+                const SizedBox(height: 12),
+              ],
+              _ProfileFormLabel('Profile Photo'),
+              const SizedBox(height: 4),
+              _ProfileFileBox(
+                locked: locked,
+                filename: _photoPath == null
+                    ? 'No file chosen'
+                    : _photoPath!.split(RegExp(r'[/\\]')).last,
+                onChoose: _pickPhoto,
+              ),
+              const SizedBox(height: 4),
+              const Text(
+                'Accepted: JPG, PNG. Use a clear profile photo.',
+                style: TextStyle(
+                  fontSize: 14,
+                  height: 1.5,
+                  color: GawaGoColors.inkMuted,
+                ),
+              ),
+              if (_photoPath != null || profile.profilePhotoUrl.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(6),
+                  child: DecoratedBox(
+                    position: DecorationPosition.foreground,
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(6),
+                      border: Border.all(color: GawaGoColors.inputBorder),
+                    ),
+                    child: _photoPath != null
+                        ? (kIsWeb
+                              ? Image.network(_photoPath!, fit: BoxFit.cover)
+                              : Image.file(
+                                  File(_photoPath!),
+                                  fit: BoxFit.cover,
+                                ))
+                        : Image.network(
+                            profile.profilePhotoUrl,
+                            fit: BoxFit.cover,
+                            errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                          ),
+                  ),
+                ),
+              ],
+              const SizedBox(height: 16),
+              ..._spacedFields([
+                _ProfileFormField(
+                  label: 'First Name',
+                  error: _fieldErrors['first'],
+                  child: _ProfileInputBox(
+                    controller: _first,
+                    locked: locked,
+                    onChanged: (_) => _clearFieldError('first'),
+                  ),
+                ),
+                _ProfileFormField(
+                  label: 'Last Name',
+                  error: _fieldErrors['last'],
+                  child: _ProfileInputBox(
+                    controller: _last,
+                    locked: locked,
+                    onChanged: (_) => _clearFieldError('last'),
+                  ),
+                ),
+                _ProfileFormField(
+                  label: 'Username',
+                  // Never editable, as on the web, but drawn like the rest.
+                  child: _ProfileInputBox(
+                    controller: _username,
+                    locked: locked,
+                    editable: false,
+                  ),
+                ),
+                _ProfileFormField(
+                  label: 'Email',
+                  error: _fieldErrors['email'],
+                  child: _ProfileInputBox(
+                    controller: _email,
+                    locked: locked,
+                    keyboardType: TextInputType.emailAddress,
+                    onChanged: (_) => _clearFieldError('email'),
+                  ),
+                ),
+                _ProfileFormField(
+                  key: const ValueKey('household-profile-phone'),
+                  label: 'Phone Number',
+                  error: _fieldErrors['phone'],
+                  child: Row(
+                    children: [
+                      _ProfileBoxFrame(
+                        locked: locked,
+                        width: 55,
+                        child: Text('+63', style: _jobFormText(16)),
+                      ),
+                      Expanded(
+                        child: Transform.translate(
+                          // The input group's boxes share their middle line.
+                          offset: const Offset(-1, 0),
+                          child: _ProfileInputBox(
+                            controller: _phone,
+                            locked: locked,
+                            hint: '9XXXXXXXXX',
+                            keyboardType: TextInputType.phone,
+                            maxLength: 10,
+                            onChanged: (_) => _clearFieldError('phone'),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                if (_editing && _emailChanged)
+                  _ProfileFormField(
+                    key: const ValueKey('household-email-password'),
+                    label: 'Current password',
+                    error: _fieldErrors['emailPassword'],
+                    help: 'Needed to change your email.',
+                    child: _ProfileInputBox(
+                      controller: _emailPassword,
+                      locked: false,
+                      obscureText: true,
+                      onChanged: (_) => _clearFieldError('emailPassword'),
+                    ),
+                  ),
+                _ProfileFormField(
+                  label: 'Barangay',
+                  error: _fieldErrors['barangay'],
+                  child: locked
+                      ? _ProfileBoxFrame(
+                          locked: true,
+                          child: Text(
+                            _barangay ?? '---Select Barangay---',
+                            style: _jobFormText(16),
+                          ),
+                        )
+                      : _JobSelectBox(
+                          value: _barangay,
+                          hint: '---Select Barangay---',
+                          items: gawagoBarangays,
+                          invalid: _fieldErrors['barangay'] != null,
+                          onChanged: (value) => setState(() {
+                            _barangay = value;
+                            _fieldErrors = {..._fieldErrors}
+                              ..remove('barangay');
+                          }),
+                        ),
+                ),
+                _ProfileFormField(
+                  label: 'Street / House No.',
+                  child: _ProfileInputBox(controller: _street, locked: locked),
+                ),
+              ]),
+              if (_notice != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 12),
+                  child: Semantics(
+                    liveRegion: true,
+                    child: Text(
+                      _notice!.message,
+                      style: TextStyle(
+                        fontSize: 14.72,
+                        height: 1.5,
+                        fontWeight: FontWeight.w600,
+                        color: _notice!.ok
+                            ? GawaGoColors.leafDeep
+                            : const Color(0xFF9B2F22),
+                      ),
+                    ),
+                  ),
+                ),
+              const SizedBox(height: 36),
+              Row(
+                children: [
+                  if (_editing) ...[
+                    OutlinedButton(
+                      onPressed: _saving ? null : _cancelEditing,
+                      style: _jobButtonStyle(
+                        filled: false,
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                        minimumSize: const Size(0, 44),
+                        fontSize: 16,
+                      ),
+                      child: const Text('Cancel'),
+                    ),
+                    const SizedBox(width: 10),
+                  ],
+                  Expanded(
+                    child: FilledButton(
+                      onPressed: _saving
+                          ? null
+                          : (_editing ? _save : _startEditing),
+                      style: _jobButtonStyle(
+                        filled: true,
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                        minimumSize: const Size(0, 44),
+                        fontSize: 16,
+                      ),
+                      child: Text(
+                        _saving
+                            ? 'Saving...'
+                            : (_editing ? 'Save Changes' : 'Edit Profile'),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    ];
+  }
+
+  /// The web's grid puts 12 px between fields.
+  List<Widget> _spacedFields(List<Widget> fields) => [
+    for (var i = 0; i < fields.length; i++) ...[
+      if (i > 0) const SizedBox(height: 12),
+      fields[i],
+    ],
+  ];
+
+  Widget _verificationBadge(HouseholdProfile profile) {
+    final status = profile.verificationStatus.trim().toLowerCase();
+    final request = profile.verificationRequestStatus.trim().toLowerCase();
+    if (status == 'verified') {
+      return const _ProfileBadge(
+        label: 'Verified',
+        tone: _ProfileBadgeTone.leaf,
+      );
+    }
+    if (request == 'pending') {
+      return const _ProfileBadge(
+        label: 'Under Review',
+        tone: _ProfileBadgeTone.gold,
+      );
+    }
+    if (request == 'rejected' || status == 'rejected') {
+      return const _ProfileBadge(
+        label: 'Rejected',
+        tone: _ProfileBadgeTone.red,
+      );
+    }
+    return const _ProfileBadge(
+      label: 'Not Yet Verified',
+      tone: _ProfileBadgeTone.gold,
+    );
+  }
+
+  List<Widget> _feedbackTab() {
+    // Finished jobs whose worker the household hasn't rated, including
+    // those an automatic 3.5 stands in for: that can still be replaced.
+    final waiting = widget.jobs
+        .where(
+          (job) =>
+              _normalizedJobStatus(job.status) == 'completed' && job.canReview,
+        )
+        .toList();
+    // Only what the household wrote: the automatic 3.5 for a job it didn't
+    // rate in time isn't a review it submitted.
+    final written =
+        widget.givenReviews.where((review) => !review.isAutomatic).toList()
+          ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    return [
+      const SizedBox(height: 8),
+      Semantics(
+        header: true,
+        child: Text(
+          'Feedback & Rating',
+          style: gawagoHeading(
+            fontSize: 19.2,
+            height: 1.2,
+            fontWeight: FontWeight.w800,
+          ).copyWith(letterSpacing: -0.192),
+        ),
+      ),
+      const SizedBox(height: 13.6),
+      if (waiting.isNotEmpty) ...[
+        _ProfileCard(
+          title: 'Waiting for your rating',
+          headerInset: false,
+          child: _ReviewItemList(
+            children: [
+              for (final job in waiting)
+                _WaitingRatingItem(
+                  job: job,
+                  review: widget.givenReviews
+                      .where((review) => review.jobId == job.id)
+                      .firstOrNull,
+                  onRate: () => _rate(job),
+                ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 18),
+      ],
+      _ReviewsPanel(
+        title: 'Feedback from Workers',
+        reviews: widget.receivedReviews,
+        emptyMessage: 'No worker feedback yet.',
+      ),
+      const SizedBox(height: 16),
+      _ReviewsPanel(
+        title: 'Reviews You Submitted',
+        reviews: written,
+        given: true,
+        emptyMessage: 'No submitted reviews yet.',
+      ),
+    ];
+  }
 }
 
-class _ProfilePanel extends StatelessWidget {
-  const _ProfilePanel({required this.title, required this.child});
+/// A web .profile-card: a header over a rule, then the body. With
+/// [headerInset] the header's rule stops at the card's padding (the summary
+/// and edit cards); without it the rule runs edge to edge (feedback and
+/// password cards).
+class _ProfileCard extends StatelessWidget {
+  const _ProfileCard({
+    required this.title,
+    required this.child,
+    this.headerInset = true,
+    this.action,
+  });
 
   final String title;
   final Widget child;
+  final bool headerInset;
+  final Widget? action;
 
   @override
   Widget build(BuildContext context) {
+    final header = Container(
+      padding: headerInset
+          ? const EdgeInsets.symmetric(horizontal: 16, vertical: 12.8)
+          : const EdgeInsets.all(16),
+      decoration: const BoxDecoration(
+        border: Border(bottom: BorderSide(color: GawaGoColors.line)),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Semantics(
+              header: true,
+              child: Text(
+                title,
+                style: TextStyle(
+                  fontSize: 16,
+                  height: 1.5,
+                  fontWeight: headerInset ? FontWeight.w700 : FontWeight.w800,
+                  color: GawaGoColors.ink,
+                ),
+              ),
+            ),
+          ),
+          ?action,
+        ],
+      ),
+    );
     return Container(
       decoration: BoxDecoration(
         color: GawaGoColors.surface,
         borderRadius: BorderRadius.circular(18),
         border: Border.all(color: GawaGoColors.line),
-        boxShadow: gawagoCardShadow,
+        boxShadow: const [
+          BoxShadow(
+            color: GawaGoColors.line,
+            blurRadius: 16.5,
+            offset: Offset(0, 8),
+          ),
+        ],
       ),
-      clipBehavior: Clip.antiAlias,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Container(
-            padding: const EdgeInsets.fromLTRB(18, 16, 18, 14),
-            decoration: const BoxDecoration(
-              border: Border(bottom: BorderSide(color: GawaGoColors.line)),
-            ),
-            child: Text(title, style: gawagoHeading(fontSize: 17)),
-          ),
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 20, 16, 18),
+            padding: EdgeInsets.symmetric(horizontal: headerInset ? 16 : 0),
+            child: header,
+          ),
+          SizedBox(height: headerInset ? 16 : 0),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
             child: child,
           ),
         ],
@@ -6988,32 +7443,46 @@ class _ProfilePanel extends StatelessWidget {
 }
 
 class _ProfileAvatar extends StatelessWidget {
-  const _ProfileAvatar({required this.profile, required this.localPhotoPath});
+  const _ProfileAvatar({
+    required this.letter,
+    required this.localPhotoPath,
+    required this.photoUrl,
+  });
 
-  final HouseholdProfile profile;
+  final String letter;
   final String? localPhotoPath;
+  final String photoUrl;
 
   @override
   Widget build(BuildContext context) {
-    final initial = _initial(profile.fullName);
     ImageProvider? image;
     if (localPhotoPath != null) {
-      image = FileImage(File(localPhotoPath!));
-    } else if (profile.profilePhotoUrl.isNotEmpty) {
-      image = NetworkImage(profile.profilePhotoUrl);
+      image = kIsWeb
+          ? NetworkImage(localPhotoPath!)
+          : FileImage(File(localPhotoPath!));
+    } else if (photoUrl.isNotEmpty) {
+      image = NetworkImage(photoUrl);
     }
-    return CircleAvatar(
-      radius: 68,
-      backgroundColor: GawaGoColors.surfaceMuted,
-      backgroundImage: image,
+    return Container(
+      width: 84,
+      height: 84,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: GawaGoColors.input,
+        shape: BoxShape.circle,
+        border: Border.all(color: GawaGoColors.line, width: 2),
+        image: image == null
+            ? null
+            : DecorationImage(image: image, fit: BoxFit.cover),
+      ),
       child: image == null
           ? Text(
-              initial,
+              letter,
               style: const TextStyle(
-                fontFamily: GawaGoColors.fontHeading,
-                color: GawaGoColors.leafDeep,
                 fontSize: 32,
+                height: 1,
                 fontWeight: FontWeight.w700,
+                color: GawaGoColors.inkMuted,
               ),
             )
           : null,
@@ -7021,35 +7490,59 @@ class _ProfileAvatar extends StatelessWidget {
   }
 }
 
-class _ProfileChip extends StatelessWidget {
-  const _ProfileChip({required this.label});
+enum _ProfileBadgeTone { leaf, gold, red }
+
+/// The web's rounded badges under the name: green, or gold while not yet
+/// verified, or red when rejected.
+class _ProfileBadge extends StatelessWidget {
+  const _ProfileBadge({required this.label, required this.tone});
 
   final String label;
+  final _ProfileBadgeTone tone;
 
   @override
   Widget build(BuildContext context) {
+    final (ink, fill, line) = switch (tone) {
+      _ProfileBadgeTone.leaf => (
+        GawaGoColors.leafText,
+        GawaGoColors.leafTint,
+        const Color(0x739EBF5E),
+      ),
+      _ProfileBadgeTone.gold => (
+        const Color(0xFF7A5412),
+        const Color(0x29D6AA48),
+        const Color(0x73C49234),
+      ),
+      _ProfileBadgeTone.red => (
+        const Color(0xFF9B2F22),
+        const Color(0x1A9B2F22),
+        const Color(0x739B2F22),
+      ),
+    };
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 12.8, vertical: 6.72),
       decoration: BoxDecoration(
-        color: GawaGoColors.leafTint,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: GawaGoColors.leafLine),
+        color: fill,
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: line),
       ),
       child: Text(
         label,
-        style: const TextStyle(
-          color: GawaGoColors.leafDeep,
-          fontSize: 13,
-          fontWeight: FontWeight.w900,
-          letterSpacing: 0,
+        style: TextStyle(
+          fontSize: 12,
+          height: 1.15,
+          fontWeight: FontWeight.w700,
+          letterSpacing: 0.12,
+          color: ink,
         ),
       ),
     );
   }
 }
 
-class _ProfileInfoLine extends StatelessWidget {
-  const _ProfileInfoLine({required this.label, required this.value});
+/// "Account Type: Household" and the like under the badges.
+class _ProfileFact extends StatelessWidget {
+  const _ProfileFact({required this.label, required this.value});
 
   final String label;
   final String value;
@@ -7057,223 +7550,378 @@ class _ProfileInfoLine extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.only(bottom: 20),
+      padding: const EdgeInsets.only(bottom: 4),
       child: Text.rich(
         TextSpan(
-          style: const TextStyle(
-            color: GawaGoColors.ink,
-            fontSize: 14,
-            height: 1.25,
-            letterSpacing: 0,
-          ),
           children: [
             TextSpan(
               text: '$label: ',
-              style: const TextStyle(fontWeight: FontWeight.w900),
+              style: const TextStyle(fontWeight: FontWeight.w700),
             ),
-            TextSpan(text: value.isEmpty ? 'Not set' : value),
+            TextSpan(text: value.trim().isEmpty ? 'Not set' : value),
           ],
+        ),
+        style: const TextStyle(
+          fontSize: 14,
+          height: 1.5,
+          color: GawaGoColors.ink,
         ),
       ),
     );
   }
 }
 
-class _FileChooserRow extends StatelessWidget {
-  const _FileChooserRow({required this.filename, required this.onChoose});
+class _ProfileFormLabel extends StatelessWidget {
+  const _ProfileFormLabel(this.text);
 
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    return Text(
+      text,
+      style: _jobFormText(
+        14,
+        weight: FontWeight.w700,
+        family: GawaGoColors.fontHeading,
+      ),
+    );
+  }
+}
+
+/// A label over its box, with an error or help line under it.
+class _ProfileFormField extends StatelessWidget {
+  const _ProfileFormField({
+    super.key,
+    required this.label,
+    required this.child,
+    this.error,
+    this.help,
+  });
+
+  final String label;
+  final Widget child;
+  final String? error;
+  final String? help;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _ProfileFormLabel(label),
+        const SizedBox(height: 4),
+        child,
+        if (error != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Text(
+              error!,
+              style: _jobFormText(14, color: _jobFormErrorInk),
+            ),
+          )
+        else if (help != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Text(
+              help!,
+              style: _jobFormText(14, color: GawaGoColors.inkMuted),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+/// The box around a profile input: beige with a solid line while editing,
+/// and only a faint dashed outline while locked, as on the web.
+class _ProfileBoxFrame extends StatelessWidget {
+  const _ProfileBoxFrame({
+    required this.locked,
+    required this.child,
+    this.width,
+    this.height = 38,
+    this.padding = const EdgeInsets.symmetric(horizontal: 12),
+  });
+
+  final bool locked;
+  final Widget child;
+  final double? width;
+  final double height;
+  final EdgeInsets padding;
+
+  @override
+  Widget build(BuildContext context) {
+    final box = Container(
+      width: width,
+      height: height,
+      padding: padding,
+      alignment: Alignment.centerLeft,
+      decoration: locked
+          ? null
+          : BoxDecoration(
+              color: GawaGoColors.input,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: GawaGoColors.inputBorder),
+            ),
+      child: child,
+    );
+    if (!locked) return box;
+    return CustomPaint(
+      foregroundPainter: const _DashedBoxPainter(
+        color: Color(0x1F1F2A19),
+        radius: 10,
+        strokeWidth: 1,
+        dash: 3,
+        gap: 3,
+      ),
+      child: box,
+    );
+  }
+}
+
+class _ProfileInputBox extends StatelessWidget {
+  const _ProfileInputBox({
+    required this.controller,
+    required this.locked,
+    this.hint,
+    this.keyboardType,
+    this.maxLength,
+    this.obscureText = false,
+    this.editable = true,
+    this.onChanged,
+  });
+
+  final TextEditingController controller;
+  final bool locked;
+
+  /// False for a field that can never change here (the username).
+  final bool editable;
+  final String? hint;
+  final TextInputType? keyboardType;
+  final int? maxLength;
+  final bool obscureText;
+  final ValueChanged<String>? onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return _ProfileBoxFrame(
+      locked: locked,
+      child: TextField(
+        controller: controller,
+        enabled: !locked && editable,
+        keyboardType: keyboardType,
+        maxLength: maxLength,
+        obscureText: obscureText,
+        onChanged: onChanged,
+        style: _jobFormText(16),
+        strutStyle: const StrutStyle(
+          fontFamily: GawaGoColors.fontBody,
+          fontSize: 16,
+          height: 1.5,
+          leadingDistribution: TextLeadingDistribution.even,
+          forceStrutHeight: true,
+        ),
+        // Every border, fill and padding off, or the app theme's input
+        // style draws a second box inside this one.
+        decoration: InputDecoration(
+          isCollapsed: true,
+          filled: false,
+          contentPadding: EdgeInsets.zero,
+          border: InputBorder.none,
+          enabledBorder: InputBorder.none,
+          focusedBorder: InputBorder.none,
+          disabledBorder: InputBorder.none,
+          errorBorder: InputBorder.none,
+          focusedErrorBorder: InputBorder.none,
+          counterText: '',
+          hintText: hint,
+          hintStyle: _jobFormText(16, color: GawaGoColors.textFaint),
+        ),
+      ),
+    );
+  }
+}
+
+/// The web's file input: "Choose File | No file chosen" in a 44 px box.
+class _ProfileFileBox extends StatelessWidget {
+  const _ProfileFileBox({
+    required this.locked,
+    required this.filename,
+    required this.onChoose,
+  });
+
+  final bool locked;
   final String filename;
   final VoidCallback onChoose;
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      height: 46,
-      decoration: BoxDecoration(
-        color: GawaGoColors.surfaceMuted,
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: GawaGoColors.border),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: Row(
-        children: [
-          TextButton(
-            onPressed: onChoose,
-            style: TextButton.styleFrom(
-              backgroundColor: const Color(0xFFF2F2F2),
-              foregroundColor: Colors.black,
-              padding: const EdgeInsets.symmetric(horizontal: 14),
-              shape: const RoundedRectangleBorder(),
-              textStyle: const TextStyle(
-                fontFamily: GawaGoColors.fontBody,
-                fontSize: 14,
-                letterSpacing: 0,
-              ),
-            ),
-            child: const Text('Choose File'),
-          ),
-          Expanded(
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 18),
-              child: Text(
-                filename,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  color: GawaGoColors.ink,
-                  fontSize: 14,
-                  letterSpacing: 0,
+    return Semantics(
+      button: true,
+      enabled: !locked,
+      label: 'Profile Photo, Choose File, $filename',
+      excludeSemantics: true,
+      child: _ProfileBoxFrame(
+        locked: locked,
+        height: 44,
+        padding: EdgeInsets.zero,
+        child: Material(
+          type: MaterialType.transparency,
+          borderRadius: BorderRadius.circular(9),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: locked ? null : onChoose,
+            child: Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    // The browser's lighter file button while editing.
+                    color: locked ? null : GawaGoColors.surface,
+                    border: const Border(
+                      right: BorderSide(color: GawaGoColors.inputBorder),
+                    ),
+                  ),
+                  child: Text('Choose File', style: _jobFormText(16)),
                 ),
-              ),
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    child: Text(
+                      filename,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: _jobFormText(16),
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The inner list of a feedback card: the web's padded grid of rounded
+/// .review-item boxes, 8 px apart.
+class _ReviewItemList extends StatelessWidget {
+  const _ReviewItemList({required this.children});
+
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    // The web's p-3: 16 px inside the card's own padding.
+    return Padding(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (var i = 0; i < children.length; i++) ...[
+            if (i > 0) const SizedBox(height: 8),
+            children[i],
+          ],
         ],
       ),
     );
   }
 }
 
-class _ProfileTextField extends StatelessWidget {
-  const _ProfileTextField({
-    super.key,
-    required this.label,
-    required this.controller,
-    this.hint,
-    this.enabled = true,
-    this.obscureText = false,
-    this.prefixText,
-    this.keyboardType,
-    this.maxLength,
-    this.onChanged,
-    this.errorText,
-  });
+class _ReviewItemBox extends StatelessWidget {
+  const _ReviewItemBox({required this.child});
 
-  final String label;
-  final TextEditingController controller;
-  final String? hint;
-  final bool enabled;
-  final bool obscureText;
-  final String? prefixText;
-  final TextInputType? keyboardType;
-  final int? maxLength;
-  final ValueChanged<String>? onChanged;
-
-  /// Shown under the box in red (mobile household audit, 2026-11-23).
-  final String? errorText;
-
-  @override
-  Widget build(BuildContext context) {
-    return _ProfileFieldShell(
-      label: label,
-      child: TextField(
-        controller: controller,
-        enabled: enabled,
-        obscureText: obscureText,
-        keyboardType: keyboardType,
-        maxLength: maxLength,
-        onChanged: onChanged,
-        style: const TextStyle(
-          color: GawaGoColors.ink,
-          fontSize: 14,
-          letterSpacing: 0,
-        ),
-        decoration: InputDecoration(
-          hintText: hint,
-          prefixText: prefixText,
-          counterText: '',
-          errorText: errorText,
-          errorMaxLines: 3,
-          filled: true,
-          fillColor: GawaGoColors.surfaceMuted,
-          contentPadding: const EdgeInsets.symmetric(
-            horizontal: 14,
-            vertical: 12,
-          ),
-          border: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(10),
-            borderSide: const BorderSide(color: GawaGoColors.border),
-          ),
-          enabledBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(10),
-            borderSide: const BorderSide(color: GawaGoColors.border),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _ProfileDropdownField extends StatelessWidget {
-  const _ProfileDropdownField({
-    required this.label,
-    required this.value,
-    required this.items,
-    required this.onChanged,
-    this.hint,
-  });
-
-  final String label;
-  final String? value;
-  final String? hint;
-  final List<String> items;
-  final ValueChanged<String?> onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    return _ProfileFieldShell(
-      label: label,
-      child: DropdownButtonFormField<String>(
-        initialValue: value,
-        isExpanded: true,
-        decoration: InputDecoration(
-          filled: true,
-          fillColor: GawaGoColors.surfaceMuted,
-          contentPadding: const EdgeInsets.symmetric(
-            horizontal: 14,
-            vertical: 10,
-          ),
-          border: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(10),
-            borderSide: const BorderSide(color: GawaGoColors.border),
-          ),
-          enabledBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(10),
-            borderSide: const BorderSide(color: GawaGoColors.border),
-          ),
-        ),
-        hint: hint == null ? null : Text(hint!),
-        items: items
-            .map((item) => DropdownMenuItem(value: item, child: Text(item)))
-            .toList(),
-        onChanged: onChanged,
-      ),
-    );
-  }
-}
-
-class _ProfileFieldShell extends StatelessWidget {
-  const _ProfileFieldShell({required this.label, required this.child});
-
-  final String label;
   final Widget child;
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 24),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+    return Container(
+      padding: const EdgeInsets.all(13.6),
+      decoration: BoxDecoration(
+        color: GawaGoColors.surface,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: GawaGoColors.line),
+        boxShadow: const [
+          BoxShadow(
+            color: GawaGoColors.line,
+            blurRadius: 16.5,
+            offset: Offset(0, 8),
+          ),
+        ],
+      ),
+      child: child,
+    );
+  }
+}
+
+const _reviewNameStyle = TextStyle(
+  fontSize: 16,
+  height: 1.5,
+  fontWeight: FontWeight.w600,
+  color: GawaGoColors.ink,
+);
+
+const _reviewSmallStyle = TextStyle(
+  fontSize: 14,
+  height: 1.5,
+  color: GawaGoColors.inkMuted,
+);
+
+/// A finished job whose worker the household hasn't rated yet.
+class _WaitingRatingItem extends StatelessWidget {
+  const _WaitingRatingItem({
+    required this.job,
+    required this.review,
+    required this.onRate,
+  });
+
+  final HouseholdJob job;
+  final GawaGoReview? review;
+  final VoidCallback onRate;
+
+  @override
+  Widget build(BuildContext context) {
+    final worker = _workerToReview(job);
+    final name = worker == null
+        ? 'Your worker'
+        : (worker.workerName.isNotEmpty
+              ? worker.workerName
+              : worker.workerUsername);
+    return _ReviewItemBox(
+      child: Row(
         children: [
-          Text(
-            label,
-            style: const TextStyle(
-              color: GawaGoColors.ink,
-              fontSize: 14,
-              fontWeight: FontWeight.w900,
-              letterSpacing: 0,
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(name, style: _reviewNameStyle),
+                const SizedBox(height: 4),
+                Text(job.title, style: _reviewSmallStyle),
+                const SizedBox(height: 4),
+                Text(
+                  review?.isAutomatic ?? false
+                      ? 'An automatic 3.5 stands in because the job wasn’t '
+                            'rated in time. Your rating replaces it.'
+                      : 'Not rated yet.',
+                  style: _reviewSmallStyle,
+                ),
+              ],
             ),
           ),
-          const SizedBox(height: 8),
-          child,
+          const SizedBox(width: 12),
+          FilledButton(
+            onPressed: worker == null ? null : onRate,
+            style: _jobButtonStyle(
+              filled: true,
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              minimumSize: const Size(0, 31),
+              fontSize: 14,
+            ),
+            child: const Text('Rate now'),
+          ),
         ],
       ),
     );
@@ -7284,18 +7932,15 @@ class _ReviewsPanel extends StatelessWidget {
   const _ReviewsPanel({
     required this.title,
     required this.reviews,
-    required this.allReviews,
     required this.emptyMessage,
     this.given = false,
   });
 
   final String title;
 
-  /// The latest, shown on the page.
+  /// Every one, newest first; the card shows the latest two, View All the
+  /// rest.
   final List<GawaGoReview> reviews;
-
-  /// Every one, for View All: it used to open the same single latest review.
-  final List<GawaGoReview> allReviews;
   final String emptyMessage;
 
   /// Reviews the household wrote, named by the worker and the job.
@@ -7305,6 +7950,7 @@ class _ReviewsPanel extends StatelessWidget {
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
+      backgroundColor: GawaGoColors.workspace,
       builder: (context) => DraggableScrollableSheet(
         expand: false,
         initialChildSize: 0.75,
@@ -7312,67 +7958,75 @@ class _ReviewsPanel extends StatelessWidget {
         maxChildSize: 0.95,
         builder: (context, controller) => ListView(
           controller: controller,
-          padding: const EdgeInsets.all(20),
+          // The list adds its own 16 px at the sides and bottom.
+          padding: const EdgeInsets.fromLTRB(0, 20, 0, 8),
           children: [
-            Text(
-              title,
-              style: const TextStyle(
-                fontFamily: GawaGoColors.fontHeading,
-                color: GawaGoColors.ink,
-                fontSize: 24,
-                fontWeight: FontWeight.w700,
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Text(
+                title,
+                style: gawagoHeading(
+                  fontSize: 19.2,
+                  fontWeight: FontWeight.w800,
+                ),
               ),
             ),
-            const SizedBox(height: 18),
-            if (allReviews.isEmpty)
-              _DashedEmptyBox(message: emptyMessage)
-            else
-              ...allReviews.map(
-                (review) => _ReviewPreviewCard(review, given: given),
-              ),
+            _ReviewItemList(
+              children: reviews.isEmpty
+                  ? [_emptyItem()]
+                  : [
+                      for (final review in reviews)
+                        _ReviewPreviewCard(review, given: given),
+                    ],
+            ),
           ],
         ),
       ),
     );
   }
 
+  Widget _emptyItem() => _ReviewItemBox(
+    child: Text(
+      emptyMessage,
+      style: const TextStyle(
+        fontSize: 16,
+        height: 1.5,
+        color: GawaGoColors.inkMuted,
+      ),
+    ),
+  );
+
   @override
   Widget build(BuildContext context) {
-    return _ProfilePanel(
+    final latest = reviews.take(2).toList();
+    return _ProfileCard(
       title: title,
-      child: Column(
-        children: [
-          Align(
-            alignment: Alignment.centerRight,
-            child: OutlinedButton(
-              onPressed: () => _showAll(context),
-              style: OutlinedButton.styleFrom(
-                foregroundColor: GawaGoColors.leafDeep,
-                backgroundColor: Colors.transparent,
-                side: const BorderSide(
-                  color: GawaGoColors.lineStrong,
-                  width: 1.5,
-                ),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(22),
-                ),
-                textStyle: const TextStyle(
-                  fontFamily: GawaGoColors.fontBody,
-                  fontSize: 14,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-              child: const Text('View All'),
-            ),
+      headerInset: false,
+      action: OutlinedButton(
+        onPressed: () => _showAll(context),
+        style: OutlinedButton.styleFrom(
+          foregroundColor: GawaGoColors.leafDeep,
+          side: const BorderSide(color: GawaGoColors.lineStrong),
+          minimumSize: const Size(0, 33.2),
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          visualDensity: VisualDensity.standard,
+          shape: const StadiumBorder(),
+          textStyle: const TextStyle(
+            fontFamily: GawaGoColors.fontBody,
+            fontSize: 12.8,
+            fontWeight: FontWeight.w700,
           ),
-          const SizedBox(height: 8),
-          if (reviews.isEmpty)
-            _DashedEmptyBox(message: emptyMessage)
-          else
-            ...reviews.map(
-              (review) => _ReviewPreviewCard(review, given: given),
-            ),
-        ],
+        ),
+        child: const Text('View All'),
+      ),
+      child: _ReviewItemList(
+        children: latest.isEmpty
+            ? [_emptyItem()]
+            : [
+                for (final review in latest)
+                  _ReviewPreviewCard(review, given: given),
+              ],
       ),
     );
   }
@@ -7390,81 +8044,55 @@ class _ReviewPreviewCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final name = given
-        ? review.targetName
+        ? (review.targetName.isNotEmpty ? review.targetName : 'Worker')
         : (review.authorName.isNotEmpty ? review.authorName : 'Masked Worker');
-    final rating = review.rating == null
-        ? 'No rating'
+    final score = review.rating == null
+        ? 'Feedback'
         : '${review.rating!.toStringAsFixed(1)}/5';
-    return Container(
-      width: double.infinity,
-      margin: const EdgeInsets.only(bottom: 16),
-      padding: const EdgeInsets.fromLTRB(20, 20, 20, 22),
-      decoration: BoxDecoration(
-        color: GawaGoColors.surface,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: GawaGoColors.border),
-      ),
-      child: Column(
+    return _ReviewItemBox(
+      child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(
-                child: Text(
-                  name,
-                  style: const TextStyle(
-                    fontFamily: GawaGoColors.fontHeading,
-                    color: GawaGoColors.ink,
-                    fontSize: 20,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: 0,
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(name, style: _reviewNameStyle),
+                // Which job: a worker hired twice had two reviews that
+                // couldn't be told apart.
+                if (given && review.jobTitle.isNotEmpty) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    'For ${review.jobTitle}',
+                    style: _reviewSmallStyle.copyWith(
+                      fontWeight: FontWeight.w600,
+                      color: GawaGoColors.ink,
+                    ),
                   ),
+                ],
+                const SizedBox(height: 4),
+                Text(
+                  review.feedback.trim().isEmpty
+                      ? 'No comment provided.'
+                      : review.feedback,
+                  style: _reviewSmallStyle,
                 ),
-              ),
-              Text(
-                rating,
-                style: const TextStyle(
-                  fontFamily: GawaGoColors.fontHeading,
-                  color: GawaGoColors.ink,
-                  fontSize: 20,
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: 0,
+                const SizedBox(height: 4),
+                Text(
+                  formatJobDate(review.createdAt, fallback: review.displayDate),
+                  style: _reviewSmallStyle,
                 ),
-              ),
-            ],
-          ),
-          // Which job: a worker hired twice had two reviews that couldn't be
-          // told apart. Worker feedback stays without one -- the job would
-          // say who wrote it.
-          if (given && review.jobTitle.isNotEmpty) ...[
-            const SizedBox(height: 6),
-            Text(
-              'For ${review.jobTitle}',
-              style: const TextStyle(
-                color: GawaGoColors.textMuted,
-                fontSize: 14,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          ],
-          const SizedBox(height: 12),
-          Text(
-            review.feedback.isEmpty ? 'No written feedback.' : review.feedback,
-            style: const TextStyle(
-              color: GawaGoColors.ink,
-              fontSize: 18,
-              height: 1.3,
-              letterSpacing: 0,
+              ],
             ),
           ),
-          const SizedBox(height: 12),
+          const SizedBox(width: 8),
           Text(
-            formatJobDate(review.createdAt, fallback: review.displayDate),
+            score,
             style: const TextStyle(
+              fontSize: 16,
+              height: 1.5,
+              fontWeight: FontWeight.w700,
               color: GawaGoColors.ink,
-              fontSize: 17,
-              letterSpacing: 0,
             ),
           ),
         ],
@@ -7473,16 +8101,79 @@ class _ReviewPreviewCard extends StatelessWidget {
   }
 }
 
+/// Rate the worker of a finished job, then offer the skill ratings; true
+/// once a review was sent.
+Future<bool> _rateJobWorker(
+  BuildContext context,
+  HouseholdRepository repository,
+  HouseholdJob job,
+) async {
+  final worker = _workerToReview(job);
+  if (worker == null) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('No worker is assigned to this job yet.')),
+    );
+    return false;
+  }
+  final submitted = await showRateReviewDialog(
+    context: context,
+    workerName: worker.workerName,
+    workerInitial: _initial(worker.workerName),
+    workerVerified: worker.workerVerificationStatus.toLowerCase() == 'verified',
+    onSubmit:
+        ({
+          required rating,
+          required feedback,
+          qualityOfWork,
+          punctuality,
+          communication,
+          professionalism,
+        }) => repository.reviewWorker(
+          job,
+          worker,
+          rating: rating,
+          feedback: feedback,
+          qualityOfWork: qualityOfWork,
+          punctuality: punctuality,
+          communication: communication,
+          professionalism: professionalism,
+        ),
+  );
+  if (!submitted) return false;
+  if (context.mounted) {
+    await _offerSkillRatings(context, repository, job, worker);
+  }
+  if (context.mounted) {
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(const SnackBar(content: Text('Review submitted.')));
+  }
+  return true;
+}
+
 class _Verification extends StatefulWidget {
-  const _Verification({required this.repository, required this.onSubmitted});
+  const _Verification({
+    required this.repository,
+    required this.onSubmitted,
+    required this.onCancel,
+  });
 
   final HouseholdRepository repository;
   final VoidCallback onSubmitted;
+
+  /// The form's Cancel: back to the Dashboard, as on the web.
+  final VoidCallback onCancel;
 
   @override
   State<_Verification> createState() => _VerificationState();
 }
 
+typedef _VerificationData = (HouseholdProfile, List<VerificationRequest>);
+
+/// Get Verified, as the website shows it at phone width: "You're verified"
+/// with the sent documents, "Verification Under Review" while an admin
+/// looks, or the form to send documents (with the reason if the last ones
+/// were rejected).
 class _VerificationState extends State<_Verification> {
   String? _primary;
   String? _secondary;
@@ -7491,8 +8182,26 @@ class _VerificationState extends State<_Verification> {
   final _idNumber = TextEditingController();
   final _notes = TextEditingController();
   bool _submitting = false;
-  late Future<List<VerificationRequest>> _future = widget.repository
-      .getVerificationRequests();
+  late Future<_VerificationData> _future = _load();
+
+  Future<_VerificationData> _load() async {
+    final values = await Future.wait([
+      widget.repository.getProfile(),
+      widget.repository.getVerificationRequests(),
+    ]);
+    return (
+      values[0] as HouseholdProfile,
+      values[1] as List<VerificationRequest>,
+    );
+  }
+
+  @override
+  void dispose() {
+    _idOtherName.dispose();
+    _idNumber.dispose();
+    _notes.dispose();
+    super.dispose();
+  }
 
   Future<String?> _pick() async {
     const group = XTypeGroup(
@@ -7502,28 +8211,20 @@ class _VerificationState extends State<_Verification> {
     return (await openFile(acceptedTypeGroups: [group]))?.path;
   }
 
+  void _say(String message) {
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(message)));
+  }
+
   Future<void> _submit() async {
     if (_submitting) return;
-    if (_primary == null || _secondary == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Choose both required documents.')),
-      );
-      return;
-    }
     if (_idType == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Choose which government ID you are uploading.'),
-        ),
-      );
+      _say('Choose which government ID you are uploading.');
       return;
     }
     if (_idType == 'other' && _idOtherName.text.trim().isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Name the government ID you are uploading.'),
-        ),
-      );
+      _say('Name the government ID you are uploading.');
       return;
     }
     // Same bounds as the backend: 4 to 30 letters and digits once dashes
@@ -7532,13 +8233,11 @@ class _VerificationState extends State<_Verification> {
         .replaceAll(RegExp(r'[^0-9A-Za-z]'), '')
         .length;
     if (idNumberLength < 4 || idNumberLength > 30) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
-            'Enter the ID number exactly as it is printed on your ID.',
-          ),
-        ),
-      );
+      _say('Enter the ID number exactly as it is printed on your ID.');
+      return;
+    }
+    if (_primary == null || _secondary == null) {
+      _say('Choose both required documents.');
       return;
     }
     setState(() => _submitting = true);
@@ -7552,22 +8251,11 @@ class _VerificationState extends State<_Verification> {
         notes: _notes.text.trim(),
       );
       widget.onSubmitted();
-      setState(() {
-        _future = widget.repository.getVerificationRequests();
-      });
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(rejectedNote ?? 'Verification submitted for review.'),
-          ),
-        );
-      }
+      if (!mounted) return;
+      setState(() => _future = _load());
+      _say(rejectedNote ?? 'Verification submitted for review.');
     } catch (error) {
-      if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(friendlyApiError(error))));
-      }
+      if (mounted) _say(friendlyApiError(error));
     } finally {
       if (mounted) setState(() => _submitting = false);
     }
@@ -7575,307 +8263,669 @@ class _VerificationState extends State<_Verification> {
 
   @override
   Widget build(BuildContext context) {
-    return FutureBuilder<List<VerificationRequest>>(
+    return FutureBuilder<_VerificationData>(
       future: _future,
       builder: (context, snapshot) {
         if (snapshot.hasError) {
           return AppErrorState(
             error: snapshot.error,
-            onRetry: () => setState(
-              () => _future = widget.repository.getVerificationRequests(),
-            ),
+            onRetry: () => setState(() => _future = _load()),
           );
         }
         if (!snapshot.hasData) return const AppLoadingState();
-        final latest = snapshot.data!.isEmpty ? null : snapshot.data!.first;
-        final locked = latest != null && latest.status != 'rejected';
-        final normalizedStatus = latest?.status.trim().toLowerCase() ?? '';
+        final (profile, requests) = snapshot.data!;
+        final latest = requests.isEmpty ? null : requests.first;
+        final latestStatus = latest?.status.trim().toLowerCase() ?? '';
+        // The account's own status decides, as on the web: an account
+        // verified with no request on file was shown the upload form.
         final verified =
-            normalizedStatus == 'verified' || normalizedStatus == 'approved';
+            profile.verificationStatus.trim().toLowerCase() == 'verified' ||
+            latestStatus == 'approved' ||
+            latestStatus == 'verified';
+        final pending = !verified && latestStatus == 'pending';
         return ListView(
-          padding: const EdgeInsets.fromLTRB(12, 12, 12, 24),
+          padding: const EdgeInsets.fromLTRB(12, 32, 12, 96),
+          // The web's 12 px page padding plus the card's 20 px margin.
           children: [
-            if (latest != null)
-              _VerificationReadonlyCard(latest: latest, verified: verified),
-            if (locked)
-              StatusCard(
-                icon: verified
-                    ? Icons.verified_outlined
-                    : Icons.pending_actions_outlined,
-                title: verified
-                    ? "You're verified"
-                    : 'Verification is under review',
-                subtitle: verified
-                    ? "${latest.approvedOnSentence}Your documents were approved. There's nothing else you need to do."
-                    : 'Your documents are locked while the admin reviews your household account.',
-                status: latest.status,
-              )
-            else ...[
-              if (latest != null) ...[
-                RejectedSubmissionNote(reason: latest.reviewNote),
-                const SizedBox(height: 12),
-              ],
-              const _VerificationIntro(
-                text:
-                    'Verification helps workers trust that job postings come from a reviewed household account.',
-              ),
-              const SizedBox(height: 16),
-              DropdownButtonFormField<String>(
-                initialValue: _idType,
-                isExpanded: true,
-                decoration: const InputDecoration(
-                  labelText: 'Which government ID are you uploading?',
-                ),
-                items: [
-                  for (final option in gawagoGovernmentIdTypes)
-                    DropdownMenuItem(
-                      value: option.value,
-                      child: Text(option.label),
-                    ),
-                ],
-                onChanged: (value) => setState(() => _idType = value),
-              ),
-              if (_idType == 'other') ...[
-                const SizedBox(height: 12),
-                TextField(
-                  controller: _idOtherName,
-                  maxLength: 255,
-                  decoration: const InputDecoration(
-                    labelText: 'Name the ID',
-                    hintText: 'e.g. PRC Professional ID',
-                  ),
-                ),
-              ],
-              const SizedBox(height: 12),
-              TextField(
-                key: const Key('verification-id-number'),
-                controller: _idNumber,
-                maxLength: 64,
-                autocorrect: false,
-                textCapitalization: TextCapitalization.characters,
-                decoration: const InputDecoration(
-                  labelText: 'ID number',
-                  hintText: 'e.g. N01-23-456789',
-                  helperText:
-                      'Type it exactly as printed on the ID. Only admins see it.',
-                ),
-              ),
-              const SizedBox(height: 12),
-              _VerificationDocumentPicker(
-                title: 'Primary ID document',
-                subtitle: 'A clear photo or scan of the ID you chose above.',
-                path: _primary,
-                icon: Icons.badge_outlined,
-                onPick: () async {
-                  final value = await _pick();
-                  if (value != null) setState(() => _primary = value);
-                },
-              ),
-              const SizedBox(height: 12),
-              _VerificationDocumentPicker(
-                title: 'Supporting document',
-                subtitle:
-                    'Barangay clearance, employment record, or another supporting file.',
-                path: _secondary,
-                icon: Icons.description_outlined,
-                onPick: () async {
-                  final value = await _pick();
-                  if (value != null) setState(() => _secondary = value);
-                },
-              ),
-              const SizedBox(height: 16),
-              TextField(
-                controller: _notes,
-                maxLines: 3,
-                decoration: const InputDecoration(
-                  labelText: 'Additional notes (optional)',
-                ),
-              ),
-              const SizedBox(height: 16),
-              SizedBox(
-                width: double.infinity,
-                child: FilledButton.icon(
-                  onPressed: _submitting ? null : _submit,
-                  icon: const Icon(Icons.upload_file_outlined),
-                  label: Text(
-                    _submitting ? 'Submitting...' : 'Submit Documents',
-                  ),
-                ),
-              ),
-            ],
+            if (verified)
+              _approvedCard(latest)
+            else if (pending)
+              _pendingCard(latest!)
+            else
+              _formCard(latestStatus == 'rejected' ? latest : null),
           ],
         );
       },
     );
   }
+
+  Widget _approvedCard(VerificationRequest? latest) {
+    final approvedOn = latest?.approvedOnSentence.trim() ?? '';
+    // "Approved on Oct 20, 2026." -> "Oct 20, 2026"
+    final approvedDate = approvedOn.isEmpty
+        ? ''
+        : approvedOn.replaceFirst('Approved on ', '').replaceAll('.', '');
+    final note = latest?.reviewNote.trim() ?? '';
+    return _VerificationCard(
+      title: 'Verification',
+      child: Padding(
+        padding: const EdgeInsets.all(25.6),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _VerificationBox(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const _VerificationHeading("You're verified"),
+                  const SizedBox(height: 5.6),
+                  Text(
+                    '${approvedOn.isEmpty ? '' : '$approvedOn '}'
+                    "Your documents were approved. There's nothing else you "
+                    'need to do.',
+                    style: _verificationValueStyle,
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 20),
+            _VerificationDocumentBox(
+              label: 'Primary ID',
+              value: latest?.primaryName.trim().isNotEmpty ?? false
+                  ? latest!.primaryName
+                  : 'Primary ID',
+              buttonLabel: 'Primary ID',
+              url: latest?.primaryUrl ?? '',
+              fileType: latest?.primaryFileType ?? '',
+            ),
+            const SizedBox(height: 20),
+            _VerificationDocumentBox(
+              label: 'Supporting Document',
+              value: latest?.secondaryName.trim().isNotEmpty ?? false
+                  ? latest!.secondaryName
+                  : 'Supporting document',
+              buttonLabel: 'Supporting Document',
+              url: latest?.secondaryUrl ?? '',
+              fileType: latest?.secondaryFileType ?? '',
+            ),
+            const SizedBox(height: 20),
+            _VerificationBox(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const _VerificationLabel('Admin Note'),
+                  const SizedBox(height: 4),
+                  Text(
+                    note.isNotEmpty
+                        ? note
+                        : (approvedDate.isEmpty
+                              ? 'Approved by the admin team.'
+                              : 'Approved by the admin team on '
+                                    '$approvedDate.'),
+                    style: _verificationValueStyle,
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _pendingCard(VerificationRequest latest) {
+    final submitted = _longDateTime(latest.submittedAt);
+    return _VerificationCard(
+      title: 'Verification Under Review',
+      child: Padding(
+        padding: const EdgeInsets.all(25.6),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _VerificationBox(
+              pending: true,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12.8,
+                      vertical: 6.72,
+                    ),
+                    decoration: BoxDecoration(
+                      gradient: const LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [Color(0xFFFFF7DF), Color(0xFFFFE8A8)],
+                      ),
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(color: const Color(0xFFF6D36B)),
+                    ),
+                    child: const Text(
+                      'Under Review',
+                      style: TextStyle(
+                        fontSize: 12.48,
+                        height: 1.5,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: 0.25,
+                        color: Color(0xFF8A5C00),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 13.6),
+                  const _VerificationHeading(
+                    'Your documents have been submitted',
+                  ),
+                  const SizedBox(height: 5.6),
+                  const Text(
+                    'The verification form is locked while an admin reviews '
+                    'your documents. You will receive a notification after a '
+                    'decision is made.',
+                    style: _verificationValueStyle,
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 20),
+            _VerificationDocumentBox(
+              label: 'Primary ID',
+              value: latest.primaryName.trim().isEmpty
+                  ? 'Primary ID submitted'
+                  : latest.primaryName,
+            ),
+            const SizedBox(height: 20),
+            _VerificationDocumentBox(
+              label: 'Supporting Document',
+              value: latest.secondaryName.trim().isEmpty
+                  ? 'Supporting document submitted'
+                  : latest.secondaryName,
+            ),
+            const SizedBox(height: 20),
+            _VerificationBox(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const _VerificationLabel('Submission Status'),
+                  const SizedBox(height: 4),
+                  Text(
+                    'Submitted ${submitted.isEmpty ? 'for admin review' : submitted}. '
+                    'You can submit new documents only if this request is '
+                    'rejected.',
+                    style: _verificationValueStyle,
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _formCard(VerificationRequest? rejected) {
+    final reason = rejected?.reviewNote.trim() ?? '';
+    return _VerificationCard(
+      title: 'Submit Verification Documents',
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (rejected != null) ...[
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 10,
+                ),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFFF3DF),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: const Color(0xFFECD2A2)),
+                ),
+                child: Text.rich(
+                  TextSpan(
+                    children: [
+                      const TextSpan(
+                        text: 'Your last submission was rejected.',
+                        style: TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                      TextSpan(
+                        text:
+                            ' ${reason.isEmpty ? '' : 'Reason: “$reason” '}'
+                            'Fix this and submit again; an admin will review '
+                            'it.',
+                      ),
+                    ],
+                  ),
+                  style: const TextStyle(
+                    fontSize: 13,
+                    height: 1.5,
+                    color: Color(0xFF7A5216),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 16),
+            ],
+            _VerificationBox(
+              padding: 12,
+              child: const Text.rich(
+                TextSpan(
+                  children: [
+                    TextSpan(
+                      text: 'Why get verified?',
+                      style: TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                    TextSpan(
+                      text:
+                          ' Verification helps workers trust that job postings '
+                          'come from a reviewed household account.',
+                    ),
+                  ],
+                ),
+                style: TextStyle(
+                  fontSize: 14,
+                  height: 1.5,
+                  color: GawaGoColors.ink,
+                ),
+              ),
+            ),
+            const SizedBox(height: 16),
+            const _VerificationFormLabel(
+              'Which government ID are you uploading?',
+            ),
+            const SizedBox(height: 8),
+            _JobSelectBox(
+              value: _idType == null
+                  ? null
+                  : gawagoGovernmentIdTypes
+                        .firstWhere((option) => option.value == _idType)
+                        .label,
+              hint: '---Select ID Type---',
+              items: [
+                for (final option in gawagoGovernmentIdTypes) option.label,
+              ],
+              onChanged: (label) => setState(
+                () => _idType = gawagoGovernmentIdTypes
+                    .firstWhere((option) => option.label == label)
+                    .value,
+              ),
+            ),
+            if (_idType == 'other') ...[
+              const SizedBox(height: 8),
+              const _VerificationFormLabel('Name the ID'),
+              const SizedBox(height: 8),
+              _JobTextBox(
+                controller: _idOtherName,
+                hint: 'e.g. PRC Professional ID',
+                maxLength: 255,
+              ),
+            ],
+            const SizedBox(height: 16),
+            const _VerificationFormLabel('ID number'),
+            const SizedBox(height: 8),
+            KeyedSubtree(
+              key: const Key('verification-id-number'),
+              child: _JobTextBox(
+                controller: _idNumber,
+                hint: 'e.g. N01-23-456789',
+                maxLength: 64,
+              ),
+            ),
+            const SizedBox(height: 4),
+            const Text(
+              'Type it exactly as printed on the ID. Only admins see it.',
+              style: _verificationHelpStyle,
+            ),
+            const SizedBox(height: 16),
+            const _VerificationFormLabel('Primary ID Document'),
+            const SizedBox(height: 8),
+            _VerificationFileBox(
+              path: _primary,
+              label: 'Primary ID Document',
+              onPick: () async {
+                final value = await _pick();
+                if (value != null) setState(() => _primary = value);
+              },
+            ),
+            const SizedBox(height: 4),
+            const Text(
+              'Upload a clear photo or scan of the ID you chose above.',
+              style: _verificationHelpStyle,
+            ),
+            if (_primary != null) ...[
+              const SizedBox(height: 4),
+              Text(
+                'Selected: ${_fileName(_primary!)}',
+                style: _verificationHelpStyle,
+              ),
+            ],
+            const SizedBox(height: 16),
+            const _VerificationFormLabel('Supporting Document'),
+            const SizedBox(height: 8),
+            _VerificationFileBox(
+              path: _secondary,
+              label: 'Supporting Document',
+              onPick: () async {
+                final value = await _pick();
+                if (value != null) setState(() => _secondary = value);
+              },
+            ),
+            const SizedBox(height: 4),
+            const Text(
+              'Accepted: Barangay clearance, NBI clearance, certificate of '
+              'employment, etc.',
+              style: _verificationHelpStyle,
+            ),
+            if (_secondary != null) ...[
+              const SizedBox(height: 4),
+              Text(
+                'Selected: ${_fileName(_secondary!)}',
+                style: _verificationHelpStyle,
+              ),
+            ],
+            const SizedBox(height: 16),
+            const _VerificationFormLabel('Additional Notes (Optional)'),
+            const SizedBox(height: 8),
+            _JobTextBox(
+              controller: _notes,
+              lines: 3,
+              hint: 'Add any notes about your submitted documents...',
+            ),
+            const SizedBox(height: 16),
+            Row(
+              children: [
+                FilledButton(
+                  onPressed: _submitting ? null : _submit,
+                  style: _jobButtonStyle(
+                    filled: true,
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    minimumSize: const Size(0, 38),
+                    fontSize: 16,
+                  ),
+                  child: Text(
+                    _submitting ? 'Submitting...' : 'Submit Documents',
+                  ),
+                ),
+                const SizedBox(width: 8),
+                OutlinedButton(
+                  onPressed: _submitting ? null : widget.onCancel,
+                  style: _jobButtonStyle(
+                    filled: false,
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    minimumSize: const Size(0, 38),
+                    fontSize: 16,
+                  ),
+                  child: const Text('Cancel'),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }
 
-class _VerificationIntro extends StatelessWidget {
-  const _VerificationIntro({required this.text});
+String _fileName(String path) => path.split(RegExp(r'[/\\]')).last;
+
+/// "December 2, 2026 at 10:27 PM", as the web writes a submission time.
+String _longDateTime(String value) {
+  final date = parseBackendDateTime(value.trim())?.toLocal();
+  if (date == null) return '';
+  const months = [
+    'January',
+    'February',
+    'March',
+    'April',
+    'May',
+    'June',
+    'July',
+    'August',
+    'September',
+    'October',
+    'November',
+    'December',
+  ];
+  return '${months[date.month - 1]} ${date.day}, ${date.year} at '
+      '${formatClockTime(date)}';
+}
+
+const _verificationValueStyle = TextStyle(
+  fontSize: 14.08,
+  height: 1.5,
+  color: GawaGoColors.inkMuted,
+);
+
+const _verificationHelpStyle = TextStyle(
+  fontSize: 14,
+  height: 1.5,
+  color: GawaGoColors.inkMuted,
+);
+
+/// The web's .verification-card: a titled card over a rule.
+class _VerificationCard extends StatelessWidget {
+  const _VerificationCard({required this.title, required this.child});
+
+  final String title;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      decoration: BoxDecoration(
+        color: GawaGoColors.surface,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: GawaGoColors.line),
+        boxShadow: const [
+          BoxShadow(
+            color: GawaGoColors.line,
+            blurRadius: 16.5,
+            offset: Offset(0, 8),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14.4),
+            decoration: const BoxDecoration(
+              border: Border(bottom: BorderSide(color: GawaGoColors.line)),
+            ),
+            child: Semantics(
+              header: true,
+              child: Text(
+                title,
+                style: const TextStyle(
+                  fontSize: 16,
+                  height: 1.5,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: 0.32,
+                  color: GawaGoColors.ink,
+                ),
+              ),
+            ),
+          ),
+          child,
+        ],
+      ),
+    );
+  }
+}
+
+/// A pale rounded box inside the card (banner, document, note); gold while
+/// the request waits for review.
+class _VerificationBox extends StatelessWidget {
+  const _VerificationBox({
+    required this.child,
+    this.pending = false,
+    this.padding = 20,
+  });
+
+  final Widget child;
+  final bool pending;
+  final double padding;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: EdgeInsets.all(padding),
+      decoration: BoxDecoration(
+        color: pending ? const Color(0x1FD6AA48) : const Color(0x80F1E7CC),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: pending ? const Color(0x73C49234) : GawaGoColors.line,
+        ),
+      ),
+      child: child,
+    );
+  }
+}
+
+class _VerificationHeading extends StatelessWidget {
+  const _VerificationHeading(this.text);
 
   final String text;
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: GawaGoColors.primary.withValues(alpha: 0.10),
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: GawaGoColors.primary.withValues(alpha: 0.45)),
-      ),
+    return Semantics(
+      header: true,
       child: Text(
         text,
-        style: const TextStyle(color: GawaGoColors.ink, height: 1.4),
+        style: gawagoHeading(
+          fontSize: 18.4,
+          height: 1.2,
+          fontWeight: FontWeight.w800,
+        ).copyWith(letterSpacing: -0.184),
       ),
     );
   }
 }
 
-class _VerificationDocumentPicker extends StatelessWidget {
-  const _VerificationDocumentPicker({
-    required this.title,
-    required this.subtitle,
-    required this.path,
-    required this.icon,
-    required this.onPick,
-  });
+class _VerificationLabel extends StatelessWidget {
+  const _VerificationLabel(this.text);
 
-  final String title;
-  final String subtitle;
-  final String? path;
-  final IconData icon;
-  final VoidCallback onPick;
+  final String text;
 
   @override
   Widget build(BuildContext context) {
-    final filename = path == null
-        ? 'No file selected'
-        : path!.split(RegExp(r'[/\\]')).last;
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: GawaGoColors.surface,
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: GawaGoColors.border),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Icon(icon, color: GawaGoColors.leafDeep),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  title,
-                  style: const TextStyle(fontWeight: FontWeight.w900),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 6),
-          Text(subtitle, style: const TextStyle(color: GawaGoColors.textMuted)),
-          const SizedBox(height: 12),
-          OutlinedButton.icon(
-            onPressed: onPick,
-            icon: const Icon(Icons.attach_file),
-            label: const Text('Choose file'),
-          ),
-          const SizedBox(height: 6),
-          Text(filename, maxLines: 1, overflow: TextOverflow.ellipsis),
-        ],
+    return Text(
+      text,
+      style: const TextStyle(
+        fontFamily: GawaGoColors.fontHeading,
+        fontSize: 14.4,
+        height: 1.5,
+        fontWeight: FontWeight.w800,
+        color: GawaGoColors.ink,
       ),
     );
   }
 }
 
-class _VerificationReadonlyCard extends StatelessWidget {
-  const _VerificationReadonlyCard({
-    required this.latest,
-    required this.verified,
-  });
+class _VerificationFormLabel extends StatelessWidget {
+  const _VerificationFormLabel(this.text);
 
-  final VerificationRequest latest;
-  final bool verified;
+  final String text;
 
   @override
   Widget build(BuildContext context) {
-    return _Card(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Align(
-            alignment: Alignment.centerLeft,
-            child: StatusBadge(
-              status: latest.status,
-              prefix: verified ? null : 'Status',
-            ),
-          ),
-          const SizedBox(height: 16),
-          _VerificationDocumentRow(
-            title: 'Primary ID',
-            value: latest.primaryName,
-            actionLabel: 'View Primary ID',
-          ),
-          _VerificationDocumentRow(
-            title: 'Supporting Document',
-            value: latest.secondaryName,
-            actionLabel: 'View Supporting Document',
-          ),
-          if (latest.reviewNote.isNotEmpty)
-            _VerificationDocumentRow(
-              title: 'Admin Note',
-              value: latest.reviewNote,
-            ),
-        ],
+    return Text(
+      text,
+      style: _jobFormText(
+        16,
+        weight: FontWeight.w700,
+        family: GawaGoColors.fontHeading,
       ),
     );
   }
 }
 
-class _VerificationDocumentRow extends StatelessWidget {
-  const _VerificationDocumentRow({
-    required this.title,
+/// One sent document: its name, and on the verified page a small
+/// "View ..." link (dimmed when there is no file to open).
+class _VerificationDocumentBox extends StatelessWidget {
+  const _VerificationDocumentBox({
+    required this.label,
     required this.value,
-    this.actionLabel,
+    this.buttonLabel,
+    this.url = '',
+    this.fileType = '',
   });
 
-  final String title;
+  final String label;
   final String value;
-  final String? actionLabel;
+  final String? buttonLabel;
+  final String url;
+  final String fileType;
+
+  void _open(BuildContext context) {
+    showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(label),
+        contentPadding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+        content: SizedBox(
+          width: double.maxFinite,
+          child: fileType == 'image'
+              ? AuthenticatedImage(
+                  url: url,
+                  fit: BoxFit.contain,
+                  unavailableLabel: 'Photo no longer available',
+                )
+              : CertificateFileNote(isPdf: fileType == 'pdf'),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('Close'),
+          ),
+        ],
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      width: double.infinity,
-      margin: const EdgeInsets.only(bottom: 12),
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: GawaGoColors.surface,
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: GawaGoColors.border),
-      ),
+    final canOpen = url.isNotEmpty;
+    return _VerificationBox(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            title,
-            style: const TextStyle(
-              color: GawaGoColors.ink,
-              fontSize: 16,
-              fontWeight: FontWeight.w900,
-            ),
-          ),
-          const SizedBox(height: 8),
-          Text(value.isEmpty ? 'Not available' : value),
-          if (actionLabel != null) ...[
-            const SizedBox(height: 10),
-            Text(
-              actionLabel!,
-              style: const TextStyle(
-                color: GawaGoColors.panelGreen,
-                fontWeight: FontWeight.w900,
+          _VerificationLabel(label),
+          const SizedBox(height: 4),
+          Text(value, style: _verificationValueStyle),
+          if (buttonLabel != null) ...[
+            const SizedBox(height: 12),
+            Opacity(
+              opacity: canOpen ? 1 : 0.75,
+              child: InkWell(
+                onTap: canOpen ? () => _open(context) : null,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    // The web's small card outline before the link.
+                    Container(
+                      width: 13.6,
+                      height: 10.4,
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(2),
+                        border: const Border.fromBorderSide(
+                          BorderSide(color: GawaGoColors.leafText, width: 2),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 5.6),
+                    Text(
+                      canOpen ? 'View $buttonLabel' : buttonLabel!,
+                      style: const TextStyle(
+                        fontSize: 13.12,
+                        height: 1.5,
+                        fontWeight: FontWeight.w700,
+                        color: GawaGoColors.leafText,
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
           ],
@@ -7885,22 +8935,89 @@ class _VerificationDocumentRow extends StatelessWidget {
   }
 }
 
+/// The web's file input: "Choose File | No file chosen" in a 38 px box.
+class _VerificationFileBox extends StatelessWidget {
+  const _VerificationFileBox({
+    required this.path,
+    required this.label,
+    required this.onPick,
+  });
+
+  final String? path;
+  final String label;
+  final VoidCallback onPick;
+
+  @override
+  Widget build(BuildContext context) {
+    final name = path == null ? 'No file chosen' : _fileName(path!);
+    return Semantics(
+      button: true,
+      label: '$label, Choose File, $name',
+      excludeSemantics: true,
+      child: Material(
+        color: GawaGoColors.input,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(10),
+          side: const BorderSide(color: GawaGoColors.inputBorder),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onPick,
+          child: SizedBox(
+            height: 38,
+            child: Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  alignment: Alignment.center,
+                  decoration: const BoxDecoration(
+                    color: GawaGoColors.surface,
+                    border: Border(
+                      right: BorderSide(color: GawaGoColors.inputBorder),
+                    ),
+                  ),
+                  child: Text('Choose File', style: _jobFormText(16)),
+                ),
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    child: Text(
+                      name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: _jobFormText(16),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The household Notifications page, laid out as the website's
+/// .household-notifications-container at phone width: the title with its
+/// unread count, then one panel holding the date filter, "Mark all as read"
+/// and the notifications under Today, Yesterday and Earlier.
 class _Notifications extends StatefulWidget {
   const _Notifications({
-    super.key,
     required this.repository,
-    required this.onOpenJob,
-    required this.onOpenMyReports,
-    required this.onToolbarChanged,
+    required this.onOpenPage,
+    required this.onOpenProfileFeedback,
     required this.onNotificationsChanged,
   });
 
   final HouseholdRepository repository;
-  final ValueChanged<int> onOpenJob;
 
-  /// A complaint update: My Complaints shows its status and resolution.
-  final VoidCallback onOpenMyReports;
-  final VoidCallback onToolbarChanged;
+  /// Where a tapped notification leads, as on the web
+  /// (openHouseholdNotification): Dashboard, Get Verified or My Complaints.
+  final ValueChanged<_Page> onOpenPage;
+
+  /// A review from a worker: My Profile's Feedback & Reviews tab.
+  final VoidCallback onOpenProfileFeedback;
   final VoidCallback onNotificationsChanged;
 
   @override
@@ -7912,21 +9029,7 @@ class _NotificationsState extends State<_Notifications> {
       .getNotifications();
   DateTime? _selectedDate;
   bool _markingAllRead = false;
-
-  bool get hasDateFilter => _selectedDate != null;
-
-  Future<void> chooseDate() => _chooseDate();
-
-  void clearDateFilter() {
-    if (_selectedDate == null) return;
-    setState(() => _selectedDate = null);
-    widget.onToolbarChanged();
-  }
-
-  Future<void> markAllRead() async {
-    if (_markingAllRead) return;
-    await _markAllRead(await _future);
-  }
+  int? _deletingId;
 
   void _reload() {
     setState(() {
@@ -7935,129 +9038,85 @@ class _NotificationsState extends State<_Notifications> {
     widget.onNotificationsChanged();
   }
 
-  Future<void> _viewDetails(WorkerNotification item) async {
+  /// The web's openHouseholdNotification: mark it read, then go where it
+  /// is about.
+  Future<void> _open(WorkerNotification item) async {
     if (!item.isRead) {
       try {
         await widget.repository.markNotificationRead(item.id);
       } catch (_) {
-        // Still show the notification; it just stays marked unread.
+        // Still go there; it just stays unread.
       }
     }
     if (!mounted) return;
-    // A complaint update goes where the resolution can be read (mobile
-    // worker audit, 2026-11-23).
-    if (item.actionType == 'complaint') {
-      widget.onOpenMyReports();
-      _reload();
-      return;
-    }
-    final jobId = item.targetJobId;
-    HouseholdJob? job;
-    if (jobId != null) {
-      try {
-        job = await widget.repository.getJob(jobId);
-      } catch (_) {
-        job = null;
-      }
-    }
-    if (!mounted) return;
-    await _showDetails(item, job: job);
     _reload();
+    final type = item.type.trim().toLowerCase();
+    if (item.actionType == 'complaint') {
+      widget.onOpenPage(_Page.myReports);
+    } else if (type == 'verification') {
+      widget.onOpenPage(_Page.verification);
+    } else if (type == 'review') {
+      widget.onOpenProfileFeedback();
+    } else if ((item.jobId ?? item.targetJobId) != null) {
+      // Applications, hires, reminders: the job's card is on the Dashboard.
+      widget.onOpenPage(_Page.dashboard);
+    }
   }
 
-  Future<void> _showDetails(WorkerNotification item, {HouseholdJob? job}) {
-    final application = job == null
-        ? null
-        : _applicationById(job, item.applicationId);
-    return showDialog<void>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Notification Details'),
-        content: _HouseholdNotificationPreview(
-          notification: item,
-          job: job,
-          application: application,
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Close'),
-          ),
-          // Not for a job that's over: it opened a hiring screen for a
-          // cancelled job (mobile household audit, 2026-11-23).
-          if (application != null &&
-              job != null &&
-              job.status != 'cancelled' &&
-              job.status != 'completed')
-            FilledButton(
-              onPressed: () {
-                Navigator.pop(context);
-                Navigator.of(this.context).push(
-                  MaterialPageRoute(
-                    builder: (_) => _ApplicantDetail(
-                      job: job,
-                      application: application,
-                      repository: widget.repository,
-                      onChanged: _reload,
-                    ),
-                  ),
-                );
-              },
-              child: Text(
-                application.status == 'hired' ||
-                        application.status == 'completed'
-                    ? 'View worker'
-                    : 'View applicant',
-              ),
-            ),
-          if (item.targetJobId != null &&
-              (application == null ||
-                  job?.status == 'cancelled' ||
-                  job?.status == 'completed'))
-            FilledButton(
-              onPressed: () {
-                Navigator.pop(context);
-                widget.onOpenJob(item.targetJobId!);
-              },
-              child: const Text('View job'),
-            ),
-        ],
-      ),
-    );
+  Future<void> _markRead(WorkerNotification item) async {
+    try {
+      await widget.repository.markNotificationRead(item.id);
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(friendlyApiError(error))));
+      }
+      return;
+    }
+    if (mounted) _reload();
   }
 
   Future<void> _delete(WorkerNotification item) async {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Delete notification?'),
-        content: const Text('This notification will be permanently removed.'),
+        title: const Text('Delete this notification?'),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
             child: const Text('Cancel'),
           ),
           FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: GawaGoColors.danger,
+              foregroundColor: Colors.white,
+            ),
             onPressed: () => Navigator.pop(context, true),
             child: const Text('Delete'),
           ),
         ],
       ),
     );
-    if (confirmed != true) return;
+    if (confirmed != true || !mounted) return;
+    setState(() => _deletingId = item.id);
     try {
       await widget.repository.deleteNotification(item.id);
-    } catch (_) {
+    } catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
+          SnackBar(
             content: Text(
-              "Couldn't delete that notification. Please try again.",
+              error is ApiException
+                  ? friendlyApiError(error)
+                  : 'Unable to delete notification.',
             ),
           ),
         );
       }
       return;
+    } finally {
+      if (mounted) setState(() => _deletingId = null);
     }
     _reload();
   }
@@ -8071,22 +9130,15 @@ class _NotificationsState extends State<_Notifications> {
     );
     if (selected != null && mounted) {
       setState(() => _selectedDate = selected);
-      widget.onToolbarChanged();
     }
   }
 
-  Future<void> _markAllRead(List<WorkerNotification> notifications) async {
-    final unread = notifications.where((item) => !item.isRead).toList();
-    if (unread.isEmpty) return;
+  Future<void> _markAllRead() async {
+    if (_markingAllRead) return;
     setState(() => _markingAllRead = true);
     try {
       await widget.repository.markAllNotificationsRead();
       _reload();
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('All notifications marked as read.')),
-        );
-      }
     } catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(
@@ -8108,72 +9160,85 @@ class _NotificationsState extends State<_Notifications> {
         }
         if (!snapshot.hasData) return const AppLoadingState();
         final notifications = snapshot.data!;
-        final visible = _selectedDate == null
+        final unread = notifications.where((item) => !item.isRead).length;
+        final selected = _selectedDate;
+        final visible = selected == null
             ? notifications
             : notifications.where((item) {
-                final date = item.createdDate;
+                final date = item.createdDate?.toLocal();
                 return date != null &&
-                    date.year == _selectedDate!.year &&
-                    date.month == _selectedDate!.month &&
-                    date.day == _selectedDate!.day;
+                    date.year == selected.year &&
+                    date.month == selected.month &&
+                    date.day == selected.day;
               }).toList();
-        final selectedDateLabel = _selectedDate == null
-            ? null
-            : 'Filtered: ${_selectedDate!.month}/${_selectedDate!.day}/${_selectedDate!.year}';
         return ListView(
-          padding: const EdgeInsets.all(12),
+          // The web's 12 px page padding at phone width; the bottom leaves
+          // room for the chat button.
+          padding: const EdgeInsets.fromLTRB(12, 12, 12, 96),
           children: [
-            NotificationControlsCard(
-              selectedDateLabel: selectedDateLabel,
-              markingAllRead: _markingAllRead,
-              onChooseDate: _chooseDate,
-              onClearDate: clearDateFilter,
-              onMarkAllRead: markAllRead,
+            _NotificationsTitle(unread: unread),
+            const SizedBox(height: 20),
+            Container(
+              padding: const EdgeInsets.all(20),
+              decoration: BoxDecoration(
+                color: GawaGoColors.surface,
+                borderRadius: BorderRadius.circular(18),
+                border: Border.all(color: GawaGoColors.line),
+                boxShadow: const [
+                  BoxShadow(
+                    color: GawaGoColors.line,
+                    blurRadius: 16.5,
+                    offset: Offset(0, 8),
+                  ),
+                ],
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  _NotificationDateFilter(
+                    date: selected,
+                    onChoose: _chooseDate,
+                    onClear: () => setState(() => _selectedDate = null),
+                  ),
+                  const SizedBox(height: 10),
+                  _NotificationOutlineButton(
+                    label: 'Mark all as read',
+                    onPressed: unread == 0 || _markingAllRead
+                        ? null
+                        : _markAllRead,
+                  ),
+                  const SizedBox(height: 20),
+                  if (visible.isEmpty)
+                    _NotificationEmptyCard(
+                      message: selected == null
+                          ? 'There are no applications or updates for this '
+                                'household account yet.'
+                          : 'No household notifications match the selected '
+                                'date.',
+                    ),
+                  for (final (index, item) in visible.indexed) ...[
+                    if (index == 0 ||
+                        notificationDayGroup(item.createdDate) !=
+                            notificationDayGroup(
+                              visible[index - 1].createdDate,
+                            )) ...[
+                      if (index > 0) const SizedBox(height: 16),
+                      _NotificationGroupHeading(
+                        notificationDayGroup(item.createdDate),
+                      ),
+                    ],
+                    const SizedBox(height: 16),
+                    _HouseholdNotificationItem(
+                      item: item,
+                      busy: _deletingId == item.id,
+                      onOpen: () => _open(item),
+                      onMarkRead: () => _markRead(item),
+                      onDelete: () => _delete(item),
+                    ),
+                  ],
+                ],
+              ),
             ),
-            if (notifications.isEmpty)
-              const AppEmptyState(message: 'No notifications.')
-            else if (visible.isEmpty)
-              const AppEmptyState(
-                message: 'No notifications found for the selected date.',
-              ),
-            // Under "Today", "Yesterday" and "Earlier", like the website.
-            for (final (index, item) in visible.indexed) ...[
-              if (index == 0 ||
-                  notificationDayGroup(item.createdDate) !=
-                      notificationDayGroup(visible[index - 1].createdDate))
-                NotificationDayHeading(
-                  label: notificationDayGroup(item.createdDate),
-                ),
-              StatusCard(
-                // The card opens it; only the menu did before.
-                onTap: () => _viewDetails(item),
-                icon: item.requiresAction
-                    ? Icons.notification_important_outlined
-                    : Icons.notifications_none,
-                title: item.title,
-                status: item.requiresAction ? 'Action Required' : null,
-                subtitle:
-                    '${item.message}\n${notificationListTime(item.createdDate, fallback: item.displayDate)}',
-                emphasized: !item.isRead,
-                trailing: NotificationActionMenu(
-                  showMarkRead: !item.isRead,
-                  onSelected: (value) async {
-                    if (value == 'details') {
-                      await _viewDetails(item);
-                    } else if (value == 'read') {
-                      try {
-                        await widget.repository.markNotificationRead(item.id);
-                      } catch (_) {
-                        return;
-                      }
-                      _reload();
-                    } else {
-                      await _delete(item);
-                    }
-                  },
-                ),
-              ),
-            ],
           ],
         );
       },
@@ -8181,103 +9246,497 @@ class _NotificationsState extends State<_Notifications> {
   }
 }
 
-class _HouseholdNotificationPreview extends StatelessWidget {
-  const _HouseholdNotificationPreview({
-    required this.notification,
-    required this.job,
-    required this.application,
-  });
+/// "Notifications" with the green unread count, like the web's
+/// .household-notifications-title and its .nav-count-badge.
+class _NotificationsTitle extends StatelessWidget {
+  const _NotificationsTitle({required this.unread});
 
-  final WorkerNotification notification;
-  final HouseholdJob? job;
-  final HouseholdApplication? application;
+  final int unread;
 
   @override
   Widget build(BuildContext context) {
-    return SingleChildScrollView(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
+    return Semantics(
+      header: true,
+      child: Row(
         children: [
-          Text(notification.message),
-          const SizedBox(height: 12),
-          Text(
-            notification.displayDate,
-            style: const TextStyle(color: GawaGoColors.textMuted),
+          Flexible(
+            child: Text(
+              'Notifications',
+              style: gawagoHeading(
+                fontSize: 24.8,
+                height: 1.15,
+              ).copyWith(letterSpacing: -0.248),
+            ),
           ),
-          if (application != null) ...[
-            const SizedBox(height: 16),
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                CircleAvatar(
-                  radius: 28,
-                  backgroundColor: GawaGoColors.surfaceMuted,
-                  child: Text(
-                    _initial(application!.workerName),
-                    style: const TextStyle(
-                      fontFamily: GawaGoColors.fontHeading,
-                      color: GawaGoColors.textMuted,
-                      fontSize: 20,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
+          if (unread > 0) ...[
+            // The h1's 12 px gap plus the badge's own 8 px margin.
+            const SizedBox(width: 20),
+            Container(
+              constraints: const BoxConstraints(minWidth: 21.6),
+              height: 21.6,
+              padding: const EdgeInsets.symmetric(horizontal: 5.6),
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: GawaGoColors.primary,
+                borderRadius: BorderRadius.circular(999),
+              ),
+              child: Text(
+                '$unread',
+                semanticsLabel: '$unread unread',
+                style: const TextStyle(
+                  fontFamily: GawaGoColors.fontHeading,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  height: 1,
+                  color: GawaGoColors.onPrimary,
                 ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        application!.workerName.isEmpty
-                            ? application!.workerUsername
-                            : application!.workerName,
-                        style: const TextStyle(
-                          fontFamily: GawaGoColors.fontHeading,
-                          color: GawaGoColors.text,
-                          fontSize: 18,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      // Where this worker stands on the job, instead of the
-                      // placeholder "Worker profile summary is available in
-                      // full details." (mobile household audit, 2026-11-23).
-                      Text(
-                        application!.statusLabel.isNotEmpty
-                            ? application!.statusLabel
-                            : applicationStatusLabel(application!.status),
-                        style: const TextStyle(color: GawaGoColors.textMuted),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            _CompactProfileFact(
-              label: 'Verification',
-              value: formatStatus(application!.workerVerificationStatus),
-            ),
-            _CompactProfileFact(
-              label: 'Rating',
-              value: application!.workerRatingLabel,
-            ),
-            _CompactProfileFact(
-              label: 'Worker Rate',
-              value: application!.workerRateLabel,
-            ),
-          ],
-          if (job != null) ...[
-            const SizedBox(height: 12),
-            _CompactProfileFact(label: 'Job', value: job!.title),
-            _CompactProfileFact(label: 'Location', value: job!.locationLabel),
-            _CompactProfileFact(
-              label: 'Rate',
-              value: formatJobRate(job!.serviceRate, job!.rateTypeLabel),
+              ),
             ),
           ],
         ],
+      ),
+    );
+  }
+}
+
+/// The web's .household-notifications-filter: a centred "Filter Date"
+/// label over a date box, and a small Clear button once a date is set.
+class _NotificationDateFilter extends StatelessWidget {
+  const _NotificationDateFilter({
+    required this.date,
+    required this.onChoose,
+    required this.onClear,
+  });
+
+  final DateTime? date;
+  final VoidCallback onChoose;
+  final VoidCallback onClear;
+
+  @override
+  Widget build(BuildContext context) {
+    final value = date;
+    final text = value == null
+        ? 'mm/dd/yyyy'
+        : '${value.month.toString().padLeft(2, '0')}/'
+              '${value.day.toString().padLeft(2, '0')}/${value.year}';
+    return Padding(
+      padding: const EdgeInsets.all(8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Text(
+            'Filter Date',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: 16,
+              height: 1.5,
+              fontWeight: FontWeight.w700,
+              color: GawaGoColors.inkMuted,
+            ),
+          ),
+          const SizedBox(height: 10),
+          Semantics(
+            button: true,
+            label: value == null
+                ? 'Filter Date, no date chosen'
+                : 'Filter Date, $text',
+            excludeSemantics: true,
+            child: Material(
+              color: GawaGoColors.input,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(10),
+                side: const BorderSide(color: GawaGoColors.inputBorder),
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: InkWell(
+                onTap: onChoose,
+                child: SizedBox(
+                  height: 42,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            text,
+                            style: const TextStyle(
+                              fontSize: 16,
+                              color: GawaGoColors.ink,
+                            ),
+                          ),
+                        ),
+                        const Icon(
+                          Icons.calendar_today,
+                          size: 17,
+                          color: GawaGoColors.ink,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          if (value != null) ...[
+            const SizedBox(height: 10),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: OutlinedButton(
+                onPressed: onClear,
+                style: OutlinedButton.styleFrom(
+                  minimumSize: const Size(0, 31),
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  visualDensity: VisualDensity.standard,
+                  foregroundColor: GawaGoColors.ink,
+                  side: const BorderSide(color: GawaGoColors.lineStrong),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  textStyle: const TextStyle(
+                    fontFamily: GawaGoColors.fontBody,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                child: const Text('Clear'),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// The web's full-width outline "Mark all as read" button.
+class _NotificationOutlineButton extends StatelessWidget {
+  const _NotificationOutlineButton({required this.label, this.onPressed});
+
+  final String label;
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    return OutlinedButton(
+      onPressed: onPressed,
+      style: ButtonStyle(
+        minimumSize: const WidgetStatePropertyAll(Size.fromHeight(46.8)),
+        padding: const WidgetStatePropertyAll(
+          EdgeInsets.symmetric(horizontal: 20),
+        ),
+        visualDensity: VisualDensity.standard,
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        foregroundColor: WidgetStateProperty.resolveWith(
+          (states) => states.contains(WidgetState.disabled)
+              ? GawaGoColors.ink.withValues(alpha: 0.65)
+              : GawaGoColors.ink,
+        ),
+        side: const WidgetStatePropertyAll(
+          BorderSide(color: GawaGoColors.lineStrong),
+        ),
+        shape: WidgetStatePropertyAll(
+          RoundedRectangleBorder(borderRadius: BorderRadius.circular(11)),
+        ),
+        textStyle: const WidgetStatePropertyAll(
+          TextStyle(
+            fontFamily: GawaGoColors.fontBody,
+            fontSize: 16,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+      ),
+      child: Text(label),
+    );
+  }
+}
+
+/// TODAY / YESTERDAY / EARLIER over the web's notification groups.
+class _NotificationGroupHeading extends StatelessWidget {
+  const _NotificationGroupHeading(this.label);
+
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 10),
+      child: Semantics(
+        header: true,
+        child: Text(
+          label.toUpperCase(),
+          style: const TextStyle(
+            fontFamily: GawaGoColors.fontHeading,
+            fontSize: 12.48,
+            height: 1.2,
+            leadingDistribution: TextLeadingDistribution.even,
+            fontWeight: FontWeight.w700,
+            letterSpacing: 1.0,
+            color: GawaGoColors.textFaint,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+const _notificationTitleStyle = TextStyle(
+  fontFamily: GawaGoColors.fontHeading,
+  fontSize: 16,
+  height: 1.2,
+  fontWeight: FontWeight.w500,
+  letterSpacing: -0.16,
+  color: GawaGoColors.ink,
+);
+
+const _notificationMessageStyle = TextStyle(
+  fontSize: 16,
+  height: 1.5,
+  color: GawaGoColors.inkMuted,
+);
+
+/// The card shape the web gives .household-notification-item: a 4 px left
+/// edge (green while unread), square on the left and rounded on the right.
+class _NotificationCardFrame extends StatelessWidget {
+  const _NotificationCardFrame({required this.unread, required this.child});
+
+  final bool unread;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    const radius = BorderRadius.horizontal(right: Radius.circular(14));
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: radius,
+        boxShadow: unread
+            ? const [
+                BoxShadow(
+                  color: GawaGoColors.line,
+                  blurRadius: 16.5,
+                  offset: Offset(0, 8),
+                ),
+              ]
+            : null,
+      ),
+      child: ClipRRect(
+        borderRadius: radius,
+        child: Material(
+          color: unread ? GawaGoColors.surface : GawaGoColors.surfaceMuted,
+          child: Container(
+            decoration: BoxDecoration(
+              border: Border(
+                left: BorderSide(
+                  width: 4,
+                  color: unread ? GawaGoColors.primary : Colors.transparent,
+                ),
+              ),
+            ),
+            child: child,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _HouseholdNotificationItem extends StatelessWidget {
+  const _HouseholdNotificationItem({
+    required this.item,
+    required this.busy,
+    required this.onOpen,
+    required this.onMarkRead,
+    required this.onDelete,
+  });
+
+  final WorkerNotification item;
+  final bool busy;
+  final VoidCallback onOpen;
+  final VoidCallback onMarkRead;
+  final VoidCallback onDelete;
+
+  @override
+  Widget build(BuildContext context) {
+    final unread = !item.isRead;
+    final time = notificationListTime(
+      item.createdDate,
+      fallback: item.displayDate,
+    );
+    return _NotificationCardFrame(
+      unread: unread,
+      child: InkWell(
+        onTap: onOpen,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 15.2, 16, 15.2),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 4),
+                      child: Row(
+                        children: [
+                          if (unread) ...[
+                            const _NotificationNewPill(),
+                            const SizedBox(width: 8),
+                          ],
+                          Flexible(
+                            child: Text(
+                              time,
+                              style: const TextStyle(
+                                fontSize: 14,
+                                height: 1.5,
+                                color: GawaGoColors.inkMuted,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Text(item.title, style: _notificationTitleStyle),
+                    const SizedBox(height: 4),
+                    Text(item.message, style: _notificationMessageStyle),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 16),
+              _NotificationMenuButton(
+                title: item.title,
+                showMarkRead: unread,
+                enabled: !busy,
+                onMarkRead: onMarkRead,
+                onDelete: onDelete,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The web's small green "New" tag (.worker-notification-new).
+class _NotificationNewPill extends StatelessWidget {
+  const _NotificationNewPill();
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 1),
+      decoration: BoxDecoration(
+        color: GawaGoColors.primary,
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: const Text(
+        'New',
+        style: TextStyle(
+          fontSize: 11.52,
+          height: 1.5,
+          fontWeight: FontWeight.w700,
+          letterSpacing: 0.23,
+          color: GawaGoColors.onPrimary,
+        ),
+      ),
+    );
+  }
+}
+
+/// The 40 px round ⋮ button and its small white menu: "Mark as read" while
+/// unread, and a red "Delete".
+class _NotificationMenuButton extends StatelessWidget {
+  const _NotificationMenuButton({
+    required this.title,
+    required this.showMarkRead,
+    required this.enabled,
+    required this.onMarkRead,
+    required this.onDelete,
+  });
+
+  final String title;
+  final bool showMarkRead;
+  final bool enabled;
+  final VoidCallback onMarkRead;
+  final VoidCallback onDelete;
+
+  @override
+  Widget build(BuildContext context) {
+    const itemStyle = TextStyle(
+      fontFamily: GawaGoColors.fontBody,
+      fontSize: 16,
+      fontWeight: FontWeight.w800,
+      color: GawaGoColors.ink,
+    );
+    return PopupMenuButton<String>(
+      tooltip: 'Actions for $title',
+      enabled: enabled,
+      padding: EdgeInsets.zero,
+      offset: const Offset(0, 45.6),
+      color: Colors.white,
+      elevation: 6,
+      shadowColor: const Color(0x2E10251A),
+      menuPadding: EdgeInsets.zero,
+      constraints: const BoxConstraints(minWidth: 150, maxWidth: 150),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(10),
+        side: const BorderSide(color: GawaGoColors.border),
+      ),
+      popUpAnimationStyle: AnimationStyle.noAnimation,
+      onSelected: (value) => value == 'read' ? onMarkRead() : onDelete(),
+      itemBuilder: (_) => [
+        if (showMarkRead)
+          const PopupMenuItem(
+            value: 'read',
+            height: 45.6,
+            padding: EdgeInsets.symmetric(horizontal: 13.6),
+            child: Text('Mark as read', style: itemStyle),
+          ),
+        PopupMenuItem(
+          value: 'delete',
+          height: 45.6,
+          padding: const EdgeInsets.symmetric(horizontal: 13.6),
+          child: Text(
+            'Delete',
+            style: itemStyle.copyWith(color: const Color(0xFFB42318)),
+          ),
+        ),
+      ],
+      child: const SizedBox(
+        width: 40,
+        height: 40,
+        child: Center(
+          child: Icon(Icons.more_vert, size: 26, color: GawaGoColors.ink),
+        ),
+      ),
+    );
+  }
+}
+
+/// "No notifications found" in the web's read-card style.
+class _NotificationEmptyCard extends StatelessWidget {
+  const _NotificationEmptyCard({required this.message});
+
+  final String message;
+
+  @override
+  Widget build(BuildContext context) {
+    return _NotificationCardFrame(
+      unread: false,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 15.2, 16, 15.2),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'No notifications found',
+              style: _notificationTitleStyle,
+            ),
+            const SizedBox(height: 4),
+            Text(message, style: _notificationMessageStyle),
+          ],
+        ),
       ),
     );
   }
@@ -8316,27 +9775,6 @@ HouseholdApplication? _applicationForWorker(
     }
   }
   return null;
-}
-
-HouseholdApplication? _applicationById(HouseholdJob job, int? applicationId) {
-  if (applicationId == null) return null;
-  for (final application in job.applications) {
-    if (application.id == applicationId) return application;
-  }
-  return null;
-}
-
-class _Card extends StatelessWidget {
-  const _Card({required this.child});
-  final Widget child;
-  @override
-  Widget build(BuildContext context) => Card(
-    shape: RoundedRectangleBorder(
-      borderRadius: BorderRadius.circular(8),
-      side: const BorderSide(color: GawaGoColors.border),
-    ),
-    child: Padding(padding: const EdgeInsets.all(14), child: child),
-  );
 }
 
 /// Post-a-job landing screen: the workers the AI recommender ranked highest

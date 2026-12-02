@@ -20,10 +20,17 @@ class ProfileTabs extends StatelessWidget {
   Widget build(BuildContext context) {
     return Container(
       padding: const EdgeInsets.all(4),
+      // The web's .profile-tabs: no outline, a soft shadow.
       decoration: BoxDecoration(
         color: GawaGoColors.surface,
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: GawaGoColors.border),
+        boxShadow: const [
+          BoxShadow(
+            color: GawaGoColors.line,
+            blurRadius: 16.5,
+            offset: Offset(0, 8),
+          ),
+        ],
       ),
       child: Row(
         children: [
@@ -34,33 +41,31 @@ class ProfileTabs extends StatelessWidget {
                 selected: i == selected,
                 button: true,
                 child: Material(
-                  color: i == selected
-                      ? GawaGoColors.deepGreen
-                      : Colors.transparent,
+                  color: i == selected ? GawaGoColors.ink : Colors.transparent,
                   borderRadius: BorderRadius.circular(9),
                   child: InkWell(
                     borderRadius: BorderRadius.circular(9),
                     onTap: () => onChanged(i),
                     child: ConstrainedBox(
-                      constraints: const BoxConstraints(minHeight: 44),
+                      constraints: const BoxConstraints(minHeight: 46.2),
                       child: Center(
                         child: Padding(
                           padding: const EdgeInsets.symmetric(
-                            horizontal: 6,
-                            vertical: 6,
+                            horizontal: 6.4,
+                            vertical: 8,
                           ),
                           child: Text(
                             labels[i],
                             textAlign: TextAlign.center,
                             style: TextStyle(
                               fontFamily: GawaGoColors.fontBody,
-                              fontSize: 13,
+                              fontSize: 13.12,
                               height: 1.15,
                               fontWeight: FontWeight.w700,
                               letterSpacing: 0,
                               color: i == selected
                                   ? Colors.white
-                                  : GawaGoColors.textMuted,
+                                  : GawaGoColors.inkMuted,
                             ),
                           ),
                         ),

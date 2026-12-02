@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/api/gawago_api.dart';
 import '../../core/errors/api_error.dart';
+import '../../core/theme/gawago_colors.dart';
 
 /// Change the signed-in account's password. There was no way to do this
 /// except Forgot password, though a new admin is told to change the
@@ -54,6 +55,7 @@ class _ChangePasswordFormState extends State<ChangePasswordForm> {
   final _confirm = TextEditingController();
   bool _saving = false;
   String? _error;
+  String? _notice;
 
   @override
   void dispose() {
@@ -81,6 +83,7 @@ class _ChangePasswordFormState extends State<ChangePasswordForm> {
     setState(() {
       _saving = true;
       _error = null;
+      _notice = null;
     });
     try {
       await GawaGoApi.changePassword(
@@ -91,12 +94,13 @@ class _ChangePasswordFormState extends State<ChangePasswordForm> {
       if (widget.onChanged != null) {
         widget.onChanged!();
       } else {
-        _current.clear();
-        _next.clear();
-        _confirm.clear();
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Your password was updated.')),
-        );
+        // The web clears the form and says so in a green line.
+        setState(() {
+          _current.clear();
+          _next.clear();
+          _confirm.clear();
+          _notice = 'Your password was updated.';
+        });
       }
     } catch (error) {
       if (mounted) setState(() => _error = friendlyApiError(error));
@@ -105,42 +109,42 @@ class _ChangePasswordFormState extends State<ChangePasswordForm> {
     }
   }
 
+  /// Labels, 38 px boxes, alerts and button as on the web's
+  /// ChangePasswordCard.
   @override
   Widget build(BuildContext context) {
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        TextField(
-          controller: _current,
-          obscureText: true,
-          decoration: const InputDecoration(labelText: 'Current password'),
-        ),
-        const SizedBox(height: 12),
-        TextField(
+        const _PasswordLabel('Current password'),
+        const SizedBox(height: 8),
+        _PasswordBox(controller: _current, autofill: AutofillHints.password),
+        const SizedBox(height: 8),
+        const _PasswordLabel('New password'),
+        const SizedBox(height: 8),
+        _PasswordBox(
           controller: _next,
-          obscureText: true,
-          decoration: const InputDecoration(
-            labelText: 'New password',
-            hintText: 'At least 8 characters',
-          ),
+          hint: 'At least 8 characters',
+          autofill: AutofillHints.newPassword,
         ),
-        const SizedBox(height: 12),
-        TextField(
-          controller: _confirm,
-          obscureText: true,
-          decoration: const InputDecoration(labelText: 'Confirm new password'),
-        ),
+        const SizedBox(height: 8),
+        const _PasswordLabel('Confirm new password'),
+        const SizedBox(height: 8),
+        _PasswordBox(controller: _confirm, autofill: AutofillHints.newPassword),
         if (_error != null) ...[
-          const SizedBox(height: 12),
-          Text(
-            _error!,
-            style: TextStyle(color: Theme.of(context).colorScheme.error),
-          ),
+          const SizedBox(height: 8),
+          _PasswordAlert(message: _error!, success: false),
         ],
-        const SizedBox(height: 16),
+        if (_notice != null) ...[
+          const SizedBox(height: 8),
+          _PasswordAlert(message: _notice!, success: true),
+        ],
+        const SizedBox(height: 14),
         Row(
-          mainAxisAlignment: MainAxisAlignment.end,
+          mainAxisAlignment: widget.onCancel != null
+              ? MainAxisAlignment.end
+              : MainAxisAlignment.start,
           children: [
             if (widget.onCancel != null) ...[
               TextButton(
@@ -151,11 +155,144 @@ class _ChangePasswordFormState extends State<ChangePasswordForm> {
             ],
             FilledButton(
               onPressed: _saving ? null : _submit,
-              child: Text(_saving ? 'Updating…' : 'Update Password'),
+              style: ButtonStyle(
+                backgroundColor: WidgetStateProperty.resolveWith(
+                  (states) => states.contains(WidgetState.disabled)
+                      ? GawaGoColors.primary.withValues(alpha: 0.65)
+                      : GawaGoColors.primary,
+                ),
+                foregroundColor: const WidgetStatePropertyAll(
+                  GawaGoColors.onPrimary,
+                ),
+                minimumSize: const WidgetStatePropertyAll(Size(0, 38)),
+                padding: const WidgetStatePropertyAll(
+                  EdgeInsets.symmetric(horizontal: 12),
+                ),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                visualDensity: VisualDensity.standard,
+                elevation: const WidgetStatePropertyAll(0),
+                shape: WidgetStatePropertyAll(
+                  RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                ),
+                textStyle: const WidgetStatePropertyAll(
+                  TextStyle(
+                    fontFamily: GawaGoColors.fontBody,
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              child: Text(_saving ? 'Updating...' : 'Update Password'),
             ),
           ],
         ),
       ],
+    );
+  }
+}
+
+class _PasswordLabel extends StatelessWidget {
+  const _PasswordLabel(this.text);
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 6),
+      child: Text(
+        text,
+        style: const TextStyle(
+          fontFamily: GawaGoColors.fontHeading,
+          fontSize: 13,
+          height: 1.5,
+          fontWeight: FontWeight.w700,
+          color: GawaGoColors.ink,
+        ),
+      ),
+    );
+  }
+}
+
+class _PasswordBox extends StatelessWidget {
+  const _PasswordBox({required this.controller, this.hint, this.autofill});
+
+  final TextEditingController controller;
+  final String? hint;
+  final String? autofill;
+
+  @override
+  Widget build(BuildContext context) {
+    const text = TextStyle(
+      fontFamily: GawaGoColors.fontBody,
+      fontSize: 16,
+      height: 1.5,
+      leadingDistribution: TextLeadingDistribution.even,
+      color: GawaGoColors.ink,
+    );
+    return Container(
+      height: 38,
+      padding: const EdgeInsets.symmetric(horizontal: 12),
+      alignment: Alignment.centerLeft,
+      decoration: BoxDecoration(
+        color: GawaGoColors.input,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: GawaGoColors.inputBorder),
+      ),
+      child: TextField(
+        controller: controller,
+        obscureText: true,
+        autofillHints: autofill == null ? null : [autofill!],
+        style: text,
+        // Every border, fill and padding off, or the app theme's input style
+        // draws a second box inside this one.
+        decoration: InputDecoration(
+          isCollapsed: true,
+          filled: false,
+          contentPadding: EdgeInsets.zero,
+          border: InputBorder.none,
+          enabledBorder: InputBorder.none,
+          focusedBorder: InputBorder.none,
+          disabledBorder: InputBorder.none,
+          hintText: hint,
+          hintStyle: text.copyWith(color: GawaGoColors.textFaint),
+        ),
+      ),
+    );
+  }
+}
+
+/// Bootstrap's small alert, red for a problem and green once updated.
+class _PasswordAlert extends StatelessWidget {
+  const _PasswordAlert({required this.message, required this.success});
+
+  final String message;
+  final bool success;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      liveRegion: true,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+        decoration: BoxDecoration(
+          color: success ? const Color(0xFFD1E7DD) : const Color(0xFFF8D7DA),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(
+            color: success ? const Color(0xFFBADBCC) : const Color(0xFFF5C2C7),
+          ),
+        ),
+        child: Text(
+          message,
+          style: TextStyle(
+            fontSize: 14,
+            height: 1.5,
+            color: success ? const Color(0xFF0F5132) : const Color(0xFF842029),
+          ),
+        ),
+      ),
     );
   }
 }

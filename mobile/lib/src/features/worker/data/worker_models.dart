@@ -779,6 +779,10 @@ class VerificationRequest {
     required this.submittedAt,
     required this.reviewNote,
     this.reviewedAt = '',
+    this.primaryUrl = '',
+    this.secondaryUrl = '',
+    this.primaryFileType = '',
+    this.secondaryFileType = '',
   });
 
   final int id;
@@ -790,6 +794,14 @@ class VerificationRequest {
 
   /// When the admin approved (or rejected) it; empty while pending.
   final String reviewedAt;
+
+  /// The sent files, served only to their owner and admins; "" if none.
+  final String primaryUrl;
+  final String secondaryUrl;
+
+  /// "image", "pdf", "file" or "": whether the app can show the file.
+  final String primaryFileType;
+  final String secondaryFileType;
 
   /// "Approved on Oct 20, 2026. " for the verified screen, or "".
   String get approvedOnSentence {
@@ -808,6 +820,10 @@ class VerificationRequest {
       submittedAt: _text(json['submitted_at']),
       reviewNote: _text(json['review_note']),
       reviewedAt: _text(json['reviewed_at']),
+      primaryUrl: _text(json['primary_id_preview']),
+      secondaryUrl: _text(json['secondary_doc_preview']),
+      primaryFileType: _text(json['primary_id_file_type']),
+      secondaryFileType: _text(json['secondary_doc_file_type']),
     );
   }
 }
