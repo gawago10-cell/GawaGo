@@ -1,8 +1,10 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:file_selector/file_selector.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
@@ -188,6 +190,20 @@ class _HouseholdHomeScreenState extends State<HouseholdHomeScreen>
   }
 
   void _select(_Page page) {
+    // As on the web (openHouseholdPostJob): a household that isn't verified
+    // is told so and taken to Get Verified instead of the form.
+    final status = _verificationStatus?.trim().toLowerCase();
+    if (page == _Page.postJob && status != null && status != 'verified') {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Your household account must be verified before you can post a '
+            'job.',
+          ),
+        ),
+      );
+      page = _Page.verification;
+    }
     setState(() {
       _page = page;
       _visitedPages.add(page);
@@ -318,6 +334,7 @@ class _HouseholdHomeScreenState extends State<HouseholdHomeScreen>
         visible: _page == _Page.postJob,
         onCancel: () => _select(_Page.dashboard),
         onOpenJobs: () => _select(_Page.jobs),
+        onOpenVerification: () => _select(_Page.verification),
         onCreated: _openJobMatches,
         onNetworkUncertainty: () => _select(_Page.jobs),
       ),
@@ -1987,6 +2004,7 @@ class _PostJob extends StatefulWidget {
     required this.onCreated,
     required this.onCancel,
     this.onOpenJobs,
+    this.onOpenVerification,
     this.onNetworkUncertainty,
     this.visible = true,
   });
@@ -2004,12 +2022,95 @@ class _PostJob extends StatefulWidget {
   /// Opens My Jobs, where a finished job's worker is rated.
   final VoidCallback? onOpenJobs;
 
+  /// Opens Get Verified, for a household that isn't verified yet.
+  final VoidCallback? onOpenVerification;
+
   /// Called when the connection dropped before the server confirmed, so the
   /// job may or may not exist and the household should go and look.
   final VoidCallback? onNetworkUncertainty;
 
   @override
   State<_PostJob> createState() => _PostJobState();
+}
+
+/// A saved location's barangay and street, read the way the web reads it
+/// (locationUtils.parseLocationLabel): the city, province and country are
+/// not a street.
+({String? barangay, String street}) _savedJobLocation(String label) {
+  final parts = label
+      .split(',')
+      .map((part) => part.trim())
+      .where((part) => part.isNotEmpty)
+      .toList();
+  for (var i = 0; i < parts.length; i++) {
+    final barangay = _knownBarangay(parts[i]);
+    if (barangay != null) {
+      return (
+        barangay: barangay,
+        street: [
+          for (var j = 0; j < parts.length; j++)
+            if (j != i && !_isGenericAddressPart(parts[j])) parts[j],
+        ].join(', '),
+      );
+    }
+  }
+  return (
+    barangay: null,
+    street: parts.where((part) => !_isGenericAddressPart(part)).join(', '),
+  );
+}
+
+String? _knownBarangay(String value) {
+  final name = value
+      .trim()
+      .replaceFirst(RegExp(r'^barangay\s+', caseSensitive: false), '')
+      .toLowerCase();
+  return gawagoBarangays
+      .where((barangay) => barangay.toLowerCase() == name)
+      .firstOrNull;
+}
+
+bool _isGenericAddressPart(String part) => RegExp(
+  r'^(barangay\s+)?(tayabas|tayabas city|quezon|qz|philippines|poblacion)$',
+  caseSensitive: false,
+).hasMatch(part.trim());
+
+/// The street the form fills in itself for a barangay, as on the web.
+String _barangayStreetFiller(String barangay) =>
+    'Barangay $barangay, Tayabas City';
+
+/// Text the form wrote into the street field itself, which a new barangay
+/// or pin may replace; anything else was typed and is kept (the web's
+/// isAutoFilledStreetAddress).
+bool _isAutoFilledStreet(String text) {
+  final value = text.trim();
+  return value.isEmpty ||
+      _isGenericAddressPart(value) ||
+      RegExp(
+        r'^barangay\s+.+,\s*tayabas city$',
+        caseSensitive: false,
+      ).hasMatch(value) ||
+      RegExp(
+        r'^tayabas city coordinates\s',
+        caseSensitive: false,
+      ).hasMatch(value);
+}
+
+/// The barangay whose centre is nearest [point], or null without centres.
+String? _nearestBarangay(LatLng point) {
+  const distance = Distance();
+  String? nearest;
+  var best = double.infinity;
+  for (final barangay in gawagoBarangays) {
+    final center = barangayCenter(barangay);
+    if (center == null) continue;
+    final meters = distance.as(LengthUnit.Meter, point, center);
+    if (meters < best) {
+      best = meters;
+      nearest = barangay;
+    }
+  }
+  return nearest;
 }
 
 class _PostJobState extends State<_PostJob> {
@@ -2027,9 +2128,35 @@ class _PostJobState extends State<_PostJob> {
   String _rateType = 'Per Day';
   DateTime? _startDate;
   DateTime? _endDate;
+
+  /// The job site on the map. Opening the page or choosing a barangay puts
+  /// it at the barangay's centre as a suggestion only; posting needs a pin
+  /// the household chose -- a tap on the map or their current location --
+  /// as on the web (useHouseholdJobLocation.isConfirmedJobPin). It used to
+  /// default to the profile's home pin, accepted without a look.
   LatLng? _pin;
+  bool _pinConfirmed = false;
+
+  /// "Pin on Map Manually" pressed: the button then reads "Tap the Map to
+  /// Pin", as the web's reads "Click the Map to Pin".
+  bool _manualMode = false;
+
+  /// What the yellow note under the map says about the pin, if anything.
+  String _pinNote = '';
+
+  /// Bumped to move the map to [_mapTarget].
+  int _mapMoves = 0;
+  LatLng? _mapTarget;
+
   final List<String> _imagePaths = [];
+  final Map<String, int> _imageBytes = {};
+  String _imageError = '';
+  String _submitError = '';
   bool _posting = false;
+
+  /// The form takes the household's saved barangay and street each time
+  /// the page opens, like the web's openHouseholdPostJob.
+  bool _prefilled = false;
 
   // The form fields and the map, so a refused Post Job can bring the first
   // problem into view: the errors sat above the screen while the person
@@ -2058,12 +2185,14 @@ class _PostJobState extends State<_PostJob> {
   /// fields." (Post a Job audit, 2026-11-13).
   bool _showErrors = false;
 
-  void _refreshErrors() {
-    if (_showErrors && mounted) setState(() {});
+  /// Typing changes the red asterisks (they show only while a field is
+  /// empty) and, once Post Job was pressed, the messages under the fields.
+  void _onFieldText() {
+    if (mounted) setState(() {});
   }
 
-  /// The same rules as the website (frontend/src/utils/jobFormValidation.js);
-  /// the title and street are optional there too.
+  /// The same rules as the website (frontend/src/utils/jobFormValidation.js):
+  /// the title, barangay and street are optional there too.
   Map<String, String> get _errors {
     final errors = <String, String>{};
     final skill = _skill;
@@ -2072,7 +2201,6 @@ class _PostJobState extends State<_PostJob> {
     } else if (isOtherSkillChoice(skill) && _serviceType == null) {
       errors['customService'] = 'Name the service.';
     }
-    if (_barangay == null) errors['barangay'] = 'Choose the barangay.';
     final slots = int.tryParse(_slots.text.trim());
     if (slots == null || slots < 1 || slots > 50) {
       errors['slots'] = 'Enter how many workers you need, from 1 to 50.';
@@ -2091,9 +2219,9 @@ class _PostJobState extends State<_PostJob> {
         _endDate!.isBefore(_startDate!)) {
       errors['endDate'] = "The end date can't be before the start date.";
     }
-    if (_pin == null) {
+    if (_pin == null || !_pinConfirmed) {
       errors['pin'] =
-          'Pin the job site: use your current location, or tap the map.';
+          'Pin the job site: use your current location, or pin it on the map.';
     }
     return errors;
   }
@@ -2102,7 +2230,7 @@ class _PostJobState extends State<_PostJob> {
   void initState() {
     super.initState();
     for (final controller in [_rate, _slots, _customService]) {
-      controller.addListener(_refreshErrors);
+      controller.addListener(_onFieldText);
     }
     _loadPostingStatus();
   }
@@ -2120,7 +2248,15 @@ class _PostJobState extends State<_PostJob> {
   @override
   void didUpdateWidget(covariant _PostJob oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.visible && !oldWidget.visible) _loadPostingStatus();
+    if (widget.visible && !oldWidget.visible) {
+      _loadPostingStatus();
+      // Back on the page: start again from the saved barangay and street,
+      // with the pin to confirm, as the web does on every visit.
+      setState(() {
+        _profileFuture = widget.repository.getProfile();
+        _prefilled = false;
+      });
+    }
   }
 
   bool get _postBlocked => _postingStatus?.canPost == false;
@@ -2134,7 +2270,7 @@ class _PostJobState extends State<_PostJob> {
   @override
   void dispose() {
     for (final controller in [_rate, _slots, _customService]) {
-      controller.removeListener(_refreshErrors);
+      controller.removeListener(_onFieldText);
     }
     _title.dispose();
     _description.dispose();
@@ -2145,11 +2281,102 @@ class _PostJobState extends State<_PostJob> {
     super.dispose();
   }
 
-  /// Clears everything that describes one job. The location and pin are
-  /// the household's own address, so they stay for the next posting.
+  /// The household's saved barangay and street, and a suggested pin at the
+  /// barangay's centre (the web's openHouseholdPostJob, then
+  /// syncHouseholdJobBarangayLocation with the saved street kept).
+  void _prefill(HouseholdProfile profile) {
+    final saved = _savedJobLocation(profile.locationLabel);
+    _barangay = saved.barangay;
+    _location.text = saved.street.isNotEmpty
+        ? saved.street
+        : saved.barangay == null
+        ? ''
+        : _barangayStreetFiller(saved.barangay!);
+    _suggestBarangayPin();
+    _prefilled = true;
+  }
+
+  void _suggestBarangayPin() {
+    final barangay = _barangay;
+    final center = barangayCenter(barangay);
+    _pin = center;
+    _pinConfirmed = false;
+    _manualMode = false;
+    _pinNote = center == null || barangay == null
+        ? ''
+        : 'The pin is at the centre of $barangay. Pin the job site on the '
+              'map, or use your current location before posting.';
+    if (center != null) _moveMap(center);
+  }
+
+  void _moveMap(LatLng target) {
+    _mapTarget = target;
+    _mapMoves++;
+  }
+
+  void _changeBarangay(String? value) {
+    setState(() {
+      _barangay = value;
+      if (value == null) {
+        _pin = null;
+        _pinConfirmed = false;
+        _pinNote = '';
+        return;
+      }
+      // Keeps a street the household typed; replaces only the filler.
+      if (_isAutoFilledStreet(_location.text)) {
+        _location.text = _barangayStreetFiller(value);
+      }
+      _suggestBarangayPin();
+    });
+  }
+
+  /// A spot the household chose: a tap on the map or their device's fix.
+  /// The barangay follows the pin, and the street filler with it.
+  void _placePin(LatLng point, {double? accuracy}) {
+    final device = accuracy != null;
+    final previous = _barangay;
+    final pinBarangay = _nearestBarangay(point) ?? previous;
+    final notes = <String>[
+      if (previous != null && pinBarangay != null && previous != pinBarangay)
+        'The pin is in $pinBarangay, so the barangay was changed from '
+            '$previous.',
+      if (device && accuracy > 150)
+        "Your device's location is only accurate to about "
+            '${accuracy.round()} m. Check the pin and tap the exact spot if '
+            "it's off.",
+    ];
+    setState(() {
+      _pin = point;
+      _pinConfirmed = true;
+      if (pinBarangay != null) {
+        _barangay = pinBarangay;
+        if (_isAutoFilledStreet(_location.text)) {
+          _location.text = _barangayStreetFiller(pinBarangay);
+        }
+      }
+      if (device) {
+        _manualMode = false;
+        _moveMap(point);
+      }
+      _pinNote = notes.join(' ');
+    });
+    _message(
+      notes.isNotEmpty
+          ? notes.join(' ')
+          : device
+          ? 'Current location pinned. Check the pin, then post the job.'
+          : 'Job site pinned. Tap the map again to move it.',
+    );
+  }
+
+  /// Clears everything that describes one job; the location starts again
+  /// from the saved one the next time the page opens.
   void _resetJobFields() {
     setState(() {
       _showErrors = false;
+      _submitError = '';
+      _imageError = '';
       _title.clear();
       _description.clear();
       _rate.clear();
@@ -2161,6 +2388,7 @@ class _PostJobState extends State<_PostJob> {
       _startDate = null;
       _endDate = null;
       _imagePaths.clear();
+      _imageBytes.clear();
     });
   }
 
@@ -2172,36 +2400,38 @@ class _PostJobState extends State<_PostJob> {
     final files = await openFiles(acceptedTypeGroups: [group]);
     if (files.isEmpty) return;
 
-    final oversized = <String>[];
-    final accepted = <String>[];
+    final problems = <String>[];
+    final accepted = <String, int>{};
     for (final file in files) {
       // XFile.length() also works in the web build, where dart:io File
       // throws.
-      if (await file.length() > _maxJobImageBytes) {
-        oversized.add(file.name);
+      final bytes = await file.length();
+      if (bytes > _maxJobImageBytes) {
+        problems.add('${file.name}: exceeds 5.0 MB.');
       } else {
-        accepted.add(file.path);
+        accepted[file.path] = bytes;
       }
     }
     if (!mounted) return;
 
-    final combined = {..._imagePaths, ...accepted}.toList();
-    final overflow = combined.length - _maxJobImages;
-    if (overflow > 0) {
-      combined.removeRange(combined.length - overflow, combined.length);
+    final combined = {..._imagePaths, ...accepted.keys}.toList();
+    if (combined.length > _maxJobImages) {
+      problems.add('You can only upload up to $_maxJobImages images.');
+      combined.removeRange(_maxJobImages, combined.length);
     }
 
     setState(() {
+      _imageBytes.addAll(accepted);
       _imagePaths
         ..clear()
         ..addAll(combined);
+      _imageError = problems.join(' ');
     });
+  }
 
-    if (oversized.isNotEmpty) {
-      _message('${oversized.join(', ')}: exceeds 5 MB and was not added.');
-    } else if (overflow > 0) {
-      _message('You can only upload up to $_maxJobImages images.');
-    }
+  void _moveImage(int from, int to) {
+    if (to < 0 || to >= _imagePaths.length) return;
+    setState(() => _imagePaths.insert(to, _imagePaths.removeAt(from)));
   }
 
   Future<void> _locate() async {
@@ -2215,14 +2445,14 @@ class _PostJobState extends State<_PostJob> {
         throw Exception('Location permission was denied.');
       }
       final value = await Geolocator.getCurrentPosition();
-      _setPin(LatLng(value.latitude, value.longitude));
+      if (!mounted) return;
+      _placePin(
+        LatLng(value.latitude, value.longitude),
+        accuracy: value.accuracy,
+      );
     } catch (error) {
       if (mounted) _message(friendlyApiError(error));
     }
-  }
-
-  void _setPin(LatLng point) {
-    setState(() => _pin = point);
   }
 
   /// The service the job is for: the picked catalog skill, or the typed one
@@ -2245,14 +2475,18 @@ class _PostJobState extends State<_PostJob> {
       return;
     }
     final serviceType = _serviceType!;
-    setState(() => _posting = true);
+    setState(() {
+      _posting = true;
+      _submitError = '';
+    });
     try {
       // The title and street are optional, as on the website: a job with no
-      // title is named after its service.
-      final street = _location.text.trim();
-      final locationLabel = street.isEmpty
-          ? _barangay!
-          : '${_barangay!}, $street';
+      // title is named after its service. The label is the barangay and the
+      // street, as the web builds it.
+      final locationLabel = [
+        _barangay ?? '',
+        _location.text.trim(),
+      ].where((part) => part.isNotEmpty).join(', ');
       final title = _title.text.trim();
       final created = await widget.repository.createJob({
         'title': title.isEmpty ? serviceType : title,
@@ -2265,7 +2499,9 @@ class _PostJobState extends State<_PostJob> {
           'Fixed Rate' => 'fixed',
           _ => 'per_day',
         },
-        'location_label': locationLabel,
+        'location_label': locationLabel.isEmpty
+            ? 'Location not set'
+            : locationLabel,
         'latitude': _coordinateForApi(_pin!.latitude),
         'longitude': _coordinateForApi(_pin!.longitude),
         'service_rate': _rate.text.trim(),
@@ -2297,10 +2533,11 @@ class _PostJobState extends State<_PostJob> {
         );
         widget.onNetworkUncertainty?.call();
       } else {
-        _message(friendlyApiError(error));
+        // In the form, above the buttons, as the web shows it.
+        setState(() => _submitError = friendlyApiError(error));
       }
     } catch (error) {
-      if (mounted) _message(friendlyApiError(error));
+      if (mounted) setState(() => _submitError = friendlyApiError(error));
     } finally {
       if (mounted) setState(() => _posting = false);
     }
@@ -2310,12 +2547,17 @@ class _PostJobState extends State<_PostJob> {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(value)));
   }
 
+  String _dateLabel(DateTime? date) => date == null
+      ? 'mm/dd/yyyy'
+      : '${date.month.toString().padLeft(2, '0')}/'
+            '${date.day.toString().padLeft(2, '0')}/${date.year}';
+
   @override
   Widget build(BuildContext context) {
     return FutureBuilder<HouseholdProfile>(
       future: _profileFuture,
       builder: (context, snapshot) {
-        if (snapshot.hasError) {
+        if (snapshot.hasError && !snapshot.hasData) {
           return AppErrorState(
             error: snapshot.error,
             // markNeedsBuild() alone just rebuilt against the same already-
@@ -2327,250 +2569,152 @@ class _PostJobState extends State<_PostJob> {
         }
         if (!snapshot.hasData) return const AppLoadingState();
         final profile = snapshot.data!;
-        if (profile.verificationStatus.trim().toLowerCase() != 'verified') {
-          return ListView(
-            padding: const EdgeInsets.fromLTRB(10, 14, 10, 28),
-            children: [
-              _PostJobShell(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: const [
-                    Text(
-                      'Your household must be verified before posting a job.',
-                      style: TextStyle(
-                        color: GawaGoColors.ink,
-                        fontSize: 15,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                    SizedBox(height: 8),
-                    Text(
-                      'Submit your verification documents from the Get '
-                      'Verified menu, then come back here once approved.',
-                      style: TextStyle(
-                        color: GawaGoColors.textMuted,
-                        fontSize: 13,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          );
-        }
-        final profilePin = profile.latitude == null || profile.longitude == null
-            ? null
-            : LatLng(profile.latitude!, profile.longitude!);
-        if (_pin == null && profilePin != null) {
+        if (!_prefilled && snapshot.connectionState == ConnectionState.done) {
           WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (mounted && _pin == null) {
-              setState(() => _pin = profilePin);
-            }
+            if (mounted && !_prefilled) setState(() => _prefill(profile));
           });
         }
-        if (_location.text.isEmpty && profile.locationLabel.isNotEmpty) {
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (!mounted || _location.text.isNotEmpty) return;
-            final parts = profile.locationLabel
-                .split(',')
-                .map((part) => part.trim())
-                .where((part) => part.isNotEmpty)
-                .toList();
-            setState(() {
-              final matchedBarangay = parts
-                  .where((part) => gawagoBarangays.contains(part))
-                  .firstOrNull;
-              _barangay ??= matchedBarangay;
-              _location.text = parts
-                  .where((part) => part != matchedBarangay)
-                  .join(', ');
-            });
-          });
-        }
+        final verified =
+            profile.verificationStatus.trim().toLowerCase() == 'verified';
+        final underReview =
+            profile.verificationRequestStatus.trim().toLowerCase() == 'pending';
+        final errors = _showErrors ? _errors : const <String, String>{};
+        final canPost = verified && !_postBlocked;
         return ListView(
-          padding: const EdgeInsets.fromLTRB(10, 14, 10, 28),
+          padding: const EdgeInsets.fromLTRB(12, 12, 12, 24),
           children: [
-            _PostJobShell(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text(
-                    'Post a New Job',
-                    style: TextStyle(
-                      fontFamily: GawaGoColors.fontHeading,
-                      color: GawaGoColors.ink,
-                      fontSize: 23,
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: 0,
-                    ),
+            Container(
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: GawaGoColors.surface,
+                borderRadius: BorderRadius.circular(18),
+                border: Border.all(color: GawaGoColors.line),
+                boxShadow: const [
+                  BoxShadow(
+                    color: Color(0x141F2A19),
+                    blurRadius: 16.5,
+                    offset: Offset(0, 8),
                   ),
-                  const SizedBox(height: 24),
-                  if (_postBlocked) ...[
+                ],
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    'Post a New Job',
+                    style: gawagoHeading(
+                      fontSize: 24.8,
+                      height: 1.2,
+                    ).copyWith(letterSpacing: -0.248),
+                  ),
+                  if (_postBlocked)
                     _PostBlockedNote(
-                      status: _postingStatus!,
-                      onOpen: _postingStatus!.kind == 'rate'
+                      heading: _postingStatus!.kind == 'rate'
+                          ? 'Rate your worker first.'
+                          : 'Finish your last job first.',
+                      message: _postingStatus!.message,
+                      action: _postingStatus!.kind == 'rate'
+                          ? 'Go to My Jobs'
+                          : 'Go to the job',
+                      onAction: _postingStatus!.kind == 'rate'
                           ? (widget.onOpenJobs ?? widget.onCancel)
                           : widget.onCancel,
                     ),
-                    const SizedBox(height: 18),
-                  ],
-                  LayoutBuilder(
-                    builder: (context, constraints) {
-                      final wide = constraints.maxWidth >= 720;
-                      final errors = _showErrors
-                          ? _errors
-                          : const <String, String>{};
-                      final fields = KeyedSubtree(
-                        key: _fieldsKey,
-                        child: _PostJobFields(
-                          errors: errors,
-                          title: _title,
-                          description: _description,
-                          street: _location,
-                          rate: _rate,
-                          slots: _slots,
-                          customService: _customService,
-                          serviceType: _skill,
-                          scheduleType: _scheduleType,
-                          barangay: _barangay,
-                          rateType: _rateType,
-                          spanHint: describeJobSpan(_startDate, _endDate),
-                          startDateLabel: _startDate == null
-                              ? 'mm/dd/yyyy'
-                              : '${_startDate!.month.toString().padLeft(2, '0')}/${_startDate!.day.toString().padLeft(2, '0')}/${_startDate!.year}',
-                          endDateLabel: _endDate == null
-                              ? 'mm/dd/yyyy'
-                              : '${_endDate!.month.toString().padLeft(2, '0')}/${_endDate!.day.toString().padLeft(2, '0')}/${_endDate!.year}',
-                          onServiceChanged: (value) =>
-                              setState(() => _skill = value),
-                          onScheduleChanged: (value) => setState(
-                            () => _scheduleType = value ?? _scheduleType,
-                          ),
-                          // A job in another barangay is pinned there, not at
-                          // the household's home pin.
-                          onBarangayChanged: (value) => setState(() {
-                            if (value != _barangay) _pin = null;
-                            _barangay = value;
-                          }),
-                          onRateTypeChanged: (value) =>
-                              setState(() => _rateType = value ?? _rateType),
-                          onPickStartDate: () async {
-                            final value = await showDatePicker(
-                              context: context,
-                              firstDate: DateTime.now(),
-                              lastDate: DateTime.now().add(
-                                const Duration(days: 730),
-                              ),
-                            );
-                            if (value != null) {
-                              setState(() => _startDate = value);
-                            }
-                          },
-                          onPickEndDate: () async {
-                            final value = await showDatePicker(
-                              context: context,
-                              firstDate: _startDate ?? DateTime.now(),
-                              lastDate: DateTime.now().add(
-                                const Duration(days: 730),
-                              ),
-                            );
-                            if (value != null) setState(() => _endDate = value);
-                          },
-                        ),
-                      );
-                      final map = Column(
-                        key: _mapKey,
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          _PostJobMapPanel(
-                            pin: _pin,
-                            profilePin: profilePin,
-                            focus: barangayCenter(_barangay),
-                            onSetPin: _setPin,
-                            onLocate: _locate,
-                          ),
-                          if (errors['pin'] != null)
-                            Padding(
-                              padding: const EdgeInsets.only(top: 8),
-                              child: Text(
-                                errors['pin']!,
-                                key: const Key('post-job-pin-error'),
-                                style: const TextStyle(
-                                  color: GawaGoColors.danger,
-                                  fontSize: 12.5,
-                                ),
-                              ),
-                            ),
-                        ],
-                      );
-                      if (!wide) {
-                        return Column(
-                          children: [fields, const SizedBox(height: 18), map],
-                        );
-                      }
-                      return Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Expanded(child: fields),
-                          const SizedBox(width: 24),
-                          Expanded(child: map),
-                        ],
-                      );
-                    },
-                  ),
+                  if (!verified)
+                    _PostBlockedNote(
+                      heading: underReview
+                          ? 'Your verification is being reviewed.'
+                          : 'Verify your household account first.',
+                      message: underReview
+                          ? 'You can post a job once the admin team approves '
+                                'it.'
+                          : 'Only verified households can post jobs, so '
+                                'workers know the job is real.',
+                      action: underReview ? 'See verification' : 'Get verified',
+                      onAction: widget.onOpenVerification ?? widget.onCancel,
+                    ),
                   const SizedBox(height: 16),
-                  _PostJobImagesBox(
-                    imagePaths: _imagePaths,
-                    onPickImages: _pickImages,
-                    onRemove: (index) =>
-                        setState(() => _imagePaths.removeAt(index)),
+                  KeyedSubtree(
+                    key: _fieldsKey,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                      child: _buildFields(errors),
+                    ),
                   ),
-                  const SizedBox(height: 28),
-                  if (_showErrors && _errors.isNotEmpty)
-                    const Padding(
-                      padding: EdgeInsets.only(bottom: 12),
+                  const SizedBox(height: 24),
+                  KeyedSubtree(
+                    key: _mapKey,
+                    child: _JobSiteMap(
+                      pin: _pin,
+                      confirmed: _pinConfirmed,
+                      manualMode: _manualMode,
+                      note: _pinNote,
+                      error: errors['pin'],
+                      moves: _mapMoves,
+                      target: _mapTarget,
+                      onTap: (point) => _placePin(point),
+                      onLocate: _locate,
+                      onToggleManual: () =>
+                          setState(() => _manualMode = !_manualMode),
+                    ),
+                  ),
+                  const SizedBox(height: 24),
+                  _JobImagesField(
+                    paths: _imagePaths,
+                    bytes: _imageBytes,
+                    error: _imageError,
+                    canAdd: _imagePaths.length < _maxJobImages,
+                    onPick: _pickImages,
+                    onMove: _moveImage,
+                    onRemove: (index) => setState(() {
+                      _imageBytes.remove(_imagePaths.removeAt(index));
+                      _imageError = '';
+                    }),
+                  ),
+                  const SizedBox(height: 24),
+                  if (_submitError.isNotEmpty)
+                    Container(
+                      margin: const EdgeInsets.only(bottom: 16),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 17,
+                        vertical: 17,
+                      ),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFF8D7DA),
+                        borderRadius: BorderRadius.circular(6),
+                        border: Border.all(color: const Color(0xFFF1AEB5)),
+                      ),
                       child: Text(
-                        'Fix the fields marked in red, then press Post Job again.',
-                        key: Key('post-job-error-summary'),
-                        style: TextStyle(
-                          color: GawaGoColors.danger,
-                          fontWeight: FontWeight.w600,
+                        _submitError,
+                        style: _jobFormText(16, color: const Color(0xFF58151C)),
+                      ),
+                    ),
+                  if (_showErrors && _errors.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 12),
+                      child: Text(
+                        'Fix the fields marked in red, then press Post Job '
+                        'again.',
+                        key: const Key('post-job-error-summary'),
+                        style: _jobFormText(
+                          14.4,
+                          weight: FontWeight.w600,
+                          color: const Color(0xFF9B2F22),
                         ),
                       ),
                     ),
-                  Wrap(
-                    spacing: 12,
-                    runSpacing: 10,
+                  const SizedBox(height: 16),
+                  Row(
                     children: [
-                      FilledButton(
-                        onPressed: _posting || _postBlocked ? null : _submit,
-                        style: FilledButton.styleFrom(
-                          backgroundColor: GawaGoColors.primary,
-                          foregroundColor: GawaGoColors.onPrimary,
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 24,
-                            vertical: 15,
-                          ),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(8),
-                          ),
-                        ),
-                        child: Text(_posting ? 'Posting...' : 'Post Job'),
+                      _jobFormButton(
+                        label: _posting ? 'Posting...' : 'Post Job',
+                        onPressed: _posting || !canPost ? null : _submit,
+                        filled: true,
                       ),
-                      OutlinedButton(
+                      const SizedBox(width: 12),
+                      _jobFormButton(
+                        label: 'Cancel',
                         onPressed: _posting ? null : widget.onCancel,
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: GawaGoColors.ink,
-                          side: const BorderSide(color: GawaGoColors.border),
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 26,
-                            vertical: 15,
-                          ),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(8),
-                          ),
-                        ),
-                        child: const Text('Cancel'),
                       ),
                     ],
                   ),
@@ -2582,50 +2726,714 @@ class _PostJobState extends State<_PostJob> {
       },
     );
   }
+
+  /// The fields in the web's order at phone width; on a tablet the web's
+  /// col-md pairs sit side by side.
+  Widget _buildFields(Map<String, String> errors) {
+    final wide = MediaQuery.sizeOf(context).width >= 768;
+    final other = _skill != null && isOtherSkillChoice(_skill!);
+    final service = _JobField(
+      label: 'Service Type',
+      required: true,
+      filled: _skill != null,
+      error: errors['serviceType'],
+      control: _JobSelectBox(
+        value: _skill,
+        hint: '---Select Service---',
+        items: gawagoSkills,
+        invalid: errors['serviceType'] != null,
+        onChanged: (value) => setState(() {
+          _skill = value;
+          if (value == null || !isOtherSkillChoice(value)) {
+            _customService.clear();
+          }
+        }),
+      ),
+      below: [
+        if (other) ...[
+          const SizedBox(height: 8),
+          _JobField(
+            key: const ValueKey('post-job-custom-service'),
+            label: 'Specify Service Type',
+            block: true,
+            required: true,
+            filled: _customService.text.trim().isNotEmpty,
+            error: errors['customService'],
+            control: _JobTextBox(
+              controller: _customService,
+              hint: 'e.g. Pet Grooming, Massage, etc.',
+              maxLength: 100,
+              invalid: errors['customService'] != null,
+            ),
+            below: [
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Text(
+                  '${_customService.text.length}/100',
+                  textAlign: TextAlign.right,
+                  style: _jobFormText(14, color: GawaGoColors.inkMuted),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ],
+    );
+    final schedule = _JobField(
+      label: 'Schedule Type',
+      control: _JobSelectBox(
+        value: _scheduleType,
+        items: const ['One-Time', 'Part-Time', 'Full-Time'],
+        onChanged: (value) =>
+            setState(() => _scheduleType = value ?? _scheduleType),
+      ),
+    );
+    final barangay = _JobField(
+      label: 'Barangay',
+      control: _JobSelectBox(
+        value: _barangay,
+        hint: '---Select Barangay---',
+        items: gawagoBarangays,
+        onChanged: _changeBarangay,
+      ),
+    );
+    final street = _JobField(
+      label: 'Street / House No.',
+      control: _JobTextBox(controller: _location),
+    );
+    final workers = _JobField(
+      label: 'Workers Needed',
+      required: true,
+      filled: _slots.text.trim().isNotEmpty,
+      error: errors['slots'],
+      control: _JobTextBox(
+        controller: _slots,
+        keyboardType: TextInputType.number,
+        invalid: errors['slots'] != null,
+      ),
+    );
+    final rate = _JobField(
+      label: 'Offered Rate',
+      required: true,
+      filled: _rate.text.trim().isNotEmpty,
+      // The web flags a rate under PHP 1 as it's typed, not only on Post.
+      error:
+          errors['rate'] ??
+          (_rate.text.trim().isNotEmpty &&
+                  (double.tryParse(_rate.text.trim()) ?? 0) < 1
+              ? 'Enter a rate of at least PHP 1.00.'
+              : null),
+      control: _JobTextBox(
+        controller: _rate,
+        hint: 'e.g. 600',
+        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+        invalid:
+            errors['rate'] != null ||
+            (_rate.text.trim().isNotEmpty &&
+                (double.tryParse(_rate.text.trim()) ?? 0) < 1),
+      ),
+    );
+    final rateType = _JobField(
+      label: 'Rate Type',
+      control: _JobSelectBox(
+        value: _rateType,
+        items: const ['Per Day', 'Per Hour', 'Fixed Rate'],
+        onChanged: (value) => setState(() => _rateType = value ?? _rateType),
+      ),
+    );
+    final start = _JobField(
+      label: 'Job Start Date',
+      required: true,
+      filled: _startDate != null,
+      error: errors['startDate'],
+      control: _JobDateBox(
+        value: _dateLabel(_startDate),
+        invalid: errors['startDate'] != null,
+        onTap: () async {
+          final value = await showDatePicker(
+            context: context,
+            firstDate: DateTime.now(),
+            lastDate: DateTime.now().add(const Duration(days: 730)),
+          );
+          if (value != null) setState(() => _startDate = value);
+        },
+      ),
+    );
+    final end = _JobField(
+      label: 'Job End Date',
+      optional: true,
+      error: errors['endDate'],
+      control: _JobDateBox(
+        value: _dateLabel(_endDate),
+        invalid: errors['endDate'] != null,
+        onTap: () async {
+          final value = await showDatePicker(
+            context: context,
+            firstDate: _startDate ?? DateTime.now(),
+            lastDate: DateTime.now().add(const Duration(days: 730)),
+          );
+          if (value != null) setState(() => _endDate = value);
+        },
+      ),
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text.rich(
+          TextSpan(
+            children: [
+              const TextSpan(text: 'Fields marked '),
+              TextSpan(
+                text: '*',
+                style: _jobFormText(
+                  14,
+                  weight: FontWeight.w800,
+                  color: _jobFormRed,
+                ),
+              ),
+              const TextSpan(text: ' are required.'),
+            ],
+          ),
+          style: _jobFormText(14, color: GawaGoColors.inkMuted),
+        ),
+        const SizedBox(height: 4 + 16),
+        _JobField(
+          label: 'Job Title',
+          optional: true,
+          block: true,
+          control: _JobTextBox(
+            controller: _title,
+            hint: 'e.g. House Cleaning - 3 Bedroom',
+          ),
+        ),
+        const SizedBox(height: 16),
+        if (wide)
+          _JobFieldRow(fields: [service, schedule])
+        else ...[
+          service.asBlock(),
+          const SizedBox(height: 16),
+          schedule.asBlock(),
+        ],
+        const SizedBox(height: 16),
+        _JobField(
+          label: 'Job Description',
+          optional: true,
+          block: true,
+          control: _JobTextBox(
+            controller: _description,
+            hint: 'Describe the job in detail...',
+            lines: 3,
+          ),
+        ),
+        const SizedBox(height: 16),
+        if (wide)
+          _JobFieldRow(fields: [barangay, street])
+        else ...[
+          barangay.asBlock(),
+          const SizedBox(height: 16),
+          street.asBlock(),
+        ],
+        const SizedBox(height: 16),
+        if (wide)
+          _JobFieldRow(fields: [workers, rate, rateType])
+        else ...[
+          workers.asBlock(),
+          const SizedBox(height: 16),
+          // The rate and what it's per, side by side.
+          _JobFieldRow(fields: [rate, rateType]),
+        ],
+        const SizedBox(height: 16),
+        _RateGuideHint(
+          skill: other ? _customService.text : _skill,
+          rateType: _rateType,
+          asOnWeb: true,
+        ),
+        const SizedBox(height: 16),
+        _JobFieldRow(fields: [start, end]),
+        const SizedBox(height: 16),
+        Text(
+          '${describeJobSpan(_startDate, _endDate)} Matching looks for '
+          'workers within 1 km of the job; you can widen this later from '
+          'Edit Job.',
+          key: const Key('post-job-span-hint'),
+          style: _jobFormText(14, color: GawaGoColors.inkMuted),
+        ),
+      ],
+    );
+  }
 }
 
-/// Why the household can't post yet, with a way to the job to close out.
-class _PostBlockedNote extends StatelessWidget {
-  const _PostBlockedNote({required this.status, required this.onOpen});
+// The Post a Job form's look, measured from the website's form at phone
+// width (Bootstrap's form-control and form-select in the workspace theme).
+const _jobFormRed = Color(0xFFC44747);
+const _jobFormErrorInk = Color(0xFFDC3545);
 
-  final PostingStatus status;
-  final VoidCallback onOpen;
+/// Body text with the web's 1.5 line height, the leading split evenly above
+/// and below the way CSS does it.
+TextStyle _jobFormText(
+  double size, {
+  FontWeight weight = FontWeight.w400,
+  Color color = GawaGoColors.ink,
+  String family = GawaGoColors.fontBody,
+}) => TextStyle(
+  fontFamily: family,
+  fontSize: size,
+  fontWeight: weight,
+  color: color,
+  height: 1.5,
+  leadingDistribution: TextLeadingDistribution.even,
+  letterSpacing: 0,
+);
+
+/// A label as the web writes it: Space Grotesk, a red asterisk while a
+/// required field is still empty, or a grey "Optional".
+Widget _jobFieldLabel(
+  String text, {
+  bool required = false,
+  bool filled = false,
+  bool optional = false,
+  double size = 13.12,
+}) {
+  final style = _jobFormText(
+    size,
+    weight: FontWeight.w700,
+    family: GawaGoColors.fontHeading,
+  );
+  return Text.rich(
+    TextSpan(
+      text: text,
+      children: [
+        if (required && !filled)
+          TextSpan(
+            text: ' *',
+            style: style.copyWith(
+              fontSize: 13.12,
+              fontWeight: FontWeight.w800,
+              color: _jobFormRed,
+            ),
+          ),
+        if (optional) ...[
+          const TextSpan(text: '  '),
+          TextSpan(
+            text: 'Optional',
+            style: _jobFormText(
+              12.48,
+              weight: FontWeight.w500,
+              color: GawaGoColors.textFaint,
+              family: GawaGoColors.fontHeading,
+            ),
+          ),
+        ],
+      ],
+    ),
+    style: style,
+  );
+}
+
+/// One field: label, control, and the message under it. A [block] field
+/// fills its own row and starts 4 px lower, as a full-width Bootstrap column
+/// does; fields side by side are laid out by [_JobFieldRow].
+class _JobField extends StatelessWidget {
+  const _JobField({
+    super.key,
+    required this.label,
+    required this.control,
+    this.required = false,
+    this.filled = false,
+    this.optional = false,
+    this.error,
+    this.below = const [],
+    this.block = false,
+  });
+
+  final String label;
+  final Widget control;
+  final bool required;
+  final bool filled;
+  final bool optional;
+  final String? error;
+  final List<Widget> below;
+  final bool block;
+
+  _JobField asBlock() => _JobField(
+    key: key,
+    label: label,
+    control: control,
+    required: required,
+    filled: filled,
+    optional: optional,
+    error: error,
+    below: below,
+    block: true,
+  );
+
+  Widget get labelWidget => _jobFieldLabel(
+    label,
+    required: required,
+    filled: filled,
+    optional: optional,
+  );
+
+  /// The control and what goes under it.
+  Widget get body => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      control,
+      if (error != null)
+        Padding(
+          padding: const EdgeInsets.only(top: 4),
+          child: Text(error!, style: _jobFormText(14, color: _jobFormErrorInk)),
+        ),
+      ...below,
+    ],
+  );
 
   @override
   Widget build(BuildContext context) {
-    final rate = status.kind == 'rate';
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (block) const SizedBox(height: 4),
+        labelWidget,
+        const SizedBox(height: 7.2),
+        body,
+      ],
+    );
+  }
+}
+
+/// Fields side by side, 16 px apart, their labels sharing a baseline row so
+/// the inputs line up even when one label wraps. (On the web a message under
+/// one input pushed the other one down; here the inputs stay level.)
+class _JobFieldRow extends StatelessWidget {
+  const _JobFieldRow({required this.fields});
+
+  final List<_JobField> fields;
+
+  @override
+  Widget build(BuildContext context) {
+    List<Widget> spaced(Widget Function(_JobField field) build) => [
+      for (var i = 0; i < fields.length; i++) ...[
+        if (i > 0) const SizedBox(width: 16),
+        Expanded(child: build(fields[i])),
+      ],
+    ];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: spaced((field) => field.labelWidget),
+        ),
+        const SizedBox(height: 7.2),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: spaced((field) => field.body),
+        ),
+      ],
+    );
+  }
+}
+
+/// The web's input box: 38 px, beige fill, 10 px corners; red with a soft
+/// ring when invalid.
+
+class _JobTextBox extends StatelessWidget {
+  const _JobTextBox({
+    required this.controller,
+    this.hint,
+    this.keyboardType,
+    this.lines = 1,
+    this.maxLength,
+    this.invalid = false,
+  });
+
+  final TextEditingController controller;
+  final String? hint;
+  final TextInputType? keyboardType;
+  final int lines;
+  final int? maxLength;
+  final bool invalid;
+
+  @override
+  Widget build(BuildContext context) {
+    // The box draws the fill, border and ring; the field inside is bare, so
+    // its lines are the web's 24 px (16 px text at 1.5) and one line makes
+    // the box 38 px, three make it 86 px.
     return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(12),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      decoration: BoxDecoration(
+        color: GawaGoColors.input,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(
+          color: invalid ? _jobFormRed : GawaGoColors.inputBorder,
+        ),
+        boxShadow: invalid
+            ? const [BoxShadow(color: Color(0x38C44747), spreadRadius: 2.88)]
+            : null,
+      ),
+      child: TextField(
+        controller: controller,
+        keyboardType: keyboardType,
+        minLines: lines,
+        maxLines: lines,
+        maxLength: maxLength,
+        style: _jobFormText(16),
+        strutStyle: const StrutStyle(
+          fontFamily: GawaGoColors.fontBody,
+          fontSize: 16,
+          height: 1.5,
+          leadingDistribution: TextLeadingDistribution.even,
+          forceStrutHeight: true,
+        ),
+        // Every border, fill and padding off, or the app theme's input
+        // style draws a second box inside this one.
+        decoration: InputDecoration(
+          isCollapsed: true,
+          filled: false,
+          contentPadding: EdgeInsets.zero,
+          border: InputBorder.none,
+          enabledBorder: InputBorder.none,
+          focusedBorder: InputBorder.none,
+          disabledBorder: InputBorder.none,
+          errorBorder: InputBorder.none,
+          focusedErrorBorder: InputBorder.none,
+          counterText: '',
+          hintText: hint,
+          hintStyle: _jobFormText(16, color: GawaGoColors.textFaint),
+        ),
+      ),
+    );
+  }
+}
+
+/// The web's select box. It keeps a small arrow, which the website's
+/// theme dropped, so it still reads as a list on a phone.
+class _JobSelectBox extends StatelessWidget {
+  const _JobSelectBox({
+    required this.value,
+    required this.items,
+    required this.onChanged,
+    this.hint,
+    this.invalid = false,
+  });
+
+  final String? value;
+  final List<String> items;
+  final ValueChanged<String?> onChanged;
+  final String? hint;
+  final bool invalid;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      height: 38,
+      padding: const EdgeInsets.only(left: 13, right: 6),
+      decoration: BoxDecoration(
+        color: GawaGoColors.input,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(
+          color: invalid ? _jobFormRed : GawaGoColors.inputBorder,
+        ),
+        boxShadow: invalid
+            ? const [BoxShadow(color: Color(0x38C44747), spreadRadius: 2.88)]
+            : null,
+      ),
+      child: DropdownButtonHideUnderline(
+        child: DropdownButton<String>(
+          value: value,
+          isExpanded: true,
+          isDense: true,
+          menuMaxHeight: 360,
+          borderRadius: BorderRadius.circular(10),
+          dropdownColor: GawaGoColors.surface,
+          icon: const Icon(Icons.arrow_drop_down, color: GawaGoColors.inkMuted),
+          style: _jobFormText(16),
+          hint: hint == null ? null : Text(hint!, style: _jobFormText(16)),
+          items: items
+              .map((item) => DropdownMenuItem(value: item, child: Text(item)))
+              .toList(),
+          onChanged: onChanged,
+        ),
+      ),
+    );
+  }
+}
+
+/// The web's date input: the date (or mm/dd/yyyy) with a calendar icon.
+class _JobDateBox extends StatelessWidget {
+  const _JobDateBox({
+    required this.value,
+    required this.onTap,
+    this.invalid = false,
+  });
+
+  final String value;
+  final VoidCallback onTap;
+  final bool invalid;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: GawaGoColors.input,
+      borderRadius: BorderRadius.circular(10),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(10),
+        onTap: onTap,
+        child: Container(
+          height: 38,
+          padding: const EdgeInsets.symmetric(horizontal: 13),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(
+              color: invalid ? _jobFormRed : GawaGoColors.inputBorder,
+            ),
+            boxShadow: invalid
+                ? const [
+                    BoxShadow(color: Color(0x38C44747), spreadRadius: 2.88),
+                  ]
+                : null,
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  value,
+                  maxLines: 1,
+                  overflow: TextOverflow.clip,
+                  softWrap: false,
+                  style: _jobFormText(16),
+                ),
+              ),
+              const Icon(
+                Icons.calendar_today_outlined,
+                size: 16,
+                color: GawaGoColors.ink,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// A web Bootstrap button: leaf green when [filled], otherwise outlined in
+/// the theme's line colour; faded to 65% when disabled, as Bootstrap does.
+ButtonStyle _jobButtonStyle({
+  required bool filled,
+  required EdgeInsets padding,
+  required Size minimumSize,
+  required double fontSize,
+}) {
+  final foreground = filled ? GawaGoColors.onPrimary : GawaGoColors.ink;
+  return ButtonStyle(
+    backgroundColor: WidgetStateProperty.resolveWith(
+      (states) => !filled
+          ? Colors.transparent
+          : states.contains(WidgetState.disabled)
+          ? GawaGoColors.primary.withValues(alpha: 0.65)
+          : GawaGoColors.primary,
+    ),
+    foregroundColor: WidgetStateProperty.resolveWith(
+      (states) => states.contains(WidgetState.disabled)
+          ? foreground.withValues(alpha: 0.65)
+          : foreground,
+    ),
+    overlayColor: WidgetStatePropertyAll(foreground.withValues(alpha: 0.08)),
+    side: WidgetStatePropertyAll(
+      BorderSide(
+        color: filled ? GawaGoColors.primary : GawaGoColors.lineStrong,
+      ),
+    ),
+    padding: WidgetStatePropertyAll(padding),
+    minimumSize: WidgetStatePropertyAll(minimumSize),
+    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+    visualDensity: VisualDensity.standard,
+    elevation: const WidgetStatePropertyAll(0),
+    shape: WidgetStatePropertyAll(
+      RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+    ),
+    textStyle: WidgetStatePropertyAll(
+      _jobFormText(fontSize, weight: FontWeight.w700),
+    ),
+  );
+}
+
+/// The web's small buttons under the map and in the image box: 31 px tall,
+/// 14 px bold text.
+ButtonStyle _jobSmallButton({required bool filled, double paddingX = 8}) =>
+    _jobButtonStyle(
+      filled: filled,
+      padding: EdgeInsets.symmetric(horizontal: paddingX + 1, vertical: 5),
+      minimumSize: const Size(0, 31),
+      fontSize: 14,
+    );
+
+/// Post Job and Cancel: at least 110 px wide and 38 px tall, as on the web.
+Widget _jobFormButton({
+  required String label,
+  required VoidCallback? onPressed,
+  bool filled = false,
+}) {
+  final style = _jobButtonStyle(
+    filled: filled,
+    padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 7),
+    minimumSize: const Size(110, 38),
+    fontSize: 16,
+  );
+  final text = Text(label);
+  return filled
+      ? FilledButton(onPressed: onPressed, style: style, child: text)
+      : OutlinedButton(onPressed: onPressed, style: style, child: text);
+}
+
+/// Why the household can't post yet, as the web's note under the title: the
+/// reason in bold, what to do, and a button there.
+class _PostBlockedNote extends StatelessWidget {
+  const _PostBlockedNote({
+    required this.heading,
+    required this.message,
+    required this.action,
+    required this.onAction,
+  });
+
+  final String heading;
+  final String message;
+  final String action;
+  final VoidCallback onAction;
+
+  @override
+  Widget build(BuildContext context) {
+    const ink = Color(0xFF7A5216);
+    return Container(
+      margin: const EdgeInsets.only(bottom: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
       decoration: BoxDecoration(
         color: const Color(0xFFFFF3DF),
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: BorderRadius.circular(12),
         border: Border.all(color: const Color(0xFFECD2A2)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            rate ? 'Rate your worker first.' : 'Finish your last job first.',
-            style: const TextStyle(
-              color: Color(0xFF7A5216),
-              fontWeight: FontWeight.w800,
-              fontSize: 14,
+          Text.rich(
+            TextSpan(
+              children: [
+                TextSpan(
+                  text: heading,
+                  style: const TextStyle(fontWeight: FontWeight.w700),
+                ),
+                TextSpan(text: ' $message'),
+              ],
             ),
+            style: _jobFormText(14, color: ink),
           ),
-          const SizedBox(height: 4),
-          Text(
-            status.message,
-            style: const TextStyle(color: Color(0xFF7A5216), fontSize: 13),
-          ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 10),
           FilledButton(
-            onPressed: onOpen,
-            style: FilledButton.styleFrom(
-              backgroundColor: GawaGoColors.primary,
-              foregroundColor: GawaGoColors.onPrimary,
-            ),
-            child: Text(rate ? 'Go to My Jobs' : 'Go to the job'),
+            onPressed: onAction,
+            style: _jobSmallButton(filled: true),
+            child: Text(action),
           ),
         ],
       ),
@@ -2633,223 +3441,389 @@ class _PostBlockedNote extends StatelessWidget {
   }
 }
 
-class _PostJobShell extends StatelessWidget {
-  const _PostJobShell({required this.child});
+/// The job site map as the web shows it on a phone: the map, "Use My
+/// Current Location" and "Pin on Map Manually", then a yellow note about the
+/// pin. One finger scrolls the page; two move or zoom the map; a tap pins.
+class _JobSiteMap extends StatefulWidget {
+  const _JobSiteMap({
+    required this.pin,
+    required this.confirmed,
+    required this.manualMode,
+    required this.note,
+    required this.moves,
+    required this.target,
+    required this.onTap,
+    required this.onLocate,
+    required this.onToggleManual,
+    this.error,
+  });
 
-  final Widget child;
+  final LatLng? pin;
+  final bool confirmed;
+  final bool manualMode;
+  final String note;
+  final String? error;
+
+  /// Bumped by the form to move the map to [target].
+  final int moves;
+  final LatLng? target;
+  final ValueChanged<LatLng> onTap;
+  final VoidCallback onLocate;
+  final VoidCallback onToggleManual;
+
+  @override
+  State<_JobSiteMap> createState() => _JobSiteMapState();
+}
+
+class _JobSiteMapState extends State<_JobSiteMap> {
+  final MapController _controller = MapController();
+
+  /// Tayabas City, framed whole when there's no pin yet.
+  static const _cityCenter = LatLng(14.0253, 121.5929);
+
+  @override
+  void didUpdateWidget(covariant _JobSiteMap oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final target = widget.target;
+    if (widget.moves != oldWidget.moves && target != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        try {
+          _controller.move(target, 15);
+        } catch (_) {
+          // The map isn't laid out yet; it opens on the pin anyway.
+        }
+      });
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.fromLTRB(22, 18, 22, 24),
-      decoration: BoxDecoration(
-        color: GawaGoColors.surface,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: GawaGoColors.border),
-      ),
-      child: child,
+    final pin = widget.pin;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Container(
+          decoration: BoxDecoration(
+            color: GawaGoColors.input,
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: GawaGoColors.line),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: SizedBox(
+            height: 460,
+            child: FlutterMap(
+              mapController: _controller,
+              options: MapOptions(
+                // At 460 px with every gesture on, a swipe over the map
+                // moved it instead of the page (mobile household audit,
+                // 2026-11-23), so one finger scrolls the page.
+                interactionOptions: const InteractionOptions(
+                  flags:
+                      InteractiveFlag.pinchZoom |
+                      InteractiveFlag.pinchMove |
+                      InteractiveFlag.doubleTapZoom,
+                ),
+                initialCenter: pin ?? _cityCenter,
+                initialZoom: pin == null ? 11 : 15,
+                onTap: (_, point) => widget.onTap(point),
+              ),
+              children: [
+                if (shouldLoadMapTiles) _tiles(),
+                if (pin != null)
+                  MarkerLayer(
+                    markers: [
+                      // Leaflet's blue pin, its tip on the spot.
+                      Marker(
+                        point: pin,
+                        width: 41,
+                        height: 41,
+                        alignment: Alignment.topCenter,
+                        child: const Icon(
+                          Icons.location_on,
+                          color: Color(0xFF2A81CB),
+                          size: 41,
+                        ),
+                      ),
+                    ],
+                  ),
+                if (shouldLoadMapTiles) osmAttribution(),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 10.4),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: 176),
+              child: FilledButton(
+                onPressed: widget.onLocate,
+                style: _jobSmallButton(filled: true, paddingX: 16),
+                child: Text(
+                  widget.confirmed
+                      ? 'Location Ready'
+                      : 'Use My Current Location',
+                ),
+              ),
+            ),
+            OutlinedButton(
+              onPressed: widget.onToggleManual,
+              style: _jobSmallButton(filled: false),
+              child: Text(
+                widget.manualMode
+                    ? 'Tap the Map to Pin'
+                    : 'Pin on Map Manually',
+              ),
+            ),
+          ],
+        ),
+        if (widget.note.isNotEmpty)
+          Container(
+            key: const Key('post-job-pin-note'),
+            margin: const EdgeInsets.only(bottom: 8),
+            padding: const EdgeInsets.symmetric(horizontal: 13.6, vertical: 12),
+            decoration: BoxDecoration(
+              color: const Color(0xF2FFF8DF),
+              borderRadius: BorderRadius.circular(13.6),
+              border: Border.all(color: const Color(0xF2EBD587)),
+            ),
+            child: Text(widget.note, style: _jobFormText(14)),
+          ),
+        if (widget.error != null)
+          Padding(
+            padding: EdgeInsets.only(
+              top: widget.note.isEmpty ? 4 : 0,
+              bottom: 8,
+            ),
+            child: Text(
+              widget.error!,
+              key: const Key('post-job-pin-error'),
+              style: _jobFormText(14, color: _jobFormErrorInk),
+            ),
+          ),
+      ],
     );
   }
 }
 
-class _PostJobFields extends StatelessWidget {
-  const _PostJobFields({
-    this.errors = const {},
-    required this.title,
-    required this.description,
-    required this.street,
-    required this.rate,
-    required this.slots,
-    required this.customService,
-    required this.serviceType,
-    required this.scheduleType,
-    required this.barangay,
-    required this.rateType,
-    required this.spanHint,
-    required this.startDateLabel,
-    required this.endDateLabel,
-    required this.onServiceChanged,
-    required this.onScheduleChanged,
-    required this.onBarangayChanged,
-    required this.onRateTypeChanged,
-    required this.onPickStartDate,
-    required this.onPickEndDate,
+/// A rounded box with a dashed outline, like the web's 2px dashed border.
+class _DashedBoxPainter extends CustomPainter {
+  const _DashedBoxPainter({
+    required this.color,
+    required this.radius,
+    required this.strokeWidth,
   });
 
-  final TextEditingController title;
-  final TextEditingController description;
-  final TextEditingController street;
-  final TextEditingController rate;
-  final TextEditingController slots;
-  final TextEditingController customService;
-  final String? serviceType;
-  final String scheduleType;
-  final String? barangay;
-  final String rateType;
-  final String spanHint;
-  final String startDateLabel;
-  final String endDateLabel;
-  final ValueChanged<String?> onServiceChanged;
-  final ValueChanged<String?> onScheduleChanged;
-  final ValueChanged<String?> onBarangayChanged;
-  final ValueChanged<String?> onRateTypeChanged;
-  final VoidCallback onPickStartDate;
-  final VoidCallback onPickEndDate;
+  final Color color;
+  final double radius;
+  final double strokeWidth;
 
-  /// Each field's problem once Post Job was pressed; empty before that.
-  final Map<String, String> errors;
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = strokeWidth;
+    final inset = strokeWidth / 2;
+    final path = ui.Path()
+      ..addRRect(
+        RRect.fromRectAndRadius(
+          Rect.fromLTWH(
+            inset,
+            inset,
+            size.width - strokeWidth,
+            size.height - strokeWidth,
+          ),
+          Radius.circular(radius - inset),
+        ),
+      );
+    const dash = 6.0;
+    const gap = 4.0;
+    for (final metric in path.computeMetrics()) {
+      var distance = 0.0;
+      while (distance < metric.length) {
+        canvas.drawPath(metric.extractPath(distance, distance + dash), paint);
+        distance += dash + gap;
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(_DashedBoxPainter oldDelegate) =>
+      oldDelegate.color != color ||
+      oldDelegate.radius != radius ||
+      oldDelegate.strokeWidth != strokeWidth;
+}
+
+/// "Reference Images", laid out as the web's JobImageUpload: a dashed box
+/// with Select Images, a line on the limits, any problem, then each photo
+/// with its size, move up/down and Remove. The wording is for a phone:
+/// there's nothing to drag or click (mobile household audit, 2026-11-23).
+class _JobImagesField extends StatelessWidget {
+  const _JobImagesField({
+    required this.paths,
+    required this.bytes,
+    required this.error,
+    required this.canAdd,
+    required this.onPick,
+    required this.onMove,
+    required this.onRemove,
+  });
+
+  final List<String> paths;
+  final Map<String, int> bytes;
+  final String error;
+  final bool canAdd;
+  final VoidCallback onPick;
+  final void Function(int from, int to) onMove;
+  final ValueChanged<int> onRemove;
+
+  static String _size(int? value) {
+    if (value == null || value <= 0) return '0 KB';
+    if (value >= 1024 * 1024) {
+      return '${(value / (1024 * 1024)).toStringAsFixed(1)} MB';
+    }
+    return '${math.max(1, (value / 1024).round())} KB';
+  }
 
   @override
   Widget build(BuildContext context) {
+    final hasItems = paths.isNotEmpty;
     return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const Padding(
-          padding: EdgeInsets.only(bottom: 12),
-          child: Align(
-            alignment: Alignment.centerLeft,
-            child: Text.rich(
-              TextSpan(
-                children: [
-                  TextSpan(text: 'Fields marked '),
-                  TextSpan(
-                    text: '*',
-                    style: TextStyle(
-                      color: GawaGoColors.danger,
-                      fontWeight: FontWeight.w800,
+        _jobFieldLabel('Reference Images', optional: true, size: 16),
+        const SizedBox(height: 8),
+        Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: const Color(0x80F1E7CC),
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: GawaGoColors.line),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              DecoratedBox(
+                decoration: BoxDecoration(
+                  color: GawaGoColors.surface,
+                  borderRadius: BorderRadius.circular(12),
+                  boxShadow: hasItems
+                      ? const [
+                          BoxShadow(
+                            color: Color(0x1F5C7A34),
+                            blurRadius: 16.5,
+                            offset: Offset(0, 8),
+                          ),
+                        ]
+                      : null,
+                ),
+                child: CustomPaint(
+                  painter: _DashedBoxPainter(
+                    color: hasItems
+                        ? GawaGoColors.primary
+                        : GawaGoColors.leafLine,
+                    radius: 12,
+                    strokeWidth: 2,
+                  ),
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(minHeight: 110),
+                    child: Padding(
+                      padding: const EdgeInsets.all(22),
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Text(
+                            'Add photos of the job',
+                            textAlign: TextAlign.center,
+                            style: _jobFormText(16, weight: FontWeight.w600),
+                          ),
+                          Text(
+                            'Choose them from your phone',
+                            textAlign: TextAlign.center,
+                            style: _jobFormText(
+                              14,
+                              color: GawaGoColors.inkMuted,
+                            ),
+                          ),
+                          OutlinedButton(
+                            onPressed: canAdd ? onPick : null,
+                            style: _jobSmallButton(filled: false).copyWith(
+                              foregroundColor: WidgetStateProperty.resolveWith(
+                                (states) => GawaGoColors.leafDeep.withValues(
+                                  alpha: states.contains(WidgetState.disabled)
+                                      ? 0.65
+                                      : 1,
+                                ),
+                              ),
+                              side: const WidgetStatePropertyAll(
+                                BorderSide(color: GawaGoColors.primary),
+                              ),
+                            ),
+                            child: const Text('Select Images'),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
-                  TextSpan(text: ' are required.'),
-                ],
+                ),
               ),
-              style: TextStyle(color: GawaGoColors.textMuted, fontSize: 13),
-            ),
-          ),
-        ),
-        _PostJobInput(
-          label: 'Job Title',
-          optional: true,
-          controller: title,
-          hint: 'e.g. House Cleaning - 3 Bedroom',
-        ),
-        _PostJobTwoColumn(
-          left: _PostJobDropdown(
-            label: 'Service Type',
-            required: true,
-            error: errors['serviceType'],
-            value: serviceType,
-            hint: '---Select Service---',
-            items: gawagoSkills,
-            onChanged: onServiceChanged,
-          ),
-          right: _PostJobDropdown(
-            label: 'Schedule Type',
-            value: scheduleType,
-            items: const ['One-Time', 'Part-Time', 'Full-Time'],
-            onChanged: onScheduleChanged,
-          ),
-        ),
-        if (serviceType != null && isOtherSkillChoice(serviceType!))
-          _PostJobInput(
-            key: const ValueKey('post-job-custom-service'),
-            label: 'Specify Service Type',
-            required: true,
-            error: errors['customService'],
-            controller: customService,
-            hint: 'e.g. Pet Grooming',
-          ),
-        _PostJobInput(
-          label: 'Job Description',
-          optional: true,
-          controller: description,
-          hint: 'Describe the job in detail...',
-          lines: 4,
-        ),
-        _PostJobTwoColumn(
-          left: _PostJobDropdown(
-            label: 'Barangay',
-            required: true,
-            error: errors['barangay'],
-            value: barangay,
-            hint: '---Select Barangay---',
-            items: gawagoBarangays,
-            onChanged: onBarangayChanged,
-          ),
-          right: _PostJobInput(
-            label: 'Street / House No.',
-            optional: true,
-            controller: street,
-            hint: 'QZ, Philippines',
-          ),
-        ),
-        // The rate and what it's per, side by side; Rate Type used to sit
-        // alone on the row below.
-        _PostJobTwoColumn(
-          left: _PostJobInput(
-            label: 'Offered Rate',
-            required: true,
-            error: errors['rate'],
-            controller: rate,
-            hint: 'e.g. 600',
-            keyboardType: const TextInputType.numberWithOptions(decimal: true),
-          ),
-          right: _PostJobDropdown(
-            label: 'Rate Type',
-            value: rateType,
-            items: const ['Per Day', 'Per Hour', 'Fixed Rate'],
-            onChanged: onRateTypeChanged,
-          ),
-        ),
-        Align(
-          alignment: Alignment.centerLeft,
-          child: SizedBox(
-            width: 176,
-            child: _PostJobInput(
-              label: 'Workers Needed',
-              required: true,
-              error: errors['slots'],
-              controller: slots,
-              keyboardType: TextInputType.number,
-            ),
-          ),
-        ),
-        _RateGuideHint(
-          skill: serviceType != null && isOtherSkillChoice(serviceType!)
-              ? customService.text
-              : serviceType,
-          rateType: rateType,
-        ),
-        _PostJobTwoColumn(
-          left: _PostJobPickerField(
-            label: 'Job Start Date',
-            required: true,
-            error: errors['startDate'],
-            value: startDateLabel,
-            icon: Icons.calendar_today_outlined,
-            onTap: onPickStartDate,
-          ),
-          right: _PostJobPickerField(
-            label: 'Job End Date',
-            optional: true,
-            error: errors['endDate'],
-            value: endDateLabel,
-            icon: Icons.calendar_today_outlined,
-            onTap: onPickEndDate,
-          ),
-        ),
-        Padding(
-          padding: const EdgeInsets.only(bottom: 16),
-          child: Align(
-            alignment: Alignment.centerLeft,
-            child: Text(
-              '$spanHint Matching looks for workers within 1 km of the job; '
-              'you can widen this later from Edit Job.',
-              key: const Key('post-job-span-hint'),
-              style: const TextStyle(
-                color: GawaGoColors.textMuted,
-                fontSize: 13,
-                height: 1.4,
+              Padding(
+                padding: const EdgeInsets.only(top: 4, bottom: 8),
+                child: Text(
+                  hasItems
+                      ? '${paths.length} of 5 images selected.'
+                      : 'Add up to 5 images (JPG, PNG, WebP, HEIC). Max 5.0 '
+                            'MB each.',
+                  style: _jobFormText(14, color: GawaGoColors.inkMuted),
+                ),
               ),
-            ),
+              if (error.isNotEmpty)
+                Container(
+                  margin: const EdgeInsets.only(bottom: 16),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 17,
+                    vertical: 9,
+                  ),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFFFF8E1),
+                    borderRadius: BorderRadius.circular(6),
+                    border: Border.all(color: const Color(0x387A5200)),
+                  ),
+                  child: Text(
+                    error,
+                    style: _jobFormText(16, color: const Color(0xFF7A5200)),
+                  ),
+                ),
+              if (hasItems)
+                LayoutBuilder(
+                  builder: (context, constraints) {
+                    final width = (constraints.maxWidth - 8) / 2;
+                    return Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        for (var i = 0; i < paths.length; i++)
+                          SizedBox(
+                            width: width,
+                            child: _JobImagePreview(
+                              path: paths[i],
+                              size: _size(bytes[paths[i]]),
+                              first: i == 0,
+                              last: i == paths.length - 1,
+                              onUp: () => onMove(i, i - 1),
+                              onDown: () => onMove(i, i + 1),
+                              onRemove: () => onRemove(i),
+                            ),
+                          ),
+                      ],
+                    );
+                  },
+                ),
+            ],
           ),
         ),
       ],
@@ -2857,287 +3831,96 @@ class _PostJobFields extends StatelessWidget {
   }
 }
 
-class _PostJobTwoColumn extends StatelessWidget {
-  const _PostJobTwoColumn({required this.left, required this.right});
-
-  final Widget left;
-  final Widget right;
-
-  @override
-  Widget build(BuildContext context) {
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        if (constraints.maxWidth < 340) {
-          return Column(children: [left, right]);
-        }
-        return Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(child: left),
-            const SizedBox(width: 16),
-            Expanded(child: right),
-          ],
-        );
-      },
-    );
-  }
-}
-
-class _PostJobInput extends StatelessWidget {
-  const _PostJobInput({
-    super.key,
-    required this.label,
-    required this.controller,
-    this.hint,
-    this.lines = 1,
-    this.keyboardType,
-    this.required = false,
-    this.optional = false,
-    this.error,
+/// One chosen photo: the picture, its size, and ↑ ↓ Remove.
+class _JobImagePreview extends StatelessWidget {
+  const _JobImagePreview({
+    required this.path,
+    required this.size,
+    required this.first,
+    required this.last,
+    required this.onUp,
+    required this.onDown,
+    required this.onRemove,
   });
 
-  final String label;
-  final TextEditingController controller;
-  final String? hint;
-  final int lines;
-  final TextInputType? keyboardType;
-  final bool required;
-  final bool optional;
-  final String? error;
+  final String path;
+  final String size;
+  final bool first;
+  final bool last;
+  final VoidCallback onUp;
+  final VoidCallback onDown;
+  final VoidCallback onRemove;
 
   @override
   Widget build(BuildContext context) {
-    final borderColor = error != null
-        ? GawaGoColors.danger
-        : GawaGoColors.border;
-    return _PostJobLabeledField(
-      label: label,
-      required: required,
-      optional: optional,
-      error: error,
-      child: TextField(
-        controller: controller,
-        maxLines: lines,
-        keyboardType: keyboardType,
-        style: const TextStyle(
-          color: GawaGoColors.ink,
-          fontSize: 16,
-          letterSpacing: 0,
-        ),
-        decoration: InputDecoration(
-          hintText: hint,
-          hintStyle: const TextStyle(color: GawaGoColors.textFaint),
-          contentPadding: EdgeInsets.symmetric(
-            horizontal: 13,
-            vertical: lines > 1 ? 14 : 12,
-          ),
-          filled: true,
-          fillColor: GawaGoColors.surfaceMuted,
-          border: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(8),
-            borderSide: BorderSide(color: borderColor),
-          ),
-          enabledBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(8),
-            borderSide: BorderSide(color: borderColor),
-          ),
-        ),
+    final name = path.split(RegExp(r'[/\\]')).last;
+    return Container(
+      padding: const EdgeInsets.all(9),
+      decoration: BoxDecoration(
+        color: GawaGoColors.surface,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: const Color(0xFFE5EAF5)),
       ),
-    );
-  }
-}
-
-class _PostJobDropdown extends StatelessWidget {
-  const _PostJobDropdown({
-    required this.label,
-    required this.value,
-    required this.items,
-    required this.onChanged,
-    this.hint,
-    this.required = false,
-    this.error,
-  });
-
-  final String label;
-  final String? value;
-  final String? hint;
-  final List<String> items;
-  final ValueChanged<String?> onChanged;
-  final bool required;
-  final String? error;
-
-  @override
-  Widget build(BuildContext context) {
-    final borderColor = error != null
-        ? GawaGoColors.danger
-        : GawaGoColors.border;
-    return _PostJobLabeledField(
-      label: label,
-      required: required,
-      error: error,
-      child: DropdownButtonFormField<String>(
-        initialValue: value,
-        isExpanded: true,
-        decoration: InputDecoration(
-          contentPadding: const EdgeInsets.symmetric(
-            horizontal: 12,
-            vertical: 10,
-          ),
-          filled: true,
-          fillColor: GawaGoColors.surfaceMuted,
-          border: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(8),
-            borderSide: BorderSide(color: borderColor),
-          ),
-          enabledBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(8),
-            borderSide: BorderSide(color: borderColor),
-          ),
-        ),
-        hint: hint == null ? null : Text(hint!),
-        items: items
-            .map((item) => DropdownMenuItem(value: item, child: Text(item)))
-            .toList(),
-        onChanged: onChanged,
-      ),
-    );
-  }
-}
-
-class _PostJobPickerField extends StatelessWidget {
-  const _PostJobPickerField({
-    required this.label,
-    required this.value,
-    required this.icon,
-    required this.onTap,
-    this.required = false,
-    this.optional = false,
-    this.error,
-  });
-
-  final String label;
-  final String value;
-  final IconData icon;
-  final VoidCallback onTap;
-  final bool required;
-  final bool optional;
-  final String? error;
-
-  @override
-  Widget build(BuildContext context) {
-    return _PostJobLabeledField(
-      label: label,
-      required: required,
-      optional: optional,
-      error: error,
-      child: Material(
-        color: GawaGoColors.surfaceMuted,
-        borderRadius: BorderRadius.circular(8),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(8),
-          onTap: onTap,
-          child: Container(
-            height: 46,
-            padding: const EdgeInsets.symmetric(horizontal: 13),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(8),
-              border: Border.all(
-                color: error != null
-                    ? GawaGoColors.danger
-                    : GawaGoColors.border,
-              ),
-            ),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    value,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      color: GawaGoColors.ink,
-                      fontSize: 16,
-                      letterSpacing: 0,
-                    ),
-                  ),
-                ),
-                Icon(icon, size: 18, color: Colors.black),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _PostJobLabeledField extends StatelessWidget {
-  const _PostJobLabeledField({
-    required this.label,
-    required this.child,
-    this.required = false,
-    this.optional = false,
-    this.error,
-  });
-
-  final String label;
-  final Widget child;
-
-  /// A red asterisk after the label, as on the website and at sign-up.
-  final bool required;
-
-  /// A muted "Optional" after the label.
-  final bool optional;
-
-  /// What's wrong with the field, in red under it.
-  final String? error;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 18),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text.rich(
-            TextSpan(
-              text: label,
-              children: [
-                if (required)
-                  const TextSpan(
-                    text: ' *',
-                    style: TextStyle(color: GawaGoColors.danger),
-                  ),
-                if (optional)
-                  const TextSpan(
-                    text: '  Optional',
-                    style: TextStyle(
-                      color: GawaGoColors.textFaint,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w500,
+          ClipRRect(
+            borderRadius: BorderRadius.circular(10),
+            child: SizedBox(
+              height: 140,
+              child: kIsWeb
+                  ? Image.network(
+                      path,
+                      fit: BoxFit.cover,
+                      semanticLabel: name,
+                      errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                    )
+                  : Image.file(
+                      File(path),
+                      fit: BoxFit.cover,
+                      semanticLabel: name,
+                      errorBuilder: (_, _, _) => const SizedBox.shrink(),
                     ),
-                  ),
-              ],
-            ),
-            style: const TextStyle(
-              color: GawaGoColors.ink,
-              fontSize: 13,
-              fontWeight: FontWeight.w800,
-              letterSpacing: 0,
             ),
           ),
-          const SizedBox(height: 7),
-          child,
-          if (error != null)
-            Padding(
-              padding: const EdgeInsets.only(top: 6),
-              child: Text(
-                error!,
-                style: const TextStyle(
-                  color: GawaGoColors.danger,
-                  fontSize: 12.5,
-                ),
+          const SizedBox(height: 8),
+          Text(size, style: _jobFormText(14, color: GawaGoColors.inkMuted)),
+          const SizedBox(height: 6),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              OutlinedButton(
+                onPressed: first ? null : onUp,
+                style: _jobSmallButton(filled: false),
+                child: Text('↑', semanticsLabel: 'Move $name up'),
               ),
-            ),
+              OutlinedButton(
+                onPressed: last ? null : onDown,
+                style: _jobSmallButton(filled: false),
+                child: Text('↓', semanticsLabel: 'Move $name down'),
+              ),
+              FilledButton(
+                onPressed: onRemove,
+                style: _jobSmallButton(filled: true).copyWith(
+                  backgroundColor: const WidgetStatePropertyAll(
+                    Color(0xFFDC3545),
+                  ),
+                  foregroundColor: const WidgetStatePropertyAll(Colors.white),
+                  side: const WidgetStatePropertyAll(
+                    BorderSide(color: Color(0xFFDC3545)),
+                  ),
+                  shape: WidgetStatePropertyAll(
+                    RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                  ),
+                  textStyle: WidgetStatePropertyAll(_jobFormText(14)),
+                ),
+                child: const Text('Remove'),
+              ),
+            ],
+          ),
         ],
       ),
     );
@@ -3150,7 +3933,6 @@ class _PostJobMapPanel extends StatefulWidget {
     required this.profilePin,
     required this.onSetPin,
     required this.onLocate,
-    this.focus,
   });
 
   final LatLng? pin;
@@ -3158,13 +3940,12 @@ class _PostJobMapPanel extends StatefulWidget {
   final ValueChanged<LatLng> onSetPin;
   final VoidCallback onLocate;
 
-  /// The chosen barangay's centre; the map moves there when it changes.
-  final LatLng? focus;
-
   @override
   State<_PostJobMapPanel> createState() => _PostJobMapPanelState();
 }
 
+/// The household's own pin on My Profile. Post a Job has its own map
+/// (_JobSiteMap), laid out like the web's.
 class _PostJobMapPanelState extends State<_PostJobMapPanel> {
   final MapController _controller = MapController();
 
@@ -3172,15 +3953,6 @@ class _PostJobMapPanelState extends State<_PostJobMapPanel> {
   LatLng? get profilePin => widget.profilePin;
   ValueChanged<LatLng> get onSetPin => widget.onSetPin;
   VoidCallback get onLocate => widget.onLocate;
-
-  @override
-  void didUpdateWidget(covariant _PostJobMapPanel oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    final focus = widget.focus;
-    if (widget.pin == null && focus != null && focus != oldWidget.focus) {
-      _controller.move(focus, 15);
-    }
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -3208,10 +3980,7 @@ class _PostJobMapPanelState extends State<_PostJobMapPanel> {
                 // center the worker screens use -- not the whole country,
                 // where a tap can't place a usable pin.
                 initialCenter:
-                    pin ??
-                    profilePin ??
-                    widget.focus ??
-                    const LatLng(14.0253, 121.5929),
+                    pin ?? profilePin ?? const LatLng(14.0253, 121.5929),
                 initialZoom: pin == null && profilePin == null ? 13 : 14,
                 onTap: (_, point) => onSetPin(point),
               ),
@@ -3286,117 +4055,6 @@ class _PostJobMapPanelState extends State<_PostJobMapPanel> {
                 ),
               ),
           ],
-        ),
-      ],
-    );
-  }
-}
-
-class _PostJobImagesBox extends StatelessWidget {
-  const _PostJobImagesBox({
-    required this.imagePaths,
-    required this.onPickImages,
-    required this.onRemove,
-  });
-
-  final List<String> imagePaths;
-  final VoidCallback onPickImages;
-  final ValueChanged<int> onRemove;
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const Text(
-          'Reference Images',
-          style: TextStyle(
-            color: GawaGoColors.ink,
-            fontSize: 16,
-            fontWeight: FontWeight.w800,
-            letterSpacing: 0,
-          ),
-        ),
-        const SizedBox(height: 10),
-        Container(
-          width: double.infinity,
-          padding: const EdgeInsets.fromLTRB(18, 18, 18, 16),
-          decoration: BoxDecoration(
-            color: GawaGoColors.surface,
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: GawaGoColors.border),
-          ),
-          child: Column(
-            children: [
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.symmetric(vertical: 24),
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(10),
-                  border: Border.all(color: GawaGoColors.leafLine, width: 1.4),
-                ),
-                child: Column(
-                  children: [
-                    // Phone wording: there's nothing to drag or click
-                    // (mobile household audit, 2026-11-23).
-                    const Text(
-                      'Add photos of the job',
-                      style: TextStyle(fontWeight: FontWeight.w800),
-                    ),
-                    const SizedBox(height: 4),
-                    const Text(
-                      'Up to 5 photos, 5 MB each.',
-                      textAlign: TextAlign.center,
-                    ),
-                    const SizedBox(height: 8),
-                    OutlinedButton(
-                      onPressed: onPickImages,
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: GawaGoColors.ink,
-                        side: const BorderSide(color: GawaGoColors.border),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                      ),
-                      child: const Text('Select Images'),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 8),
-              const Align(
-                alignment: Alignment.centerLeft,
-                child: Text(
-                  'Choose reference images from your phone.',
-                  style: TextStyle(color: GawaGoColors.ink),
-                ),
-              ),
-              if (imagePaths.isEmpty) ...[
-                const SizedBox(height: 12),
-                const Align(
-                  alignment: Alignment.centerLeft,
-                  child: Text('No reference images selected.'),
-                ),
-              ] else ...[
-                const SizedBox(height: 10),
-                ...imagePaths.asMap().entries.map(
-                  (entry) => ListTile(
-                    dense: true,
-                    contentPadding: EdgeInsets.zero,
-                    leading: const Icon(Icons.image_outlined),
-                    title: Text(
-                      entry.value.split(RegExp(r'[/\\]')).last,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    trailing: IconButton(
-                      icon: const Icon(Icons.close),
-                      onPressed: () => onRemove(entry.key),
-                    ),
-                  ),
-                ),
-              ],
-            ],
-          ),
         ),
       ],
     );
@@ -9308,10 +9966,17 @@ class _WorkerLocationPrivatePanel extends StatelessWidget {
 /// backend (jobs/rate-guide/), under the rate so a new post starts from a
 /// fair figure (spec II.B) -- the twin of the web's RateGuideHint.
 class _RateGuideHint extends StatefulWidget {
-  const _RateGuideHint({required this.skill, required this.rateType});
+  const _RateGuideHint({
+    required this.skill,
+    required this.rateType,
+    this.asOnWeb = false,
+  });
 
   final String? skill;
   final String rateType;
+
+  /// The web's .rate-guide-hint (12.5px, #5d6450, 4px above), for Post a Job.
+  final bool asOnWeb;
 
   @override
   State<_RateGuideHint> createState() => _RateGuideHintState();
@@ -9362,6 +10027,20 @@ class _RateGuideHintState extends State<_RateGuideHint> {
   @override
   Widget build(BuildContext context) {
     if (_label.isEmpty) return const SizedBox.shrink();
+    if (widget.asOnWeb) {
+      return Padding(
+        padding: const EdgeInsets.only(top: 4),
+        child: Text(
+          _label,
+          style: const TextStyle(
+            fontFamily: GawaGoColors.fontBody,
+            fontSize: 12.5,
+            height: 1.5,
+            color: Color(0xFF5D6450),
+          ),
+        ),
+      );
+    }
     return Padding(
       padding: const EdgeInsets.only(top: 6, bottom: 4),
       child: Text(

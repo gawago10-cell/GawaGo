@@ -433,10 +433,14 @@ void main() {
     await _openDashboardPage(tester, 'Post a Job');
     await tester.pumpAndSettle();
 
+    // As on the web: told why, and taken to Get Verified, not the form.
     expect(
-      find.text('Your household must be verified before posting a job.'),
+      find.text(
+        'Your household account must be verified before you can post a job.',
+      ),
       findsOneWidget,
     );
+    expect(find.text('Fields marked * are required.'), findsNothing);
   });
 
   testWidgets(
@@ -511,11 +515,16 @@ void main() {
       // The link is a tappable span inside the sentence.
       await tester.tapOnText(find.textRange.ofSubstring('Post a new job'));
       await tester.pumpAndSettle();
-      // The fixture household isn't verified, so Post a Job explains why.
+      // The fixture household isn't verified, so the link explains why and
+      // opens Get Verified instead of the form.
       expect(
-        find.text('Your household must be verified before posting a job.'),
+        find.text(
+          'Your household account must be verified before you can post a '
+          'job.',
+        ),
         findsOneWidget,
       );
+      expect(find.text('Fields marked * are required.'), findsNothing);
     },
   );
 

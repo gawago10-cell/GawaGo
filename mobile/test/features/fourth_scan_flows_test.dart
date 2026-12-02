@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:gawago_mobile/src/core/api/gawago_api.dart';
@@ -188,10 +189,11 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
     }
 
-    expect(find.text('Rate your worker first.'), findsOneWidget);
+    // One sentence, as on the web: the reason in bold, then what to do.
     expect(
       find.text(
-        'Rate Juan Worker for Fence Painting before you post another job.',
+        'Rate your worker first. Rate Juan Worker for Fence Painting before '
+        'you post another job.',
       ),
       findsOneWidget,
     );
@@ -204,7 +206,7 @@ void main() {
     for (var i = 0; i < 6; i++) {
       await tester.pump(const Duration(milliseconds: 300));
     }
-    expect(find.text('Rate your worker first.'), findsNothing);
+    expect(find.textContaining('Rate your worker first.'), findsNothing);
     expect(posts, isEmpty);
   });
 
@@ -271,6 +273,79 @@ void main() {
     await tester.pump();
     expect(find.text('Enter a rate of at least PHP 1.00.'), findsNothing);
     expect(find.text("Enter the rate you'll pay."), findsNothing);
+  });
+
+  testWidgets('Post a Job opens like the web: saved barangay, a pin at its '
+      'centre to confirm, asterisks only on empty fields', (tester) async {
+    await SessionStorage.save(
+      const AuthSession(accessToken: 'household-token', role: 'household'),
+    );
+    GawaGoApi.setClient(
+      MockClient((request) async {
+        if (request.url.path.endsWith('/jobs/posting-status/')) {
+          return _json({'can_post': true});
+        }
+        return _householdResponses(request);
+      }),
+    );
+    tester.view.physicalSize = const Size(360, 3000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(
+      MaterialApp(home: HouseholdHomeScreen(onLogout: () {})),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Open navigation menu'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Post a Job').last);
+    // The map keeps animating, so pumpAndSettle would never settle.
+    for (var i = 0; i < 6; i++) {
+      await tester.pump(const Duration(milliseconds: 300));
+    }
+
+    // The saved barangay, and the web's street filler for it.
+    expect(find.text('Alitao'), findsOneWidget);
+    expect(
+      find.widgetWithText(TextField, 'Barangay Alitao, Tayabas City'),
+      findsOneWidget,
+    );
+    // Required fields keep their asterisk only while empty.
+    expect(find.text('Service Type *'), findsOneWidget);
+    expect(find.text('Offered Rate *'), findsOneWidget);
+    expect(find.text('Workers Needed'), findsOneWidget);
+    expect(find.text('Barangay'), findsOneWidget);
+    // A pin at the barangay's centre is only a suggestion.
+    expect(
+      find.text(
+        'The pin is at the centre of Alitao. Pin the job site on the map, '
+        'or use your current location before posting.',
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('Use My Current Location'), findsOneWidget);
+    expect(find.text('Use Profile Pin'), findsNothing);
+
+    final postButton = find.widgetWithText(FilledButton, 'Post Job');
+    await tester.ensureVisible(postButton);
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(postButton);
+    for (var i = 0; i < 4; i++) {
+      await tester.pump(const Duration(milliseconds: 200));
+    }
+    expect(find.byKey(const Key('post-job-pin-error')), findsOneWidget);
+
+    // A tap on the map confirms the pin there.
+    final map = find.byType(FlutterMap);
+    await tester.ensureVisible(map);
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tapAt(tester.getCenter(map));
+    for (var i = 0; i < 4; i++) {
+      await tester.pump(const Duration(milliseconds: 200));
+    }
+    expect(find.text('Location Ready'), findsOneWidget);
+    expect(find.byKey(const Key('post-job-pin-error')), findsNothing);
+    expect(find.byKey(const Key('post-job-pin-note')), findsNothing);
   });
 }
 
