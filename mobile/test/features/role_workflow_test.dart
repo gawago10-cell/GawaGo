@@ -37,6 +37,28 @@ void main() {
 
     expect(find.text('OPEN JOBS'), findsOneWidget);
     expect(find.text('SKILL MATCHES'), findsOneWidget);
+    // All four of the web's tiles, two by two on screen (they used to
+    // scroll sideways, hiding these two).
+    expect(find.text('YOUR RATING'), findsOneWidget);
+    expect(find.text('VERIFICATION'), findsOneWidget);
+    expect(
+      tester.getTopLeft(find.text('YOUR RATING')).dy,
+      greaterThan(tester.getTopLeft(find.text('OPEN JOBS')).dy),
+    );
+    expect(
+      tester.getTopLeft(find.text('YOUR RATING')).dx,
+      tester.getTopLeft(find.text('OPEN JOBS')).dx,
+    );
+    // No "DASHBOARD" eyebrow, as on the web.
+    expect(find.text('DASHBOARD'), findsNothing);
+    // A job posted under a type outside the skill catalog gets its own
+    // category, as on the web ("Cleaning" was left out).
+    await tester.scrollUntilVisible(
+      find.text('Cleaning'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.text('Cleaning'), findsOneWidget);
     // On the dashboard (the closed menu has a "Verified" item too).
     expect(find.text('Verified'), findsWidgets);
     expect(find.text('1'), findsWidgets);
