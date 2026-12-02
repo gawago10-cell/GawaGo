@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:file_selector/file_selector.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:geolocator/geolocator.dart';
@@ -644,68 +645,71 @@ class _DashboardState extends State<_Dashboard> {
                   job.canReview,
             )
             .toList();
+        // Sizes, colours and gaps follow the web Dashboard at phone width
+        // (.household-process-topline, -section-label, -grid in main.css).
         return RefreshIndicator(
           onRefresh: () async => _reload(),
           child: ListView(
             padding: const EdgeInsets.fromLTRB(12, 12, 12, 24),
             children: [
               _HouseholdWelcomeBanner(profile: profile),
-              const SizedBox(height: 6),
-              const Padding(
-                padding: EdgeInsets.symmetric(horizontal: 2),
-                child: Text(
+              const SizedBox(height: 4),
+              ConstrainedBox(
+                // The web caps this line at 46 characters (46ch).
+                constraints: const BoxConstraints(maxWidth: 400),
+                child: const Text(
                   'Jobs that are still in motion — waiting on applicants, '
                   'in progress, or waiting on you.',
                   style: TextStyle(
-                    color: GawaGoColors.textMuted,
-                    fontSize: 12.5,
-                    height: 1.35,
+                    fontFamily: GawaGoColors.fontBody,
+                    color: GawaGoColors.inkMuted,
+                    fontSize: 14,
+                    height: 1.5,
+                    leadingDistribution: TextLeadingDistribution.even,
                   ),
                 ),
               ),
-              const SizedBox(height: 14),
-              SizedBox(
-                width: double.infinity,
-                child: FilledButton.icon(
+              const SizedBox(height: 16),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: FilledButton(
                   onPressed: () => widget.onNavigate(_Page.postJob),
-                  icon: const Icon(Icons.add, size: 18),
-                  label: const Text('Post a New Job'),
                   style: FilledButton.styleFrom(
                     backgroundColor: GawaGoColors.primary,
                     foregroundColor: GawaGoColors.onPrimary,
-                    padding: const EdgeInsets.symmetric(vertical: 14),
+                    // The web's 0.65rem x 1.3rem padding plus its 1px border.
+                    // Standard density everywhere: a desktop browser build
+                    // would otherwise shrink it to 32 px.
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 21.8,
+                      vertical: 11.4,
+                    ),
+                    visualDensity: VisualDensity.standard,
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(10),
                     ),
                     textStyle: const TextStyle(
                       fontFamily: GawaGoColors.fontBody,
-                      fontSize: 15,
-                      fontWeight: FontWeight.w800,
+                      fontSize: 16,
+                      fontWeight: FontWeight.w700,
+                      height: 1.5,
+                      leadingDistribution: TextLeadingDistribution.even,
                     ),
                   ),
+                  child: const Text('+ Post a New Job'),
                 ),
               ),
-              const SizedBox(height: 22),
-              Text(
-                'IN PROCESS · ${inProcessJobs.length}',
-                style: const TextStyle(
-                  color: GawaGoColors.textMuted,
-                  fontSize: 12,
-                  fontWeight: FontWeight.w900,
-                  letterSpacing: 0.6,
-                ),
-              ),
-              const SizedBox(height: 12),
+              const SizedBox(height: 32),
+              _DashboardSectionLabel('In Process · ${inProcessJobs.length}'),
+              const SizedBox(height: 20),
               if (inProcessJobs.isEmpty)
                 _HouseholdEmptyJobsCard(
                   onTap: () => widget.onNavigate(_Page.postJob),
-                  hasPastJobs: jobs.isNotEmpty,
                 )
               else
-                ...inProcessJobs.map(
-                  (job) => Padding(
-                    padding: const EdgeInsets.only(bottom: 14),
-                    child: _InProcessJobCard(
+                ..._spaced([
+                  for (final job in inProcessJobs)
+                    _InProcessJobCard(
                       job: job,
                       onBrowseWorkers: () => _browseWorkers(job),
                       onViewApplicants: () => _viewApplicants(job),
@@ -714,31 +718,23 @@ class _DashboardState extends State<_Dashboard> {
                       onOpenDetails: () => _openJobDetail(job.id),
                       onViewWorker: (application) =>
                           _openApplicantDetail(job, application),
+                      onReport: () => _reportJob(job),
                     ),
-                  ),
-                ),
+                ]),
               if (pendingReviewJobs.isNotEmpty) ...[
-                const SizedBox(height: 20),
-                Text(
-                  'COMPLETED · ${pendingReviewJobs.length}',
-                  style: const TextStyle(
-                    color: GawaGoColors.textMuted,
-                    fontSize: 12,
-                    fontWeight: FontWeight.w900,
-                    letterSpacing: 0.6,
-                  ),
+                const SizedBox(height: 32),
+                _DashboardSectionLabel(
+                  'Completed · ${pendingReviewJobs.length}',
                 ),
-                const SizedBox(height: 12),
-                ...pendingReviewJobs.map(
-                  (job) => Padding(
-                    padding: const EdgeInsets.only(bottom: 14),
-                    child: _PendingReviewJobCard(
+                const SizedBox(height: 20),
+                ..._spaced([
+                  for (final job in pendingReviewJobs)
+                    _PendingReviewJobCard(
                       job: job,
                       onRate: () => _rateWorker(job),
                       onReport: () => _reportJob(job),
                     ),
-                  ),
-                ),
+                ]),
               ],
             ],
           ),
@@ -784,24 +780,597 @@ class _HouseholdWelcomeBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.only(top: 4),
-      child: Text(
-        'Welcome, ${profile.fullName}',
-        maxLines: 2,
-        overflow: TextOverflow.ellipsis,
-        style: gawagoHeading(fontSize: 26, height: 1.2),
+    return Text(
+      'Welcome, ${profile.fullName}',
+      maxLines: 2,
+      overflow: TextOverflow.ellipsis,
+      // The web's 1.55rem heading with -0.01em tracking.
+      style: gawagoHeading(
+        fontSize: 24.8,
+        height: 1.2,
+      ).copyWith(letterSpacing: -0.248),
+    );
+  }
+}
+
+/// "IN PROCESS · 2" with a rule running to the edge, like the web's
+/// .household-process-section-label and its ::after line.
+class _DashboardSectionLabel extends StatelessWidget {
+  const _DashboardSectionLabel(this.text);
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        Text(
+          text.toUpperCase(),
+          style: const TextStyle(
+            fontFamily: GawaGoColors.fontBody,
+            color: GawaGoColors.leafText,
+            fontSize: 12.5,
+            fontWeight: FontWeight.w800,
+            letterSpacing: 1.25,
+            height: 1.5,
+            leadingDistribution: TextLeadingDistribution.even,
+          ),
+        ),
+        const SizedBox(width: 10),
+        const Expanded(
+          child: SizedBox(
+            height: 1,
+            child: ColoredBox(color: Color(0x1F1F2A19)),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Cards stacked with the web grid's 1.5rem gap, and none after the last.
+List<Widget> _spaced(List<Widget> cards) => [
+  for (var i = 0; i < cards.length; i++) ...[
+    if (i > 0) const SizedBox(height: 24),
+    cards[i],
+  ],
+];
+
+enum _ProcessTone { assigned, applicants, open, expired, review }
+
+// The Dashboard cards copy the web's .household-process-card at phone width
+// (main.css, the max-width: 767px block): sizes, colours and the order of
+// the parts, measured from the running website.
+
+/// The 0.6rem gap between a card's rows, and between items side by side.
+const double _processGap = 9.6;
+
+/// The web's --gg-card-shadow, 0 10px 26px rgba(31, 42, 25, 0.12). A CSS
+/// blur of 26px is a Flutter blurRadius of about 21.6.
+const _processCardShadow = [
+  BoxShadow(color: Color(0x1F1F2A19), blurRadius: 21.6, offset: Offset(0, 10)),
+];
+
+const _cancelInk = Color(0xFFA54F39);
+const _complaintInk = Color(0xFFB0463F);
+const _processNoteInk = Color(0xFF4E5A3E);
+const _unavailableInk = Color(0xFF9A3412);
+
+BoxDecoration _processCardDecoration() => BoxDecoration(
+  color: GawaGoColors.surface,
+  borderRadius: BorderRadius.circular(18),
+  border: Border.all(color: GawaGoColors.line),
+  boxShadow: _processCardShadow,
+);
+
+/// Body text with the web's 1.5 line height, the leading split evenly above
+/// and below the way CSS does it.
+TextStyle _processText(
+  double size, {
+  FontWeight weight = FontWeight.w400,
+  Color color = GawaGoColors.ink,
+  double letterSpacing = 0,
+}) => TextStyle(
+  fontFamily: GawaGoColors.fontBody,
+  fontSize: size,
+  fontWeight: weight,
+  color: color,
+  letterSpacing: letterSpacing,
+  height: 1.5,
+  leadingDistribution: TextLeadingDistribution.even,
+);
+
+/// Two letters for an avatar, like the web's name.slice(0, 2).
+String _avatarLetters(String name) {
+  final trimmed = name.trim();
+  return trimmed.isEmpty
+      ? 'W'
+      : trimmed.characters.take(2).toString().toUpperCase();
+}
+
+String _applicationWorkerName(HouseholdApplication application) =>
+    application.workerName.trim().isNotEmpty
+    ? application.workerName.trim()
+    : application.workerUsername.trim().isNotEmpty
+    ? application.workerUsername.trim()
+    : 'Worker';
+
+/// One item of a [_ProcessFlow]: how wide it starts before a row's spare
+/// width is shared out -- a share of the card (CSS flex-basis 100% or 40%),
+/// or the width of its own text (flex-basis auto).
+class _FlowItem {
+  const _FlowItem.full(this.child)
+    : fraction = 1,
+      text = null,
+      style = null,
+      extra = 0;
+
+  const _FlowItem.half(this.child)
+    : fraction = 0.4,
+      text = null,
+      style = null,
+      extra = 0;
+
+  const _FlowItem.text(this.child, this.text, this.style, {this.extra = 0})
+    : fraction = null;
+
+  final Widget child;
+  final double? fraction;
+  final String? text;
+  final TextStyle? style;
+
+  /// Icons and gaps beside [text].
+  final double extra;
+}
+
+/// The web card's `flex-flow: row wrap` with every item `flex-grow: 1`:
+/// items join a row while their starting widths fit, the row's spare width
+/// is shared equally, and an item that doesn't fit starts the next row. So
+/// two outline buttons sit side by side, an odd one fills its row, and
+/// Cancel Job shares a row with File a Complaint when both fit.
+class _ProcessFlow extends StatelessWidget {
+  const _ProcessFlow({required this.items});
+
+  final List<_FlowItem> items;
+
+  @override
+  Widget build(BuildContext context) {
+    final scaler = MediaQuery.textScalerOf(context);
+    final direction = Directionality.of(context);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final width = constraints.maxWidth;
+        double startWidth(_FlowItem item) {
+          if (item.fraction != null) return width * item.fraction!;
+          final painter = TextPainter(
+            text: TextSpan(text: item.text, style: item.style),
+            textDirection: direction,
+            textScaler: scaler,
+            maxLines: 1,
+          )..layout();
+          final measured = painter.width + item.extra;
+          painter.dispose();
+          return math.min(measured, width);
+        }
+
+        final rows = <List<(_FlowItem, double)>>[];
+        var used = 0.0;
+        for (final item in items) {
+          final start = startWidth(item);
+          if (rows.isEmpty || used + _processGap + start > width) {
+            rows.add([(item, start)]);
+            used = start;
+          } else {
+            rows.last.add((item, start));
+            used += _processGap + start;
+          }
+        }
+
+        final children = <Widget>[];
+        for (final row in rows) {
+          if (children.isNotEmpty) {
+            children.add(const SizedBox(height: _processGap));
+          }
+          if (row.length == 1) {
+            children.add(row.single.$1.child);
+            continue;
+          }
+          final taken =
+              row.fold<double>(0, (sum, entry) => sum + entry.$2) +
+              _processGap * (row.length - 1);
+          final share = (width - taken) / row.length;
+          children.add(
+            // Every item as tall as the row's tallest (CSS align-items:
+            // stretch): a one-line button beside a two-line one matches it.
+            IntrinsicHeight(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (var i = 0; i < row.length; i++) ...[
+                    if (i > 0) const SizedBox(width: _processGap),
+                    // The last one takes what is left, so rounding can never
+                    // push the row past the card's edge.
+                    if (i == row.length - 1)
+                      Expanded(child: row[i].$1.child)
+                    else
+                      SizedBox(
+                        width: row[i].$2 + share,
+                        child: row[i].$1.child,
+                      ),
+                  ],
+                ],
+              ),
+            ),
+          );
+        }
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: children,
+        );
+      },
+    );
+  }
+}
+
+/// The status icon, title and coloured status line at the top of a card.
+class _ProcessCardTop extends StatelessWidget {
+  const _ProcessCardTop({
+    required this.title,
+    required this.status,
+    required this.tone,
+    required this.icon,
+  });
+
+  final String title;
+  final String status;
+  final _ProcessTone tone;
+  final IconData icon;
+
+  @override
+  Widget build(BuildContext context) {
+    final (Color background, Color foreground, Color dot) = switch (tone) {
+      _ProcessTone.open || _ProcessTone.applicants => (
+        const Color(0x2E9EBF5E),
+        GawaGoColors.leafDeep,
+        GawaGoColors.primary,
+      ),
+      _ProcessTone.assigned => (
+        const Color(0x479EBF5E),
+        GawaGoColors.leafDeep,
+        GawaGoColors.leafDeep,
+      ),
+      _ProcessTone.expired => (
+        const Color(0xFFF7E7CC),
+        const Color(0xFF8A5A1C),
+        const Color(0xFFC0772B),
+      ),
+      _ProcessTone.review => (
+        GawaGoColors.primary,
+        GawaGoColors.onPrimary,
+        GawaGoColors.primary,
+      ),
+    };
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Container(
+          width: 33.6,
+          height: 33.6,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: background,
+            borderRadius: BorderRadius.circular(10),
+          ),
+          child: Icon(icon, size: 18, color: foreground),
+        ),
+        const SizedBox(width: 11.2),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                title,
+                style: gawagoHeading(
+                  fontSize: 16,
+                  height: 1.2,
+                ).copyWith(letterSpacing: -0.16),
+              ),
+              const SizedBox(height: 4.8),
+              Row(
+                children: [
+                  Container(
+                    width: 7,
+                    height: 7,
+                    decoration: BoxDecoration(
+                      color: dot,
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                  const SizedBox(width: 6.4),
+                  Flexible(
+                    child: Text(
+                      status,
+                      style: _processText(
+                        12.48,
+                        weight: FontWeight.w600,
+                        color: GawaGoColors.inkMuted,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// The worker row between two rules: an avatar (two letters, up to three
+/// overlapping for several hires, or a dashed "?" for nobody), a name and a
+/// small line under it.
+class _ProcessWorkerRow extends StatelessWidget {
+  const _ProcessWorkerRow({
+    required this.avatarNames,
+    required this.title,
+    this.subtitle,
+    this.unavailable = false,
+  });
+
+  /// Empty for the dashed "?" avatar.
+  final List<String> avatarNames;
+  final String title;
+  final String? subtitle;
+
+  /// The subtitle says the hired worker can't be reached right now.
+  final bool unavailable;
+
+  static const double _size = 34.4;
+
+  Widget _avatar(String name, {bool ring = false}) => Container(
+    width: _size,
+    height: _size,
+    alignment: Alignment.center,
+    decoration: BoxDecoration(
+      color: GawaGoColors.primary,
+      shape: BoxShape.circle,
+      // The web's 2px ring between overlapping avatars.
+      boxShadow: ring
+          ? const [BoxShadow(color: GawaGoColors.surface, spreadRadius: 2)]
+          : null,
+    ),
+    child: Text(
+      _avatarLetters(name),
+      style: _processText(
+        11.2,
+        weight: FontWeight.w800,
+        color: GawaGoColors.onPrimary,
+        letterSpacing: 0.224,
+      ),
+    ),
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    final empty = avatarNames.isEmpty;
+    final shown = avatarNames.take(3).toList();
+    final Widget avatars = empty
+        ? SizedBox(
+            width: _size,
+            height: _size,
+            child: CustomPaint(
+              painter: const _DashedCirclePainter(
+                color: Color(0xFFB6BFA6),
+                strokeWidth: 1.5,
+              ),
+              child: Center(
+                child: Text(
+                  '?',
+                  style: _processText(
+                    11.2,
+                    weight: FontWeight.w800,
+                    color: GawaGoColors.inkMuted,
+                    letterSpacing: 0.224,
+                  ),
+                ),
+              ),
+            ),
+          )
+        : shown.length == 1
+        ? _avatar(shown.single)
+        : SizedBox(
+            width: _size + (shown.length - 1) * (_size - 10),
+            height: _size,
+            child: Stack(
+              clipBehavior: Clip.none,
+              children: [
+                for (var i = 0; i < shown.length; i++)
+                  Positioned(
+                    left: i * (_size - 10),
+                    child: _avatar(shown[i], ring: i > 0),
+                  ),
+              ],
+            ),
+          );
+    return Container(
+      padding: const EdgeInsets.symmetric(vertical: 10),
+      decoration: const BoxDecoration(
+        border: Border(
+          top: BorderSide(color: GawaGoColors.line),
+          bottom: BorderSide(color: GawaGoColors.line),
+        ),
+      ),
+      child: Row(
+        children: [
+          avatars,
+          const SizedBox(width: 8.8),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: _processText(
+                    13.6,
+                    weight: empty ? FontWeight.w600 : FontWeight.w700,
+                    color: empty ? GawaGoColors.inkMuted : GawaGoColors.ink,
+                  ),
+                ),
+                if (subtitle != null)
+                  Text(
+                    subtitle!,
+                    style: _processText(
+                      11.84,
+                      weight: unavailable ? FontWeight.w600 : FontWeight.w500,
+                      color: unavailable
+                          ? _unavailableInk
+                          : GawaGoColors.inkMuted,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }
 }
 
-enum _ProcessTone { assigned, applicants, open }
+/// The web's dashed circle border (1.5px dashed) around an empty avatar.
+class _DashedCirclePainter extends CustomPainter {
+  const _DashedCirclePainter({required this.color, required this.strokeWidth});
 
-/// One "IN PROCESS" card on the household Dashboard -- mirrors web's
-/// .household-process-card (AppViews.jsx / main.css) icon-coded status,
-/// assigned-worker row, and per-status action, instead of the old flat
-/// label/value row card.
+  final Color color;
+  final double strokeWidth;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = strokeWidth;
+    final radius = (size.shortestSide - strokeWidth) / 2;
+    final rect = Rect.fromCircle(
+      center: size.center(Offset.zero),
+      radius: radius,
+    );
+    const dash = 3.0;
+    const gap = 3.0;
+    final count = (2 * math.pi * radius / (dash + gap)).floor();
+    final step = 2 * math.pi / count;
+    final sweep = step * dash / (dash + gap);
+    for (var i = 0; i < count; i++) {
+      canvas.drawArc(rect, -math.pi / 2 + i * step, sweep, false, paint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_DashedCirclePainter oldDelegate) =>
+      oldDelegate.color != color || oldDelegate.strokeWidth != strokeWidth;
+}
+
+/// "PHP 500.00 / day · Isabang".
+Widget _processMeta(HouseholdJob job) => Text(
+  '${_rateLabel(job)} · '
+  '${job.locationLabel.trim().isEmpty ? 'Location not set' : _barangay(job)}',
+  style: _processText(13.12, color: GawaGoColors.inkMuted),
+);
+
+/// The web's .household-process-outline-cta: a leaf-green outline button.
+Widget _processOutlineButton({
+  Key? key,
+  required String label,
+  IconData? icon,
+  required VoidCallback onPressed,
+}) {
+  final text = Text(label, textAlign: TextAlign.center);
+  return OutlinedButton(
+    key: key,
+    onPressed: onPressed,
+    style: OutlinedButton.styleFrom(
+      foregroundColor: GawaGoColors.leafDeep,
+      backgroundColor: Colors.transparent,
+      side: const BorderSide(color: GawaGoColors.primary, width: 1.5),
+      // The web's 0.62rem x 0.5rem padding plus the 1.5px border.
+      padding: const EdgeInsets.symmetric(horizontal: 9.5, vertical: 11.42),
+      minimumSize: Size.zero,
+      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      visualDensity: VisualDensity.standard,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+      textStyle: _processText(13.6, weight: FontWeight.w700),
+    ),
+    child: icon == null
+        ? text
+        : Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 16, color: GawaGoColors.leafDeep),
+              const SizedBox(width: 7.2),
+              Flexible(child: text),
+            ],
+          ),
+  );
+}
+
+/// A line of guidance under a card's buttons: centred plain text on a phone.
+Widget _processNote(String text) => Text(
+  text,
+  textAlign: TextAlign.center,
+  style: _processText(13.12, color: _processNoteInk),
+);
+
+final _cancelStyle = _processText(12.48, weight: FontWeight.w700);
+final _complaintStyle = _processText(12.8, weight: FontWeight.w700);
+
+_FlowItem _cancelJobItem(VoidCallback onCancel) => _FlowItem.text(
+  TextButton(
+    onPressed: onCancel,
+    style: TextButton.styleFrom(
+      foregroundColor: _cancelInk,
+      padding: EdgeInsets.zero,
+      minimumSize: const Size(0, 36),
+      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      visualDensity: VisualDensity.standard,
+      textStyle: _cancelStyle,
+    ),
+    child: const Text('Cancel Job'),
+  ),
+  'Cancel Job',
+  _cancelStyle,
+);
+
+/// "File a Complaint", flag first, starting at the left of its space.
+_FlowItem _fileComplaintItem(VoidCallback onReport) => _FlowItem.text(
+  TextButton(
+    onPressed: onReport,
+    style: TextButton.styleFrom(
+      foregroundColor: _complaintInk,
+      padding: EdgeInsets.zero,
+      minimumSize: const Size(0, 36),
+      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      visualDensity: VisualDensity.standard,
+      alignment: Alignment.centerLeft,
+      textStyle: _complaintStyle,
+    ),
+    child: const Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(Icons.flag_outlined, size: 12, color: _complaintInk),
+        SizedBox(width: 5.6),
+        Text('File a Complaint'),
+      ],
+    ),
+  ),
+  'File a Complaint',
+  _complaintStyle,
+  extra: 12 + 5.6,
+);
+
+/// One "IN PROCESS" card on the household Dashboard, part for part the
+/// web's (AppViews.jsx, inProcessHouseholdJobs): status, worker, rate, dates,
+/// then the outline buttons in pairs, the note, and Cancel Job / File a
+/// Complaint.
 class _InProcessJobCard extends StatelessWidget {
   const _InProcessJobCard({
     required this.job,
@@ -811,6 +1380,7 @@ class _InProcessJobCard extends StatelessWidget {
     required this.onCancel,
     required this.onOpenDetails,
     required this.onViewWorker,
+    required this.onReport,
   });
 
   final HouseholdJob job;
@@ -829,100 +1399,55 @@ class _InProcessJobCard extends StatelessWidget {
   /// (mobile household audit, 2026-11-23).
   final ValueChanged<HouseholdApplication> onViewWorker;
 
-  /// Edit Job (open jobs) and Cancel Job, as small links under the card.
-  Widget _editCancelLinks({required bool showEdit, required bool showCancel}) {
-    return Wrap(
-      alignment: WrapAlignment.center,
-      spacing: 18,
-      children: [
-        if (showEdit)
-          TextButton.icon(
-            key: const ValueKey('household-dashboard-edit-job'),
-            onPressed: onOpenDetails,
-            icon: const Icon(Icons.edit_outlined, size: 16),
-            label: const Text(
-              'Edit Job',
-              style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5),
-            ),
-            style: TextButton.styleFrom(
-              foregroundColor: GawaGoColors.leafDeep,
-              padding: EdgeInsets.zero,
-            ),
-          ),
-        if (showCancel)
-          TextButton(
-            onPressed: onCancel,
-            style: TextButton.styleFrom(
-              foregroundColor: GawaGoColors.danger,
-              padding: EdgeInsets.zero,
-            ),
-            child: const Text(
-              'Cancel Job',
-              style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5),
-            ),
-          ),
-      ],
-    );
-  }
+  /// The complaint form, offered once anyone has applied or been asked.
+  final VoidCallback onReport;
 
   @override
   Widget build(BuildContext context) {
     final pendingCount = job.applications
         .where((application) => application.status == 'pending')
         .length;
-    final assignedApp = _selectedWorker(job);
-    final isAssigned =
-        assignedApp != null &&
-        (assignedApp.status == 'hired' || assignedApp.status == 'completed');
-    // A job needing several workers keeps taking applicants after its first
-    // hire, so they stay visible until every opening is filled.
-    final hasApplicants = pendingCount > 0;
-    // A sent hire request is still an open thread on this job: without its own
-    // state the card would claim nobody applied the moment the household
+    // A sent hire request is still an open thread on this job: without its
+    // own state the card would claim nobody applied the moment the household
     // asked someone.
     final requestedCount = job.applications
         .where((application) => application.status == 'hire_requested')
         .length;
-    final awaitingReply = !hasApplicants && requestedCount > 0;
-    final expired = !isAssigned && job.expiredNote.isNotEmpty;
-    final hiredNames = job.applications
+    final hired = job.applications
         .where(
           (application) =>
               application.status == 'hired' ||
               application.status == 'completed',
         )
-        .map((application) => application.workerName)
         .toList();
+    // The web's getAssignedWorkerForJob: the first hired or completed
+    // application. A worker only asked (hire requested) isn't shown here.
+    final worker = hired.firstOrNull;
+    final isAssigned = worker != null;
+    // A job needing several workers keeps taking applicants after its first
+    // hire, so they stay visible until every opening is filled.
+    final hasApplicants = pendingCount > 0;
+    final awaitingReply = !hasApplicants && requestedCount > 0;
+    final expired = !isAssigned && job.expiredNote.isNotEmpty;
+    final hiredNames = hired.map(_applicationWorkerName).toList();
 
-    final tone = isAssigned || awaitingReply
+    final tone = expired
+        ? _ProcessTone.expired
+        : isAssigned
         ? _ProcessTone.assigned
         : hasApplicants
         ? _ProcessTone.applicants
+        : awaitingReply
+        ? _ProcessTone.assigned
         : _ProcessTone.open;
-
-    final (Color bg, Color fg, IconData icon) = switch (tone) {
-      _ProcessTone.assigned => (
-        const Color(0x479EBF5E),
-        GawaGoColors.leafDeep,
-        Icons.access_time_rounded,
-      ),
-      _ProcessTone.applicants => (
-        const Color(0x2E9EBF5E),
-        GawaGoColors.leafDeep,
-        Icons.groups_outlined,
-      ),
-      _ProcessTone.open => (
-        const Color(0x2E9EBF5E),
-        GawaGoColors.leafDeep,
-        Icons.search_rounded,
-      ),
-    };
-    final dotColor = tone == _ProcessTone.assigned
-        ? GawaGoColors.leafDeep
-        : GawaGoColors.primary;
+    final icon = isAssigned || awaitingReply
+        ? Icons.access_time
+        : hasApplicants
+        ? Icons.people_outline
+        : Icons.search;
 
     final statusLabel = expired
-        ? 'Start date passed \u2014 nobody was hired'
+        ? 'Start date passed — nobody was hired'
         : isAssigned
         ? [
             // The backend's words: "Waiting to be marked done" once the
@@ -934,7 +1459,7 @@ class _InProcessJobCard extends StatelessWidget {
               '$pendingCount applicant${pendingCount == 1 ? '' : 's'} waiting',
             if (awaitingReply)
               '$requestedCount request${requestedCount == 1 ? '' : 's'} sent',
-          ].join(' \u00B7 ')
+          ].join(' · ')
         : hasApplicants
         ? '$pendingCount applicant${pendingCount == 1 ? '' : 's'} waiting'
         : awaitingReply
@@ -942,371 +1467,176 @@ class _InProcessJobCard extends StatelessWidget {
               'waiting for a reply'
         : 'Just posted — no applicants yet';
 
-    final workerName = assignedApp?.workerName ?? '';
-    final isVerified =
-        (assignedApp?.workerVerificationStatus ?? '').toLowerCase() ==
-        'verified';
+    final Widget workerRow;
+    if (hiredNames.length > 1) {
+      workerRow = _ProcessWorkerRow(
+        avatarNames: hiredNames,
+        title: hiredNames.join(', '),
+        subtitle: '${hiredNames.length} of ${job.workerSlots} hired',
+      );
+    } else if (worker != null) {
+      // A suspended worker's hire still stands; it read "Verified" as if
+      // nothing had changed.
+      final verified =
+          worker.workerVerificationStatus.toLowerCase() == 'verified';
+      workerRow = _ProcessWorkerRow(
+        avatarNames: [_applicationWorkerName(worker)],
+        title: _applicationWorkerName(worker),
+        subtitle: !worker.workerAvailable
+            ? 'Not available right now'
+            : verified
+            ? 'Verified'
+            : 'Not Yet Verified',
+        unavailable: !worker.workerAvailable,
+      );
+    } else {
+      workerRow = const _ProcessWorkerRow(
+        avatarNames: [],
+        title: 'No worker hired yet',
+      );
+    }
+
+    final hasDates =
+        (job.jobStartDate ?? '').isNotEmpty ||
+        (job.jobEndDate ?? '').isNotEmpty;
 
     return Container(
-      padding: const EdgeInsets.all(18),
-      decoration: BoxDecoration(
-        color: GawaGoColors.surface,
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: GawaGoColors.line),
-        boxShadow: gawagoCardShadow,
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Container(
-                width: 34,
-                height: 34,
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  color: bg,
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: Icon(icon, size: 18, color: fg),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(job.title, style: gawagoHeading(fontSize: 16)),
-                    const SizedBox(height: 3),
-                    Row(
-                      children: [
-                        Container(
-                          width: 7,
-                          height: 7,
-                          decoration: BoxDecoration(
-                            color: dotColor,
-                            shape: BoxShape.circle,
-                          ),
-                        ),
-                        const SizedBox(width: 6),
-                        Expanded(
-                          child: Text(
-                            statusLabel,
-                            style: const TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600,
-                              color: GawaGoColors.textMuted,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          Row(
-            children: [
-              CircleAvatar(
-                radius: 15,
-                backgroundColor: assignedApp != null
-                    ? GawaGoColors.primary
-                    : GawaGoColors.surfaceMuted,
-                child: assignedApp != null
-                    ? Text(
-                        _initial(workerName),
-                        style: const TextStyle(
-                          color: GawaGoColors.onPrimary,
-                          fontWeight: FontWeight.w800,
-                          fontSize: 12,
-                        ),
-                      )
-                    : const Icon(
-                        Icons.question_mark,
-                        size: 14,
-                        color: GawaGoColors.textFaint,
-                      ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      hiredNames.length > 1
-                          ? hiredNames.join(', ')
-                          : assignedApp != null
-                          ? workerName
-                          : 'No worker hired yet',
-                      style: TextStyle(
-                        fontWeight: FontWeight.w700,
-                        fontSize: 13.5,
-                        color: assignedApp != null
-                            ? GawaGoColors.ink
-                            : GawaGoColors.textFaint,
-                      ),
-                    ),
-                    if (assignedApp != null)
-                      Text(
-                        hiredNames.length > 1
-                            ? '${hiredNames.length} of ${job.workerSlots} hired'
-                            // A suspended worker's hire still stands; it
-                            // read "Verified" as if nothing had changed.
-                            : !assignedApp.workerAvailable
-                            ? 'Not available right now'
-                            : isVerified
-                            ? 'Verified'
-                            : 'Not Yet Verified',
-                        style: TextStyle(
-                          fontSize: 11.5,
-                          color:
-                              hiredNames.length <= 1 &&
-                                  !assignedApp.workerAvailable
-                              ? GawaGoColors.danger
-                              : GawaGoColors.textMuted,
-                          fontWeight:
-                              hiredNames.length <= 1 &&
-                                  !assignedApp.workerAvailable
-                              ? FontWeight.w600
-                              : FontWeight.w400,
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          Text(
-            [
-              _rateLabel(job),
-              job.locationLabel.trim().isEmpty
-                  ? 'Location not set'
-                  : _barangay(job),
-            ].join(' · '),
-            style: const TextStyle(
-              fontSize: 12.5,
-              color: GawaGoColors.textMuted,
+      padding: const EdgeInsets.all(16),
+      decoration: _processCardDecoration(),
+      child: _ProcessFlow(
+        items: [
+          _FlowItem.full(
+            _ProcessCardTop(
+              title: job.title,
+              status: statusLabel,
+              tone: tone,
+              icon: icon,
             ),
           ),
-          if ((job.jobStartDate ?? '').isNotEmpty ||
-              (job.jobEndDate ?? '').isNotEmpty) ...[
-            const SizedBox(height: 10),
-            JobScheduleBox(
-              startDate: job.jobStartDate,
-              endDate: job.jobEndDate,
-              workingDays: job.estimatedWorkingDays,
+          _FlowItem.full(workerRow),
+          _FlowItem.full(_processMeta(job)),
+          if (hasDates)
+            _FlowItem.full(
+              Padding(
+                // The web box's 0.6rem bottom margin.
+                padding: const EdgeInsets.only(bottom: _processGap),
+                child: JobScheduleBox(
+                  startDate: job.jobStartDate,
+                  endDate: job.jobEndDate,
+                  workingDays: job.estimatedWorkingDays,
+                  finished: expired,
+                ),
+              ),
             ),
-          ],
-          const SizedBox(height: 12),
-          if (isAssigned) ...[
-            // The household marks a job done (AGENTS.md I.A); the backend
-            // says when that's allowed and, if not yet, why.
-            SizedBox(
-              width: double.infinity,
-              child: FilledButton(
+          // The household marks a job done (AGENTS.md I.A); the backend says
+          // when that's allowed and, if not yet, why.
+          if (isAssigned)
+            _FlowItem.full(
+              FilledButton(
                 onPressed: job.canMarkDone ? onMarkDone : null,
                 style: FilledButton.styleFrom(
                   backgroundColor: GawaGoColors.primary,
                   foregroundColor: GawaGoColors.onPrimary,
-                  padding: const EdgeInsets.symmetric(vertical: 12),
+                  // Bootstrap fades a disabled button to 65%.
+                  disabledBackgroundColor: GawaGoColors.primary.withValues(
+                    alpha: 0.65,
+                  ),
+                  disabledForegroundColor: GawaGoColors.onPrimary.withValues(
+                    alpha: 0.65,
+                  ),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 13,
+                    vertical: 7,
+                  ),
+                  minimumSize: Size.zero,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  visualDensity: VisualDensity.standard,
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(10),
                   ),
+                  textStyle: _processText(13.6, weight: FontWeight.w700),
                 ),
                 child: const Text('Mark as done'),
               ),
             ),
-            if (job.markDoneNote.isNotEmpty) ...[
-              const SizedBox(height: 8),
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(10),
-                decoration: BoxDecoration(
-                  color: GawaGoColors.leafTint,
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: Text(
-                  job.markDoneNote,
-                  style: const TextStyle(
-                    fontSize: 12.5,
-                    color: GawaGoColors.textMuted,
-                  ),
-                ),
-              ),
-            ],
-            ...[
-              const SizedBox(height: 10),
-              SizedBox(
-                width: double.infinity,
-                child: OutlinedButton.icon(
-                  key: const ValueKey('household-dashboard-view-worker'),
-                  onPressed: () => onViewWorker(assignedApp),
-                  icon: const Icon(Icons.route_outlined, size: 16),
-                  label: const Text('View Worker & Route'),
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: GawaGoColors.leafDeep,
-                    side: const BorderSide(
-                      color: GawaGoColors.primary,
-                      width: 1.5,
-                    ),
-                    padding: const EdgeInsets.symmetric(vertical: 12),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                  ),
-                ),
-              ),
-            ],
-            if (job.canCancel) ...[
-              const SizedBox(height: 8),
-              Center(
-                child: TextButton(
-                  onPressed: onCancel,
-                  style: TextButton.styleFrom(
-                    foregroundColor: GawaGoColors.danger,
-                    padding: EdgeInsets.zero,
-                  ),
-                  child: const Text(
-                    'Cancel Job',
-                    style: TextStyle(
-                      fontWeight: FontWeight.w700,
-                      fontSize: 12.5,
-                    ),
-                  ),
-                ),
-              ),
-            ],
-            if (hasApplicants || awaitingReply) ...[
-              const SizedBox(height: 10),
-              SizedBox(
-                width: double.infinity,
-                child: OutlinedButton.icon(
-                  onPressed: onViewApplicants,
-                  icon: const Icon(Icons.groups_outlined, size: 16),
-                  label: Text(
-                    'View Applicants (${hasApplicants ? pendingCount : requestedCount})',
-                  ),
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: GawaGoColors.leafDeep,
-                    side: const BorderSide(
-                      color: GawaGoColors.primary,
-                      width: 1.5,
-                    ),
-                    padding: const EdgeInsets.symmetric(vertical: 12),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ] else if (expired) ...[
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(10),
-              decoration: BoxDecoration(
-                color: const Color(0xFFFFF3DF),
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: const Color(0xFFECD2A2)),
-              ),
-              child: Text(
-                job.expiredNote,
-                style: const TextStyle(
-                  fontSize: 12.5,
-                  color: Color(0xFF7A5216),
-                ),
+          // Outline buttons, two to a row. A suspended worker can't be
+          // opened (the web shows the button only for a listed worker).
+          if (isAssigned && worker.workerAvailable)
+            _FlowItem.half(
+              _processOutlineButton(
+                key: const ValueKey('household-dashboard-view-worker'),
+                label: 'View Worker & Route',
+                onPressed: () => onViewWorker(worker),
               ),
             ),
-            // The note says to edit the dates or cancel the job; the card had
-            // neither button, as the web one does (mobile household audit,
-            // 2026-11-23).
-            const SizedBox(height: 8),
-            _editCancelLinks(
-              showEdit: job.status == 'open',
-              showCancel: job.canCancel,
-            ),
-          ] else ...[
-            if (hasApplicants || awaitingReply) ...[
-              SizedBox(
-                width: double.infinity,
-                child: OutlinedButton.icon(
-                  onPressed: onViewApplicants,
-                  icon: const Icon(Icons.groups_outlined, size: 16),
-                  label: const Text('View Applicants'),
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: GawaGoColors.leafDeep,
-                    side: const BorderSide(
-                      color: GawaGoColors.primary,
-                      width: 1.5,
-                    ),
-                    padding: const EdgeInsets.symmetric(vertical: 12),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                  ),
-                ),
+          if (hasApplicants || awaitingReply)
+            _FlowItem.half(
+              _processOutlineButton(
+                label: isAssigned
+                    ? 'View Applicants (${hasApplicants ? pendingCount : requestedCount})'
+                    : 'View Applicants',
+                icon: Icons.people_outline,
+                onPressed: onViewApplicants,
               ),
-              const SizedBox(height: 8),
-            ],
-            // Browse Workers stays while the job is open: once anyone applied
-            // or was invited it gave way to View Applicants, so there was no
-            // looking for other workers (mobile household audit, 2026-11-23).
-            SizedBox(
-              width: double.infinity,
-              child: OutlinedButton.icon(
+            ),
+          // Browse Workers stays while the job is open: once anyone applied
+          // or was invited it gave way to View Applicants, so there was no
+          // looking for other workers (mobile household audit, 2026-11-23).
+          if (!isAssigned && !expired)
+            _FlowItem.half(
+              _processOutlineButton(
                 key: const ValueKey('household-dashboard-browse-workers'),
+                label: 'Browse Workers',
+                icon: Icons.search,
                 onPressed: onBrowseWorkers,
-                icon: const Icon(Icons.search, size: 16),
-                label: const Text('Browse Workers'),
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: GawaGoColors.leafDeep,
-                  side: const BorderSide(
-                    color: GawaGoColors.primary,
-                    width: 1.5,
-                  ),
-                  padding: const EdgeInsets.symmetric(vertical: 12),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(10),
-                  ),
+              ),
+            ),
+          if (job.status == 'open')
+            _FlowItem.half(
+              _processOutlineButton(
+                key: const ValueKey('household-dashboard-edit-job'),
+                label: 'Edit Job',
+                onPressed: onOpenDetails,
+              ),
+            ),
+          // Notes come after the buttons.
+          if (expired)
+            _FlowItem.full(
+              Container(
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: const Color(0xFFECD2A2)),
+                ),
+                child: Text(
+                  job.expiredNote,
+                  textAlign: TextAlign.center,
+                  style: _processText(13.12, color: const Color(0xFF7A5216)),
                 ),
               ),
             ),
-            if (!hasApplicants) ...[
-              const SizedBox(height: 10),
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(10),
-                decoration: BoxDecoration(
-                  color: GawaGoColors.leafTint,
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: Text(
-                  awaitingReply
-                      ? "We'll let you know as soon as they accept or decline."
-                      : "We'll notify you as soon as a worker applies.",
-                  style: const TextStyle(
-                    fontSize: 12.5,
-                    color: GawaGoColors.textMuted,
-                  ),
-                ),
+          if (isAssigned && job.markDoneNote.isNotEmpty)
+            _FlowItem.full(_processNote(job.markDoneNote)),
+          if (!isAssigned && !expired && pendingCount == 0)
+            _FlowItem.full(
+              _processNote(
+                awaitingReply
+                    ? 'We’ll let you know as soon as they accept or '
+                          'decline.'
+                    : 'We’ll notify you as soon as a worker applies.',
               ),
-            ],
-            const SizedBox(height: 8),
-            _editCancelLinks(showEdit: true, showCancel: true),
-          ],
+            ),
+          if (job.canCancel) _cancelJobItem(onCancel),
+          if (job.applications.isNotEmpty) _fileComplaintItem(onReport),
         ],
       ),
     );
   }
 }
 
-/// A completed-but-unreviewed job on the Dashboard -- mirrors web's
-/// "Completed" reminder section (AppViews.jsx, roadmap item "Show View
-/// Details on My Jobs for completed-but-unreviewed jobs"). It doesn't leave
-/// My Jobs though: that page is the complete record, rated or not.
+/// A completed job still waiting for the household's rating, under
+/// "COMPLETED" on the Dashboard, part for part the web's: Rate & Review with
+/// a Report button beside it. It doesn't leave My Jobs though: that page is
+/// the complete record, rated or not.
 class _PendingReviewJobCard extends StatelessWidget {
   const _PendingReviewJobCard({
     required this.job,
@@ -1320,139 +1650,118 @@ class _PendingReviewJobCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final assignedApp = _selectedWorker(job);
-    final workerName = assignedApp?.workerName ?? '';
+    // The web's getWorkerToReviewForJob: the worker still to be rated, else
+    // the first hired or completed one.
+    final worker =
+        job.applications
+            .where((application) => application.householdCanReview)
+            .firstOrNull ??
+        job.applications
+            .where(
+              (application) =>
+                  application.status == 'hired' ||
+                  application.status == 'completed',
+            )
+            .firstOrNull;
+    final verified =
+        (worker?.workerVerificationStatus ?? '').toLowerCase() == 'verified';
+    final buttonText = _processText(13.6, weight: FontWeight.w700);
     return Container(
       padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: GawaGoColors.surface,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: GawaGoColors.border, width: 1.2),
-      ),
+      decoration: _processCardDecoration(),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          _ProcessCardTop(
+            title: job.title,
+            status: 'Completed · Rate your worker',
+            tone: _ProcessTone.review,
+            icon: Icons.check,
+          ),
+          const SizedBox(height: _processGap),
+          worker == null
+              ? const _ProcessWorkerRow(
+                  avatarNames: [],
+                  title: 'Worker record unavailable',
+                )
+              : _ProcessWorkerRow(
+                  avatarNames: [_applicationWorkerName(worker)],
+                  title: _applicationWorkerName(worker),
+                  subtitle: verified ? 'Verified' : 'Not Yet Verified',
+                ),
+          const SizedBox(height: _processGap),
+          _processMeta(job),
+          const SizedBox(height: _processGap),
           Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Container(
-                width: 34,
-                height: 34,
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  color: GawaGoColors.leafTint,
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: const Icon(
-                  Icons.check_circle_outline,
-                  size: 18,
-                  color: GawaGoColors.leafDeep,
-                ),
-              ),
-              const SizedBox(width: 10),
               Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(job.title, style: gawagoHeading(fontSize: 16)),
-                    const SizedBox(height: 3),
-                    Row(
+                child: Opacity(
+                  // The web fades a disabled Rate & Review to 55%.
+                  opacity: worker == null ? 0.55 : 1,
+                  child: FilledButton(
+                    onPressed: worker == null ? null : onRate,
+                    style: FilledButton.styleFrom(
+                      backgroundColor: GawaGoColors.primary,
+                      foregroundColor: GawaGoColors.onPrimary,
+                      disabledBackgroundColor: GawaGoColors.primary,
+                      disabledForegroundColor: GawaGoColors.onPrimary,
+                      // As tall as Report beside it, which has a border.
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14.4,
+                        vertical: 10.92,
+                      ),
+                      minimumSize: Size.zero,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      visualDensity: VisualDensity.standard,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      textStyle: buttonText,
+                    ),
+                    child: const Row(
+                      mainAxisSize: MainAxisSize.min,
                       children: [
-                        Container(
-                          width: 7,
-                          height: 7,
-                          decoration: const BoxDecoration(
-                            color: GawaGoColors.primary,
-                            shape: BoxShape.circle,
-                          ),
+                        Icon(
+                          Icons.star_rounded,
+                          size: 15,
+                          color: GawaGoColors.onPrimary,
                         ),
-                        const SizedBox(width: 6),
-                        const Text(
-                          'Completed · Rate your worker',
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                            color: GawaGoColors.textMuted,
-                          ),
-                        ),
+                        SizedBox(width: 7.2),
+                        Flexible(child: Text('Rate & Review')),
                       ],
                     ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: _processGap),
+              OutlinedButton(
+                onPressed: onReport,
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: _cancelInk,
+                  backgroundColor: const Color(0x14B5573E),
+                  side: const BorderSide(color: Color(0x40B5573E)),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16.2,
+                    vertical: 10.92,
+                  ),
+                  minimumSize: Size.zero,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  visualDensity: VisualDensity.standard,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  textStyle: buttonText,
+                ),
+                child: const Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.flag_outlined, size: 14, color: _cancelInk),
+                    SizedBox(width: 6.4),
+                    Text('Report'),
                   ],
                 ),
               ),
             ],
-          ),
-          const SizedBox(height: 12),
-          Row(
-            children: [
-              CircleAvatar(
-                radius: 15,
-                backgroundColor: assignedApp != null
-                    ? GawaGoColors.primary
-                    : GawaGoColors.surfaceMuted,
-                child: Text(
-                  assignedApp != null ? _initial(workerName) : '?',
-                  style: TextStyle(
-                    color: assignedApp != null
-                        ? GawaGoColors.onPrimary
-                        : GawaGoColors.textFaint,
-                    fontWeight: FontWeight.w800,
-                    fontSize: 12,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  assignedApp != null
-                      ? workerName
-                      : 'Worker record unavailable',
-                  style: const TextStyle(
-                    fontWeight: FontWeight.w700,
-                    fontSize: 13.5,
-                    color: GawaGoColors.ink,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          Text(
-            '${_rateLabel(job)} · '
-            '${job.locationLabel.trim().isEmpty ? "Location not set" : _barangay(job)}',
-            style: const TextStyle(
-              fontSize: 12.5,
-              color: GawaGoColors.textMuted,
-            ),
-          ),
-          const SizedBox(height: 12),
-          SizedBox(
-            width: double.infinity,
-            child: FilledButton.icon(
-              onPressed: assignedApp != null ? onRate : null,
-              icon: const Icon(Icons.star_rounded, size: 16),
-              label: const Text('Rate & Review'),
-              style: FilledButton.styleFrom(
-                backgroundColor: GawaGoColors.primary,
-                foregroundColor: GawaGoColors.onPrimary,
-                padding: const EdgeInsets.symmetric(vertical: 12),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(10),
-                ),
-              ),
-            ),
-          ),
-          const SizedBox(height: 6),
-          // "File a Complaint", as on the web; it read "Complain" (mobile
-          // household audit, 2026-11-23). On its own line so the longer label
-          // fits a phone.
-          Center(
-            child: TextButton.icon(
-              onPressed: onReport,
-              icon: const Icon(Icons.flag_outlined, size: 16),
-              label: const Text('File a Complaint'),
-              style: TextButton.styleFrom(foregroundColor: GawaGoColors.danger),
-            ),
           ),
         ],
       ),
@@ -1493,36 +1802,79 @@ class _JobStatusPill extends StatelessWidget {
   }
 }
 
-class _HouseholdEmptyJobsCard extends StatelessWidget {
-  const _HouseholdEmptyJobsCard({
-    required this.onTap,
-    this.hasPastJobs = false,
-  });
+/// The web's empty "In Process" card: one centred line with an inline
+/// "Post a new job" link. It had its own Post a Job button, a second one
+/// under the page's "+ Post a New Job".
+class _HouseholdEmptyJobsCard extends StatefulWidget {
+  const _HouseholdEmptyJobsCard({required this.onTap});
 
   final VoidCallback onTap;
 
-  /// "No posted jobs yet." was wrong for a household whose jobs are all
-  /// finished (mobile household audit, 2026-11-23).
-  final bool hasPastJobs;
+  @override
+  State<_HouseholdEmptyJobsCard> createState() =>
+      _HouseholdEmptyJobsCardState();
+}
+
+class _HouseholdEmptyJobsCardState extends State<_HouseholdEmptyJobsCard> {
+  // A tappable span is announced as a link and activated by screen readers;
+  // a widget inside the text was not.
+  late final _link = TapGestureRecognizer()..onTap = () => widget.onTap();
+
+  static const _text = TextStyle(
+    fontFamily: GawaGoColors.fontBody,
+    color: GawaGoColors.ink,
+    fontSize: 16,
+    height: 1.5,
+    leadingDistribution: TextLeadingDistribution.even,
+  );
+
+  @override
+  void dispose() {
+    _link.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
-    return _Card(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            hasPastJobs
-                ? 'No jobs in progress right now.'
-                : 'No posted jobs yet.',
-          ),
-          const SizedBox(height: 12),
-          FilledButton.icon(
-            onPressed: onTap,
-            icon: const Icon(Icons.post_add),
-            label: const Text('Post a Job'),
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(24),
+      decoration: BoxDecoration(
+        color: GawaGoColors.surface,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: GawaGoColors.line),
+        // The web's 0 8px 20px rgba(31, 42, 25, 0.08); a CSS blur of 20px is
+        // a Flutter blurRadius of about 16.5.
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x141F2A19),
+            blurRadius: 16.5,
+            offset: Offset(0, 8),
           ),
         ],
+      ),
+      child: Text.rich(
+        TextSpan(
+          style: _text,
+          children: [
+            const TextSpan(text: 'No jobs in process right now. '),
+            TextSpan(
+              // Non-breaking spaces keep the link on one line, like the
+              // web's inline button.
+              text: 'Post a new job',
+              recognizer: _link,
+              mouseCursor: SystemMouseCursors.click,
+              style: const TextStyle(
+                color: GawaGoColors.leafDeep,
+                fontWeight: FontWeight.w700,
+                decoration: TextDecoration.underline,
+                decorationColor: GawaGoColors.leafDeep,
+              ),
+            ),
+            const TextSpan(text: ' to get started.'),
+          ],
+        ),
+        textAlign: TextAlign.center,
       ),
     );
   }

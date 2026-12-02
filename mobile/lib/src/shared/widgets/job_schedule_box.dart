@@ -142,12 +142,13 @@ class JobScheduleBox extends StatelessWidget {
     final endWord = schedule.endWord;
     final days = schedule.workingDays;
 
+    // Sizes and colours of the web's .job-schedule-box (main.css).
     return Container(
       width: double.infinity,
       decoration: BoxDecoration(
         color: const Color(0xFFFBF8F1),
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: GawaGoColors.border),
+        border: Border.all(color: GawaGoColors.line),
       ),
       clipBehavior: Clip.antiAlias,
       child: Column(
@@ -163,7 +164,7 @@ class JobScheduleBox extends StatelessWidget {
                   Expanded(
                     child: _Cell(label: startWord, date: start),
                   ),
-                  Container(width: 1, color: GawaGoColors.border),
+                  Container(width: 1, color: GawaGoColors.line),
                   Expanded(
                     child: _Cell(label: endWord, date: end),
                   ),
@@ -172,17 +173,23 @@ class JobScheduleBox extends StatelessWidget {
             ),
           if (days != null)
             Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+              padding: const EdgeInsets.symmetric(
+                horizontal: 12,
+                vertical: 6.4,
+              ),
               decoration: const BoxDecoration(
-                color: GawaGoColors.leafTint,
-                border: Border(top: BorderSide(color: GawaGoColors.border)),
+                color: Color(0xFFF1F4E6),
+                border: Border(top: BorderSide(color: GawaGoColors.line)),
               ),
               child: Text(
                 schedule.daysText,
                 style: const TextStyle(
-                  color: GawaGoColors.leafDeep,
-                  fontSize: 12,
+                  fontFamily: GawaGoColors.fontBody,
+                  color: GawaGoColors.leafText,
+                  fontSize: 12.48,
                   fontWeight: FontWeight.w700,
+                  height: 1.5,
+                  leadingDistribution: TextLeadingDistribution.even,
                 ),
               ),
             ),
@@ -307,26 +314,32 @@ class _Cell extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 9, 12, 9),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8.8),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
             label.toUpperCase(),
             style: const TextStyle(
-              color: GawaGoColors.textMuted,
-              fontSize: 10.5,
+              fontFamily: GawaGoColors.fontBody,
+              color: GawaGoColors.inkMuted,
+              fontSize: 10.88,
               fontWeight: FontWeight.w800,
-              letterSpacing: 0.8,
+              letterSpacing: 0.87,
+              height: 1.5,
+              leadingDistribution: TextLeadingDistribution.even,
             ),
           ),
-          const SizedBox(height: 2),
+          const SizedBox(height: 1.6),
           Text(
             formatJobDay(date),
             style: TextStyle(
-              color: date.isEmpty ? GawaGoColors.textMuted : GawaGoColors.ink,
-              fontSize: 13.5,
-              fontWeight: date.isEmpty ? FontWeight.w600 : FontWeight.w800,
+              fontFamily: GawaGoColors.fontBody,
+              color: date.isEmpty ? GawaGoColors.inkMuted : GawaGoColors.ink,
+              fontSize: 14.4,
+              fontWeight: date.isEmpty ? FontWeight.w600 : FontWeight.w700,
+              height: 1.5,
+              leadingDistribution: TextLeadingDistribution.even,
             ),
           ),
         ],

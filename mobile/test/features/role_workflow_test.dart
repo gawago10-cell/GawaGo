@@ -377,40 +377,41 @@ void main() {
     await _expectNoChangePasswordInDrawer(tester, drawer);
   });
 
-  testWidgets('household drawer has no Change Password; My Profile has the tab', (
-    tester,
-  ) async {
-    await SessionStorage.save(
-      const AuthSession(accessToken: 'household-token', role: 'household'),
-    );
-    GawaGoApi.setClient(
-      MockClient((request) => _householdProfileResponses(request, [])),
-    );
-    tester.view.physicalSize = const Size(1200, 4000);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
+  testWidgets(
+    'household drawer has no Change Password; My Profile has the tab',
+    (tester) async {
+      await SessionStorage.save(
+        const AuthSession(accessToken: 'household-token', role: 'household'),
+      );
+      GawaGoApi.setClient(
+        MockClient((request) => _householdProfileResponses(request, [])),
+      );
+      tester.view.physicalSize = const Size(1200, 4000);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
 
-    await tester.pumpWidget(
-      MaterialApp(home: HouseholdHomeScreen(onLogout: () {})),
-    );
-    await tester.pumpAndSettle();
+      await tester.pumpWidget(
+        MaterialApp(home: HouseholdHomeScreen(onLogout: () {})),
+      );
+      await tester.pumpAndSettle();
 
-    await tester.tap(find.byTooltip('Open navigation menu'));
-    await tester.pumpAndSettle();
-    final drawer = find.byType(AnimatedPositioned);
-    await _expectNoChangePasswordInDrawer(tester, drawer);
+      await tester.tap(find.byTooltip('Open navigation menu'));
+      await tester.pumpAndSettle();
+      final drawer = find.byType(AnimatedPositioned);
+      await _expectNoChangePasswordInDrawer(tester, drawer);
 
-    // The password is changed from My Profile's Password tab, as on the web.
-    await tester.tap(
-      find.descendant(of: drawer, matching: find.text('My Profile')),
-    );
-    for (var i = 0; i < 6; i++) {
-      await tester.pump(const Duration(milliseconds: 300));
-    }
-    await tester.tap(find.text('Password'));
-    await tester.pumpAndSettle();
-    expect(find.text('Change Password'), findsOneWidget);
-  });
+      // The password is changed from My Profile's Password tab, as on the web.
+      await tester.tap(
+        find.descendant(of: drawer, matching: find.text('My Profile')),
+      );
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 300));
+      }
+      await tester.tap(find.text('Password'));
+      await tester.pumpAndSettle();
+      expect(find.text('Change Password'), findsOneWidget);
+    },
+  );
 
   testWidgets('unverified household sees the posting restriction', (
     tester,
@@ -456,12 +457,117 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Welcome, juan dela cruz'), findsOneWidget);
-      expect(find.textContaining('IN PROCESS'), findsOneWidget);
-      // Every job is finished, so none is "posted yet" (mobile household
-      // audit, 2026-11-23).
-      expect(find.text('No jobs in progress right now.'), findsOneWidget);
+      expect(find.text('IN PROCESS · 0'), findsOneWidget);
+      // The web's empty card, the same whether or not jobs were ever posted.
+      expect(
+        find.textContaining(
+          'No jobs in process right now.',
+          findRichText: true,
+        ),
+        findsOneWidget,
+      );
       expect(find.text('Driver'), findsNothing);
       expect(find.text('laundry'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'household dashboard with no jobs matches the web: one Post button and '
+    'an inline link',
+    (tester) async {
+      await SessionStorage.save(
+        const AuthSession(accessToken: 'household-token', role: 'household'),
+      );
+      GawaGoApi.setClient(MockClient(_householdResponses));
+
+      await tester.pumpWidget(
+        MaterialApp(home: HouseholdHomeScreen(onLogout: () {})),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text(
+          'Jobs that are still in motion — waiting on applicants, '
+          'in progress, or waiting on you.',
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.widgetWithText(FilledButton, '+ Post a New Job'),
+        findsOneWidget,
+      );
+      // The card's own "Post a Job" button is gone; the web has a link.
+      expect(find.widgetWithText(FilledButton, 'Post a Job'), findsNothing);
+      expect(find.text('IN PROCESS · 0'), findsOneWidget);
+      expect(
+        find.textContaining(
+          'No jobs in process right now.',
+          findRichText: true,
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('No posted jobs yet.'), findsNothing);
+
+      // The link is a tappable span inside the sentence.
+      await tester.tapOnText(find.textRange.ofSubstring('Post a new job'));
+      await tester.pumpAndSettle();
+      // The fixture household isn't verified, so Post a Job explains why.
+      expect(
+        find.text('Your household must be verified before posting a job.'),
+        findsOneWidget,
+      );
+    },
+  );
+
+  testWidgets(
+    'dashboard cards fit 320 and 360 wide phones, buttons paired like the web',
+    (tester) async {
+      await SessionStorage.save(
+        const AuthSession(accessToken: 'household-token', role: 'household'),
+      );
+      addTearDown(tester.view.reset);
+      for (final width in [320.0, 360.0]) {
+        for (final responses in [
+          _openingsLeftResponses,
+          _scanFixResponses,
+          _householdDashboardResponses,
+          _householdResponses,
+        ]) {
+          // An overflowing row fails the test on its own.
+          tester.view.physicalSize = Size(width, 3000);
+          tester.view.devicePixelRatio = 1;
+          GawaGoApi.setClient(MockClient(responses));
+          await tester.pumpWidget(
+            MaterialApp(
+              key: UniqueKey(),
+              home: HouseholdHomeScreen(onLogout: () {}),
+            ),
+          );
+          await tester.pumpAndSettle();
+        }
+        // The hired job with an applicant waiting: View Worker & Route and
+        // View Applicants share a row, as two outline buttons do on the web.
+        GawaGoApi.setClient(MockClient(_openingsLeftResponses));
+        await tester.pumpWidget(
+          MaterialApp(
+            key: UniqueKey(),
+            home: HouseholdHomeScreen(onLogout: () {}),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final worker = tester.getRect(
+          find.byKey(const ValueKey('household-dashboard-view-worker')),
+        );
+        final applicants = tester.getRect(
+          find.ancestor(
+            of: find.text('View Applicants (1)'),
+            matching: find.byType(OutlinedButton),
+          ),
+        );
+        expect(applicants.top, worker.top);
+        expect(applicants.height, worker.height);
+        expect(applicants.left, greaterThan(worker.right));
+      }
     },
   );
 

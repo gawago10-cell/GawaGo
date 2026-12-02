@@ -42,6 +42,12 @@ class GawaGoColors {
   static const textMuted = Color(0xFF6B7460);
   static const textFaint = Color(0xFF8B9480);
 
+  // The web's --gg-ink-muted and --gg-leaf-text: grey and green text that
+  // sits straight on the beige [workspace], where [textMuted] is too light
+  // to read (about 3.4:1; these are 4.8:1).
+  static const inkMuted = Color(0xFF565E4E);
+  static const leafText = Color(0xFF4A632A);
+
   static const danger = Color(0xFFB5573E);
   static const logout = Color(0xFFD08A76);
 }
