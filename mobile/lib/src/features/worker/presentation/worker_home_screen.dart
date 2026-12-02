@@ -77,21 +77,20 @@ class _WorkerHomeScreenState extends State<WorkerHomeScreen>
     _WorkerPage.notifications,
   };
   static const _pollInterval = Duration(seconds: 20);
+  // The web's worker menu, in its order: My Profile after Find Jobs.
   static const _primaryPages = [
     _WorkerPage.dashboard,
     _WorkerPage.jobs,
+    _WorkerPage.profile,
     _WorkerPage.applications,
     _WorkerPage.myJobs,
     _WorkerPage.myReports,
   ];
 
-  // Reviews & Feedback had no menu entry: only a review notification reached
-  // it (mobile worker audit, 2026-11-23).
+  // Only Verified and Notifications under ACCOUNT, as on the web. Reviews &
+  // Feedback has no menu entry there either; a review notification opens it.
   static const _accountPages = [
-    _WorkerPage.profile,
-    _WorkerPage.reviews,
     _WorkerPage.verification,
-    // Under ACCOUNT, after Verified, as on the web.
     _WorkerPage.notifications,
   ];
 
@@ -6957,12 +6956,13 @@ IconData _icon(_WorkerPage page) => switch (page) {
   _WorkerPage.dashboard => Icons.dashboard_outlined,
   _WorkerPage.jobs => Icons.search,
   _WorkerPage.applications => Icons.description_outlined,
-  _WorkerPage.myJobs => Icons.work_outline,
+  // The web draws My Jobs with the same page icon as My Applications.
+  _WorkerPage.myJobs => Icons.description_outlined,
   _WorkerPage.myReports => Icons.flag_outlined,
   _WorkerPage.profile => Icons.person_outline,
   _WorkerPage.reviews => Icons.star_outline,
   _WorkerPage.notifications => Icons.notifications_none,
-  _WorkerPage.verification => Icons.verified_outlined,
+  _WorkerPage.verification => Icons.check_circle_outline,
 };
 
 String _timeValue(TimeOfDay value) =>

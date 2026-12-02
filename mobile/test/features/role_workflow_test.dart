@@ -37,7 +37,8 @@ void main() {
 
     expect(find.text('OPEN JOBS'), findsOneWidget);
     expect(find.text('SKILL MATCHES'), findsOneWidget);
-    expect(find.text('Verified'), findsOneWidget);
+    // On the dashboard (the closed menu has a "Verified" item too).
+    expect(find.text('Verified'), findsWidgets);
     expect(find.text('1'), findsWidgets);
     final badges = tester.widgetList<Badge>(find.byType(Badge)).toList();
     expect(badges.length, 1);
@@ -339,6 +340,10 @@ void main() {
       const AuthSession(accessToken: 'worker-token', role: 'worker'),
     );
     GawaGoApi.setClient(MockClient(_workerResponses));
+    // Tall enough for the whole menu, so the order can be read off it.
+    tester.view.physicalSize = const Size(800, 1600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
 
     await tester.pumpWidget(
       MaterialApp(home: WorkerHomeScreen(onLogout: () {})),
@@ -356,25 +361,32 @@ void main() {
     final drawer = find.byType(AnimatedPositioned);
     // Each item is scrolled to on its own: the list builds lazily, so one
     // scroll position doesn't hold them all.
-    // Reviews has its own menu entry now: only a review notification reached
-    // it before (mobile worker audit, 2026-11-23).
-    for (final label in [
+    // The web's order: My Profile right after Find Jobs, then only Verified
+    // and Notifications under ACCOUNT.
+    final order = [
+      'Dashboard',
+      'Find Jobs',
       'My Profile',
-      'Reviews & Feedback',
+      'My Applications',
+      'My Jobs',
+      'My Complaints',
       'Verified',
       'Notifications',
-    ]) {
+    ];
+    var lastTop = double.negativeInfinity;
+    for (final label in order) {
       final item = find.descendant(of: drawer, matching: find.text(label));
-      await tester.scrollUntilVisible(
-        item,
-        100,
-        scrollable: find
-            .descendant(of: drawer, matching: find.byType(Scrollable))
-            .first,
-      );
       expect(item, findsOneWidget);
+      final top = tester.getTopLeft(item).dy;
+      expect(top, greaterThan(lastTop), reason: '$label is out of order');
+      lastTop = top;
     }
     expect(find.text('Get Verified'), findsNothing);
+    // Reviews & Feedback isn't in the web's menu.
+    expect(
+      find.descendant(of: drawer, matching: find.text('Reviews & Feedback')),
+      findsNothing,
+    );
     // Notifications is the last item, under ACCOUNT after Verified.
     expect(
       tester
@@ -1280,7 +1292,7 @@ void main() {
         'action_type': '',
         'action_url': '',
         'created_at': now
-            .subtract(const Duration(minutes: 40))
+            .subtract(const Duration(seconds: 2))
             .toUtc()
             .toIso8601String(),
       },
@@ -1294,7 +1306,7 @@ void main() {
         'action_type': 'job_detail',
         'action_url': '',
         'created_at': now
-            .subtract(const Duration(hours: 1))
+            .subtract(const Duration(seconds: 5))
             .toUtc()
             .toIso8601String(),
       },
