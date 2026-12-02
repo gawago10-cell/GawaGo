@@ -623,6 +623,21 @@ class JobPermissionTests(TestCase):
         self.assertEqual(result["job_start_date"], "2030-06-02")
         self.assertEqual(result["job_end_date"], "2030-06-04")
         self.assertEqual(result["job_estimated_working_days"], 3)
+        self.assertIsNone(result["job_completed_at"])
+
+    def test_worker_application_carries_when_the_job_was_completed(self):
+        # A finished job in My Jobs reads "Completed <date>".
+        from datetime import datetime, timezone as dt_timezone
+
+        completed_at = datetime(2030, 6, 4, 9, 30, tzinfo=dt_timezone.utc)
+        JobPosting.objects.filter(pk=self.job.pk).update(status=JobPosting.STATUS_COMPLETED, completed_at=completed_at)
+        JobApplication.objects.filter(job=self.job, worker=self.worker).update(status=JobApplication.STATUS_COMPLETED)
+        self.client.force_authenticate(user=self.worker)
+
+        result = self.client.get(reverse("job-application-list")).data["results"][0]
+
+        self.assertEqual(result["status_stage"], "completed")
+        self.assertTrue(result["job_completed_at"].startswith("2030-06-04"))
 
     def test_household_application_list_only_includes_owned_jobs(self):
         other_job = JobPosting.objects.create(

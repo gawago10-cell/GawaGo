@@ -58,9 +58,21 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Back out of Garden Trimming?'), findsOneWidget);
+    expect(
+      find.text("e.g. I'm sick and can't work that week."),
+      findsOneWidget,
+    );
+    // Sent empty, it says what is missing, as on the web, and sends nothing.
+    await tester.tap(find.text('Back out'));
+    await tester.pumpAndSettle();
+    expect(
+      find.text("Tell the household why you can't take this job."),
+      findsOneWidget,
+    );
+    expect(posts, isEmpty);
     await tester.enterText(find.byType(TextField).last, 'I got sick.');
     await tester.pump();
-    await tester.tap(find.text('Back Out'));
+    await tester.tap(find.text('Back out'));
     await tester.pumpAndSettle();
 
     expect(posts, hasLength(1));

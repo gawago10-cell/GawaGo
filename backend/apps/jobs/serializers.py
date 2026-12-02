@@ -141,6 +141,9 @@ class JobApplicationSerializer(serializers.ModelSerializer):
     job_start_date = serializers.DateField(source="job.job_start_date", read_only=True)
     job_end_date = serializers.DateField(source="job.job_end_date", read_only=True)
     job_estimated_working_days = serializers.IntegerField(source="job.estimated_working_days", read_only=True)
+    # When the household marked the job done: My Jobs reads "Completed <date>"
+    # on a finished job, as the web does from the job list.
+    job_completed_at = serializers.DateTimeField(source="job.completed_at", read_only=True)
     job_description = serializers.CharField(source="job.description", read_only=True)
     household_username = serializers.CharField(source="job.household.username", read_only=True)
     household_name = serializers.SerializerMethodField()
@@ -254,6 +257,7 @@ class JobApplicationSerializer(serializers.ModelSerializer):
             "job_start_date",
             "job_end_date",
             "job_estimated_working_days",
+            "job_completed_at",
             "job_description",
             "household_username",
             "household_name",

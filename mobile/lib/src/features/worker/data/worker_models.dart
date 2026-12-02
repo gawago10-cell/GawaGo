@@ -575,6 +575,7 @@ class WorkerApplication {
     required this.appliedAt,
     this.invited = false,
     this.holdFreeFrom = '',
+    this.jobCompletedAt = '',
   });
 
   final int id;
@@ -629,6 +630,10 @@ class WorkerApplication {
   /// the household never marks it done ('' otherwise).
   final String holdFreeFrom;
 
+  /// When the household marked the job done ('' until then): My Jobs reads
+  /// "Completed Nov 14, 2026", as the web does.
+  final String jobCompletedAt;
+
   factory WorkerApplication.fromJson(Map<String, dynamic> json) {
     return WorkerApplication(
       id: _integer(json['id']),
@@ -668,6 +673,7 @@ class WorkerApplication {
       appliedAt: _text(json['applied_at']),
       invited: json['invited'] == true,
       holdFreeFrom: _text(json['hold_free_from']),
+      jobCompletedAt: _text(json['job_completed_at']),
     );
   }
 }

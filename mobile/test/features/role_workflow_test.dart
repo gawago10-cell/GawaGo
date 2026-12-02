@@ -1477,7 +1477,7 @@ void main() {
     expect(find.text('The household will be notified.'), findsOneWidget);
     expect(
       find.descendant(
-        of: find.byType(AlertDialog),
+        of: find.byType(Dialog),
         matching: find.byType(TextField),
       ),
       findsNothing,
@@ -1491,7 +1491,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(
       find.descendant(
-        of: find.byType(AlertDialog),
+        of: find.byType(Dialog),
         matching: find.text('Apply Now'),
       ),
     );
@@ -1605,7 +1605,7 @@ void main() {
       find.text('Withdraw your application for Clean the windows?'),
       findsOneWidget,
     );
-    await tester.tap(find.text('Keep Application'));
+    await tester.tap(find.text('Keep application'));
     await tester.pumpAndSettle();
 
     // None at all: the web's sentence.
@@ -1962,7 +1962,7 @@ void main() {
       await _openWorkerPage(tester, 'My Jobs');
       await tester.pumpAndSettle();
 
-      expect(find.text('Current Jobs · 2'), findsOneWidget);
+      expect(find.text('CURRENT JOBS · 2'), findsOneWidget);
       expect(find.text('Live-in Helper'), findsOneWidget);
       expect(
         find.text(
@@ -1972,7 +1972,6 @@ void main() {
         ),
         findsOneWidget,
       );
-      expect(find.text('Completed · 1', skipOffstage: false), findsOneWidget);
       expect(find.text('Active House Cleaning'), findsOneWidget);
       expect(
         find.text(
@@ -1992,10 +1991,168 @@ void main() {
             )
             .first,
       );
+      expect(find.text('COMPLETED · 1'), findsOneWidget);
       expect(find.text('Finished House Cleaning'), findsOneWidget);
       expect(find.text('Rating received: 4.5 / 5'), findsOneWidget);
     },
   );
+
+  testWidgets(
+    'worker My Jobs reads like the web and rates a household with stars only',
+    (tester) async {
+      await SessionStorage.save(
+        const AuthSession(accessToken: 'worker-token', role: 'worker'),
+      );
+      final posts = <http.Request>[];
+      GawaGoApi.setClient(
+        MockClient((request) async {
+          final path = request.url.path;
+          if (request.method == 'POST' && path.endsWith('/reviews/')) {
+            posts.add(request);
+            return _json({'id': 40}, 201);
+          }
+          if (path.endsWith('/jobs/applications/')) {
+            return _json([
+              {
+                'id': 2,
+                'job_id': 9,
+                'job_title': 'Finished House Cleaning',
+                'job_type': 'Cleaning',
+                'job_status': 'completed',
+                'job_start_date': '2026-06-08',
+                'job_end_date': '2026-06-08',
+                'job_completed_at': '2026-06-09T18:30:00+08:00',
+                'household_username': 'maria',
+                'household_name': 'Maria Household',
+                'location_label': 'Isabang, Tayabas City, Quezon',
+                'service_rate': '650.00',
+                'job_rate_type_label': 'Per Day',
+                'status': 'completed',
+                'status_stage': 'completed',
+                'status_label': 'Completed',
+                // Rated once the review went in.
+                'can_review': posts.isEmpty,
+                'note': '',
+                'applied_at': '2026-05-01T10:00:00+08:00',
+              },
+            ]);
+          }
+          return _myJobsResponses(request);
+        }),
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(home: WorkerHomeScreen(onLogout: () {})),
+      );
+      await tester.pumpAndSettle();
+      await _openWorkerPage(tester, 'My Jobs');
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text(
+          'The work you were hired for, and everything you have finished.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('CURRENT JOBS · 0'), findsOneWidget);
+      expect(find.text('COMPLETED · 1'), findsOneWidget);
+      // The day the household marked it done, from the server.
+      expect(find.text('Completed Jun 9, 2026'), findsOneWidget);
+      // The household as the web shows it: two letters, the place without
+      // the city.
+      expect(find.text('MA'), findsOneWidget);
+      expect(find.text('Isabang'), findsOneWidget);
+      expect(find.text('PHP 650.00 / day'), findsOneWidget);
+      expect(find.text('Rating received: 4.5 / 5'), findsOneWidget);
+      expect(find.widgetWithText(OutlinedButton, 'View job'), findsOneWidget);
+
+      final rate = find.widgetWithText(FilledButton, 'Rate household');
+      await tester.ensureVisible(rate);
+      await tester.pumpAndSettle();
+      await tester.tap(rate);
+      await tester.pumpAndSettle();
+
+      expect(find.text('RATE HOUSEHOLD'), findsOneWidget);
+      expect(
+        find.text(
+          'For Finished House Cleaning. The household sees your rating '
+          'without your name.',
+        ),
+        findsOneWidget,
+      );
+      // The worker metrics don't describe a household.
+      expect(find.text('Punctuality'), findsNothing);
+      expect(find.text('Tap a star to rate'), findsOneWidget);
+      final send = find.widgetWithText(FilledButton, 'Send rating');
+      expect(tester.widget<FilledButton>(send).onPressed, isNull);
+
+      await tester.tap(find.byIcon(Icons.star_rounded).at(3));
+      await tester.pump();
+      expect(find.text('4/5'), findsOneWidget);
+      await tester.enterText(
+        find.descendant(
+          of: find.byType(Dialog),
+          matching: find.byType(TextField),
+        ),
+        '  Kind and clear.  ',
+      );
+      await tester.tap(send);
+      await tester.pumpAndSettle();
+
+      expect(posts, hasLength(1));
+      expect(jsonDecode(posts.single.body), {
+        'target_username': 'maria',
+        'job_id': 9,
+        'job_title': 'Finished House Cleaning',
+        'rating': 4.0,
+        'feedback': 'Kind and clear.',
+      });
+      expect(
+        find.text('Thanks. Your rating was sent to the household anonymously.'),
+        findsOneWidget,
+      );
+      expect(find.text('You rated this household.'), findsOneWidget);
+      expect(find.widgetWithText(FilledButton, 'Rate household'), findsNothing);
+    },
+  );
+
+  testWidgets('an empty My Jobs links to Find Jobs, as the web does', (
+    tester,
+  ) async {
+    await SessionStorage.save(
+      const AuthSession(accessToken: 'worker-token', role: 'worker'),
+    );
+    GawaGoApi.setClient(
+      MockClient((request) async {
+        if (request.url.path.endsWith('/jobs/applications/')) {
+          return _json([]);
+        }
+        return _myJobsResponses(request);
+      }),
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(home: WorkerHomeScreen(onLogout: () {})),
+    );
+    await tester.pumpAndSettle();
+    await _openWorkerPage(tester, 'My Jobs');
+    await tester.pumpAndSettle();
+
+    expect(find.text('CURRENT JOBS · 0'), findsOneWidget);
+    expect(
+      find.textContaining(
+        'No active jobs right now. Find work to get started.',
+        findRichText: true,
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('COMPLETED · 0'), findsOneWidget);
+    expect(find.text('Your finished jobs will appear here.'), findsOneWidget);
+
+    await tester.tapOnText(find.textRange.ofSubstring('Find work'));
+    await tester.pumpAndSettle();
+    expect(find.text('Find Jobs for Me'), findsOneWidget);
+  });
 }
 
 Future<void> _openWorkerPage(WidgetTester tester, String label) async {

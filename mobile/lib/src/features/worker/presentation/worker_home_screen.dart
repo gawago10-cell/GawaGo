@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:file_selector/file_selector.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
@@ -26,10 +27,10 @@ import '../../../shared/widgets/location_route_map.dart';
 import '../../../shared/widgets/my_complaints_view.dart';
 import '../../../shared/widgets/notification_badge.dart';
 import '../../../shared/widgets/ai_match_breakdown.dart';
+import '../../../shared/widgets/app_dialog.dart';
 import '../../../shared/widgets/profile_section.dart';
 import '../../../shared/widgets/portfolio_pieces.dart';
 import '../../../shared/widgets/profile_tabs.dart';
-import '../../../shared/widgets/rate_review_dialog.dart';
 import '../../../shared/widgets/reason_dialog.dart';
 import '../../../shared/widgets/report_issue_dialog.dart';
 import '../../../shared/widgets/review_history.dart';
@@ -245,6 +246,19 @@ class _WorkerHomeScreenState extends State<WorkerHomeScreen>
     });
   }
 
+  /// After backing out or rating on My Jobs: the pages built from the same
+  /// applications refresh, but not My Jobs itself, which reloads in place.
+  /// Remounting it sent the list back to the top, past the card just
+  /// changed.
+  void _refreshAfterMyJobsAction() {
+    setState(() {
+      for (final page in [_WorkerPage.dashboard, _WorkerPage.applications]) {
+        _pageRefresh[page] = (_pageRefresh[page] ?? 0) + 1;
+      }
+      _unreadCount = _loadUnreadCount();
+    });
+  }
+
   void _refreshAll({_WorkerPage? page}) {
     final target = page ?? _page;
     setState(() {
@@ -372,7 +386,8 @@ class _WorkerHomeScreenState extends State<WorkerHomeScreen>
       ),
       _WorkerPage.myJobs => _WorkerMyJobs(
         repository: _repository,
-        onChanged: _refreshAll,
+        onChanged: _refreshAfterMyJobsAction,
+        onFindWork: () => _openJobsForSkill(null),
       ),
       _WorkerPage.myReports => _WorkerMyReports(
         repository: _repository,
@@ -1502,24 +1517,13 @@ Future<bool> _confirmApply(BuildContext context, WorkerJob job) async {
   final title = job.title.trim().isNotEmpty
       ? job.title.trim()
       : (_jobServiceType(job).isNotEmpty ? _jobServiceType(job) : 'this job');
-  final confirmed = await showDialog<bool>(
-    context: context,
-    builder: (dialogContext) => AlertDialog(
-      title: Text('Apply to $title?'),
-      content: const Text('The household will be notified.'),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(dialogContext, false),
-          child: const Text('Cancel'),
-        ),
-        FilledButton(
-          onPressed: () => Navigator.pop(dialogContext, true),
-          child: const Text('Apply Now'),
-        ),
-      ],
-    ),
+  return showAppConfirmDialog(
+    context,
+    title: 'Apply to $title?',
+    message: 'The household will be notified.',
+    confirmLabel: 'Apply Now',
+    cancelLabel: 'Cancel',
   );
-  return confirmed ?? false;
 }
 
 const _findJobsHintStyle = TextStyle(
@@ -2827,7 +2831,7 @@ class _WorkerJobDetailState extends State<_WorkerJobDetail> {
     if (!sent || !mounted) return;
     widget.onChanged();
     _reload();
-    _message('Thanks! Your rating was sent to the household.');
+    _message(_householdRatedMessage);
   }
 
   @override
@@ -3908,13 +3912,21 @@ String _workerApplicationStage(WorkerApplication item) {
   return item.status.trim().toLowerCase();
 }
 
-/// The work a worker is hired for, split from their finished history --
-/// the mobile counterpart to the web "My Jobs" tab.
+/// The work a worker is hired for, then their finished jobs: the web's My
+/// Jobs page at phone width (AppViews.jsx, view "worker-my-jobs"), sizes
+/// measured from the running website.
 class _WorkerMyJobs extends StatefulWidget {
-  const _WorkerMyJobs({required this.repository, required this.onChanged});
+  const _WorkerMyJobs({
+    required this.repository,
+    required this.onChanged,
+    required this.onFindWork,
+  });
 
   final WorkerRepository repository;
   final VoidCallback onChanged;
+
+  /// Find Jobs with every kind of work, from the empty "Current jobs" card.
+  final VoidCallback onFindWork;
 
   @override
   State<_WorkerMyJobs> createState() => _WorkerMyJobsState();
@@ -3955,6 +3967,33 @@ class _WorkerMyJobsState extends State<_WorkerMyJobs> {
     );
   }
 
+  Future<void> _backOut(WorkerApplication job) async {
+    final done = await _stepAwayFromJob(context, widget.repository, job);
+    if (done && mounted) {
+      _reload();
+      widget.onChanged();
+    }
+  }
+
+  /// "Job marked done" leads here, so the rating is on the card, as on the
+  /// web (mobile worker audit, 2026-11-23).
+  Future<void> _rate(WorkerApplication job) async {
+    final sent = await _rateHousehold(
+      context,
+      widget.repository,
+      householdName: job.householdName,
+      householdUsername: job.householdUsername,
+      jobId: job.jobId,
+      jobTitle: job.jobTitle.isNotEmpty ? job.jobTitle : job.jobType,
+    );
+    if (!sent || !mounted) return;
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(const SnackBar(content: Text(_householdRatedMessage)));
+    _reload();
+    widget.onChanged();
+  }
+
   @override
   Widget build(BuildContext context) {
     return FutureBuilder<(List<WorkerApplication>, List<GawaGoReview>)>(
@@ -3986,97 +4025,73 @@ class _WorkerMyJobsState extends State<_WorkerMyJobs> {
         return RefreshIndicator(
           onRefresh: () async => _reload(),
           child: ListView(
-            padding: const EdgeInsets.fromLTRB(14, 16, 14, 28),
+            // The web's 12 px page padding; the bottom leaves room for the
+            // chat button.
+            padding: const EdgeInsets.fromLTRB(12, 12, 12, 96),
             children: [
+              Semantics(
+                header: true,
+                child: Text(
+                  'My Jobs',
+                  style: gawagoHeading(
+                    fontSize: 24.8,
+                    height: 1.2,
+                  ).copyWith(letterSpacing: -0.248),
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                'The work you were hired for, and everything you have '
+                'finished.',
+                style: _myJobsText(16, color: GawaGoColors.inkMuted),
+              ),
+              // The header's 16 px padding and the label's 32 px margin.
+              const SizedBox(height: 48),
               // "Current", not "In progress": a job past its last day is
               // still here, waiting to be marked done.
-              Text(
-                'Current Jobs · ${inProgress.length}',
-                style: const TextStyle(
-                  fontWeight: FontWeight.w800,
-                  fontSize: 13,
-                  letterSpacing: 0.4,
-                  color: GawaGoColors.textMuted,
-                ),
-              ),
-              const SizedBox(height: 10),
+              _MyJobsSectionLabel('Current jobs · ${inProgress.length}'),
+              const SizedBox(height: 20),
               if (inProgress.isEmpty)
-                const _WorkerMyJobsEmptyCard(
-                  message: 'No active jobs right now.',
+                _MyJobsEmptyCard(
+                  message: 'No active jobs right now. ',
+                  linkLabel: 'Find work',
+                  afterLink: ' to get started.',
+                  onLink: widget.onFindWork,
                 )
               else
-                for (final job in inProgress) ...[
-                  _WorkerInProgressJobCard(
-                    job: job,
-                    onOpen: () => _openDetail(job.jobId),
-                    onBackOut: job.canBackOut
-                        ? () async {
-                            final done = await _stepAwayFromJob(
-                              context,
-                              widget.repository,
-                              job,
-                            );
-                            if (done && mounted) {
-                              _reload();
-                              widget.onChanged();
-                            }
-                          }
+                for (var i = 0; i < inProgress.length; i++) ...[
+                  if (i > 0) const SizedBox(height: 24),
+                  _WorkerMyJobCard(
+                    job: inProgress[i],
+                    onOpen: () => _openDetail(inProgress[i].jobId),
+                    onBackOut: inProgress[i].canBackOut
+                        ? () => _backOut(inProgress[i])
                         : null,
                   ),
-                  const SizedBox(height: 12),
                 ],
+              const SizedBox(height: 32),
+              _MyJobsSectionLabel('Completed · ${completed.length}'),
               const SizedBox(height: 20),
-              Text(
-                'Completed · ${completed.length}',
-                style: const TextStyle(
-                  fontWeight: FontWeight.w800,
-                  fontSize: 13,
-                  letterSpacing: 0.4,
-                  color: GawaGoColors.textMuted,
-                ),
-              ),
-              const SizedBox(height: 10),
               if (completed.isEmpty)
-                const _WorkerMyJobsEmptyCard(
+                const _MyJobsEmptyCard(
                   message: 'Your finished jobs will appear here.',
                 )
               else
-                for (final job in completed) ...[
-                  _WorkerCompletedJobCard(
-                    job: job,
+                for (var i = 0; i < completed.length; i++) ...[
+                  if (i > 0) const SizedBox(height: 24),
+                  _WorkerMyJobCard(
+                    job: completed[i],
+                    finished: true,
                     review: reviews
-                        .where((r) => r.jobId == job.jobId)
+                        .where((r) => r.jobId == completed[i].jobId)
                         .firstOrNull,
-                    // The detail page holds the household's contact and
-                    // "File a Complaint"; without this they were only
-                    // reachable from a notification.
-                    onOpen: () => _openDetail(job.jobId),
-                    // "Job marked done" leads here, so the rating is on the
-                    // card, as on the web (mobile worker audit, 2026-11-23).
-                    onRate: job.canReview
-                        ? () async {
-                            final sent = await _rateHousehold(
-                              context,
-                              widget.repository,
-                              householdName: job.householdName,
-                              householdUsername: job.householdUsername,
-                              jobId: job.jobId,
-                              jobTitle: job.jobTitle,
-                            );
-                            if (!sent || !context.mounted) return;
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                content: Text(
-                                  'Thanks! Your rating was sent to the household.',
-                                ),
-                              ),
-                            );
-                            _reload();
-                            widget.onChanged();
-                          }
+                    // The job's page holds the household's contact and
+                    // "File a Complaint".
+                    onOpen: () => _openDetail(completed[i].jobId),
+                    onRate: completed[i].canReview
+                        ? () => _rate(completed[i])
                         : null,
                   ),
-                  const SizedBox(height: 12),
                 ],
             ],
           ),
@@ -4086,10 +4101,94 @@ class _WorkerMyJobsState extends State<_WorkerMyJobs> {
   }
 }
 
-class _WorkerMyJobsEmptyCard extends StatelessWidget {
-  const _WorkerMyJobsEmptyCard({required this.message});
+/// What the web says once a rating went through.
+const _householdRatedMessage =
+    'Thanks. Your rating was sent to the household anonymously.';
+
+/// Body text with the web's 1.5 line height, the leading split evenly above
+/// and below the way CSS does it.
+TextStyle _myJobsText(
+  double size, {
+  FontWeight weight = FontWeight.w400,
+  Color color = GawaGoColors.ink,
+  double letterSpacing = 0,
+}) => TextStyle(
+  fontFamily: GawaGoColors.fontBody,
+  fontSize: size,
+  fontWeight: weight,
+  color: color,
+  letterSpacing: letterSpacing,
+  height: 1.5,
+  leadingDistribution: TextLeadingDistribution.even,
+);
+
+/// The web's --gg-card-shadow, 0 10px 26px rgba(31, 42, 25, 0.12). A CSS
+/// blur of 26px is a Flutter blurRadius of about 21.6.
+const _myJobCardShadow = [
+  BoxShadow(color: Color(0x1F1F2A19), blurRadius: 21.6, offset: Offset(0, 10)),
+];
+
+/// "CURRENT JOBS · 4" in leaf green, with a hairline to the right.
+class _MyJobsSectionLabel extends StatelessWidget {
+  const _MyJobsSectionLabel(this.text);
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      header: true,
+      child: Row(
+        children: [
+          Text(
+            text.toUpperCase(),
+            style: _myJobsText(
+              12.48,
+              weight: FontWeight.w800,
+              color: GawaGoColors.leafText,
+              letterSpacing: 1.248,
+            ),
+          ),
+          const SizedBox(width: 10),
+          const Expanded(
+            child: Divider(height: 1, thickness: 1, color: Color(0x1F1F2A19)),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// The web's empty card: one centred line, with an inline link when there
+/// is somewhere to go ("Find work").
+class _MyJobsEmptyCard extends StatefulWidget {
+  const _MyJobsEmptyCard({
+    required this.message,
+    this.linkLabel,
+    this.afterLink = '',
+    this.onLink,
+  });
 
   final String message;
+  final String? linkLabel;
+  final String afterLink;
+  final VoidCallback? onLink;
+
+  @override
+  State<_MyJobsEmptyCard> createState() => _MyJobsEmptyCardState();
+}
+
+class _MyJobsEmptyCardState extends State<_MyJobsEmptyCard> {
+  // A tappable span is announced as a link and activated by screen readers;
+  // a widget inside the text was not.
+  late final _link = TapGestureRecognizer()
+    ..onTap = () => widget.onLink?.call();
+
+  @override
+  void dispose() {
+    _link.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -4098,145 +4197,364 @@ class _WorkerMyJobsEmptyCard extends StatelessWidget {
       padding: const EdgeInsets.all(24),
       decoration: BoxDecoration(
         color: GawaGoColors.surface,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: GawaGoColors.border),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: GawaGoColors.line),
+        boxShadow: _workerStatShadow,
       ),
-      child: Text(
-        message,
+      child: Text.rich(
+        TextSpan(
+          style: _myJobsText(16),
+          children: [
+            TextSpan(text: widget.message),
+            if (widget.linkLabel != null)
+              TextSpan(
+                text: widget.linkLabel,
+                recognizer: _link,
+                mouseCursor: SystemMouseCursors.click,
+                style: const TextStyle(
+                  color: GawaGoColors.leafDeep,
+                  fontWeight: FontWeight.w700,
+                  decoration: TextDecoration.underline,
+                  decorationColor: GawaGoColors.leafDeep,
+                ),
+              ),
+            TextSpan(text: widget.afterLink),
+          ],
+        ),
         textAlign: TextAlign.center,
-        style: const TextStyle(color: GawaGoColors.textMuted, fontSize: 14),
       ),
     );
   }
 }
 
-class _WorkerInProgressJobCard extends StatelessWidget {
-  const _WorkerInProgressJobCard({
+/// One job, as the web's .household-process-card stacks it on a phone: the
+/// job and its status, the household, the rate (and a finished job's
+/// rating), the dates, View job, then what is left to do.
+class _WorkerMyJobCard extends StatelessWidget {
+  const _WorkerMyJobCard({
     required this.job,
     required this.onOpen,
+    this.finished = false,
+    this.review,
     this.onBackOut,
+    this.onRate,
   });
 
   final WorkerApplication job;
   final VoidCallback onOpen;
 
+  /// A completed job rather than a current one.
+  final bool finished;
+
+  /// The household's rating of a finished job, if any.
+  final GawaGoReview? review;
+
   /// Set until the job's first day: the worker can still give it up.
   final VoidCallback? onBackOut;
 
-  @override
-  Widget build(BuildContext context) {
+  /// Rates the household of a finished job; null once rated.
+  final VoidCallback? onRate;
+
+  String get _household => job.householdName.isNotEmpty
+      ? job.householdName
+      : job.householdUsername.isNotEmpty
+      ? job.householdUsername
+      : 'Household';
+
+  String get _status {
+    if (!finished) return _workerApplicationDisplayStatus(job);
+    // The date alone keeps it on one line beside the dot. The web takes the
+    // date part of the server's timestamp, so the phone's own time zone
+    // can't move it a day.
+    final completedAt = job.jobCompletedAt.trim();
+    return completedAt.length >= 10
+        ? 'Completed ${formatJobDate(completedAt.substring(0, 10))}'
+        : 'Completed';
+  }
+
+  /// The household marks a job done (AGENTS.md I.A). Past the last day the
+  /// card says so, and for a full-time job when the worker is free of it
+  /// anyway.
+  String get _note {
     final household = job.householdName.isNotEmpty
         ? job.householdName
         : job.householdUsername.isNotEmpty
         ? job.householdUsername
-        : 'Household';
+        : 'The household';
+    if (job.statusStage != 'awaiting_mark_done') {
+      return '$household will mark this job as done when the work is '
+          'finished.';
+    }
+    final lastDay = formatJobDate(
+      job.jobEndDate.isNotEmpty ? job.jobEndDate : job.jobStartDate,
+    );
+    final free = job.holdFreeFrom.isNotEmpty
+        ? " If they haven't, you can take other jobs again from "
+              '${formatJobDate(job.holdFreeFrom)}.'
+        : '';
+    return 'The last day was $lastDay. $household still needs to mark this '
+        'job done.$free';
+  }
+
+  String get _rating {
+    final value = review?.rating;
+    if (value == null) return 'No rating yet';
+    return review!.isAutomatic
+        ? 'Automatic rating: ${formatRating(value)} / 5 (the household '
+              "didn't rate in time)"
+        : 'Rating received: ${formatRating(value)} / 5';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final hasDates = job.jobStartDate.isNotEmpty || job.jobEndDate.isNotEmpty;
+    final metaStyle = _myJobsText(13.12, color: GawaGoColors.inkMuted);
+    final parts = <Widget>[
+      _MyJobCardTop(
+        title: job.jobTitle.isNotEmpty ? job.jobTitle : job.jobType,
+        status: _status,
+        finished: finished,
+      ),
+      _MyJobHouseholdRow(
+        name: _household,
+        place: _jobCardLocation(job.locationLabel),
+      ),
+      Text(formatJobRate(job.serviceRate, job.rateTypeLabel), style: metaStyle),
+      if (finished) Text(_rating, style: metaStyle),
+      if (hasDates)
+        // The box's own 0.6rem bottom margin, on top of the gap.
+        Padding(
+          padding: const EdgeInsets.only(bottom: 9.6),
+          child: JobScheduleBox(
+            startDate: job.jobStartDate,
+            endDate: job.jobEndDate,
+            workingDays: job.jobEstimatedWorkingDays,
+            finished: finished,
+          ),
+        ),
+      OutlinedButton(
+        onPressed: onOpen,
+        style: OutlinedButton.styleFrom(
+          foregroundColor: GawaGoColors.ink,
+          side: const BorderSide(color: GawaGoColors.lineStrong),
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+          minimumSize: const Size(0, 31),
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          visualDensity: VisualDensity.standard,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(10),
+          ),
+          textStyle: _myJobsText(14, weight: FontWeight.w700),
+        ),
+        child: const Text('View job'),
+      ),
+      if (finished && onRate != null)
+        FilledButton(
+          onPressed: onRate,
+          style: FilledButton.styleFrom(
+            backgroundColor: GawaGoColors.primary,
+            foregroundColor: GawaGoColors.onPrimary,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            minimumSize: const Size(0, 34.4),
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            visualDensity: VisualDensity.standard,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(10),
+            ),
+            textStyle: _myJobsText(13.6, weight: FontWeight.w700),
+          ),
+          child: const Text('Rate household'),
+        )
+      else
+        Text(
+          finished ? 'You rated this household.' : _note,
+          textAlign: TextAlign.center,
+          style: _myJobsText(13.12, color: const Color(0xFF4E5A3E)),
+        ),
+      if (!finished && onBackOut != null)
+        TextButton(
+          onPressed: onBackOut,
+          style: TextButton.styleFrom(
+            foregroundColor: const Color(0xFFA54F39),
+            padding: EdgeInsets.zero,
+            minimumSize: const Size(0, 36),
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            visualDensity: VisualDensity.standard,
+            textStyle: _myJobsText(12.48, weight: FontWeight.w700),
+          ),
+          child: const Text('Back out of this job'),
+        ),
+    ];
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: GawaGoColors.surface,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: GawaGoColors.border, width: 1.2),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: GawaGoColors.line),
+        boxShadow: _myJobCardShadow,
       ),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text(
-            job.jobTitle.isEmpty ? job.jobType : job.jobTitle,
-            style: const TextStyle(
-              color: GawaGoColors.ink,
-              fontSize: 16,
-              fontWeight: FontWeight.w900,
-            ),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            _workerApplicationDisplayStatus(job),
-            style: const TextStyle(
-              color: Color(0xFFB07B12),
-              fontSize: 13,
-              fontWeight: FontWeight.w700,
-            ),
-          ),
-          const SizedBox(height: 10),
-          Text(
-            household,
-            style: const TextStyle(
-              color: GawaGoColors.ink,
-              fontSize: 14,
-              fontWeight: FontWeight.w700,
-            ),
-          ),
-          Text(
-            job.locationLabel.isEmpty ? 'Location not set' : job.locationLabel,
-            style: const TextStyle(color: GawaGoColors.textMuted, fontSize: 13),
-          ),
-          const SizedBox(height: 6),
-          Text(
-            formatJobRate(job.serviceRate, job.rateTypeLabel),
-            style: const TextStyle(color: GawaGoColors.textMuted, fontSize: 13),
-          ),
-          if (job.jobStartDate.isNotEmpty || job.jobEndDate.isNotEmpty) ...[
-            const SizedBox(height: 10),
-            JobScheduleBox(
-              startDate: job.jobStartDate,
-              endDate: job.jobEndDate,
-              workingDays: job.jobEstimatedWorkingDays,
-            ),
+          for (var i = 0; i < parts.length; i++) ...[
+            if (i > 0) const SizedBox(height: 9.6),
+            parts[i],
           ],
-          const SizedBox(height: 12),
-          // The household marks a job done (AGENTS.md I.A). Past the last
-          // day the card says so, and for a full-time job when the worker is
-          // free of it anyway.
-          Text(
-            job.statusStage == 'awaiting_mark_done'
-                ? 'The last day was '
-                      '${formatJobDate(job.jobEndDate.isNotEmpty ? job.jobEndDate : job.jobStartDate)}. '
-                      '$household still needs to mark this job done.'
-                      '${job.holdFreeFrom.isNotEmpty ? " If they haven't, you can take other jobs again from ${formatJobDate(job.holdFreeFrom)}." : ''}'
-                : '$household will mark this job as done when the work is finished.',
-            style: const TextStyle(
-              color: GawaGoColors.textMuted,
-              fontSize: 13,
-              fontStyle: FontStyle.italic,
-            ),
-          ),
-          const SizedBox(height: 6),
-          TextButton(
-            onPressed: onOpen,
-            style: TextButton.styleFrom(
-              foregroundColor: GawaGoColors.leafDeep,
-              padding: EdgeInsets.zero,
-              minimumSize: const Size(0, 36),
-            ),
-            child: const Text(
-              'View job',
-              style: TextStyle(fontWeight: FontWeight.w800),
-            ),
-          ),
-          if (onBackOut != null)
-            TextButton(
-              onPressed: onBackOut,
-              style: TextButton.styleFrom(
-                foregroundColor: GawaGoColors.danger,
-                padding: EdgeInsets.zero,
-                minimumSize: const Size(0, 36),
-              ),
-              child: const Text(
-                'Back out of this job',
-                style: TextStyle(fontWeight: FontWeight.w800),
-              ),
-            ),
         ],
       ),
     );
   }
 }
 
-/// The worker steps away from a job (fourth scan, 2026-11-01): a pending
-/// application is taken back after a confirm; a hire is given up before the
-/// job starts, with a reason the household reads. True once it went through.
-/// Rates the household of a finished job with the shared Rate & Review
-/// dialog -- from the job page and from a My Jobs card. True once sent.
+/// The page icon, the job's title and its status after a dot: light green
+/// while the job is current, solid green once it is finished.
+class _MyJobCardTop extends StatelessWidget {
+  const _MyJobCardTop({
+    required this.title,
+    required this.status,
+    required this.finished,
+  });
+
+  final String title;
+  final String status;
+  final bool finished;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Container(
+          width: 33.6,
+          height: 33.6,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: finished ? GawaGoColors.primary : const Color(0x479EBF5E),
+            borderRadius: BorderRadius.circular(10),
+          ),
+          child: Icon(
+            Icons.insert_drive_file_outlined,
+            size: 18,
+            color: finished ? GawaGoColors.onPrimary : GawaGoColors.leafDeep,
+          ),
+        ),
+        const SizedBox(width: 11.2),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                title,
+                style: gawagoHeading(
+                  fontSize: 16,
+                  height: 1.2,
+                ).copyWith(letterSpacing: -0.16),
+              ),
+              const SizedBox(height: 4.8),
+              Row(
+                children: [
+                  Container(
+                    width: 7,
+                    height: 7,
+                    decoration: BoxDecoration(
+                      color: finished
+                          ? GawaGoColors.primary
+                          : GawaGoColors.leafDeep,
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                  const SizedBox(width: 6.4),
+                  Flexible(
+                    child: Text(
+                      status,
+                      style: _myJobsText(
+                        12.48,
+                        weight: FontWeight.w600,
+                        color: GawaGoColors.inkMuted,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// The household between two hairlines: two letters in a green circle, the
+/// name, and the place without the city.
+class _MyJobHouseholdRow extends StatelessWidget {
+  const _MyJobHouseholdRow({required this.name, required this.place});
+
+  final String name;
+  final String place;
+
+  @override
+  Widget build(BuildContext context) {
+    final trimmed = name.trim();
+    final letters = trimmed.isEmpty
+        ? 'H'
+        : trimmed.characters.take(2).toString().toUpperCase();
+    return Container(
+      padding: const EdgeInsets.symmetric(vertical: 10),
+      decoration: const BoxDecoration(
+        border: Border(
+          top: BorderSide(color: GawaGoColors.line),
+          bottom: BorderSide(color: GawaGoColors.line),
+        ),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 34.4,
+            height: 34.4,
+            alignment: Alignment.center,
+            decoration: const BoxDecoration(
+              color: GawaGoColors.primary,
+              shape: BoxShape.circle,
+            ),
+            child: Text(
+              letters,
+              style: _myJobsText(
+                11.2,
+                weight: FontWeight.w800,
+                color: GawaGoColors.onPrimary,
+                letterSpacing: 0.224,
+              ),
+            ),
+          ),
+          const SizedBox(width: 8.8),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(name, style: _myJobsText(13.6, weight: FontWeight.w700)),
+                Text(
+                  place,
+                  style: _myJobsText(
+                    11.84,
+                    weight: FontWeight.w500,
+                    color: GawaGoColors.inkMuted,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Rates the household of a finished job in the web's own dialog, from a My
+/// Jobs card and from the job's page. Stars and an optional note, nothing
+/// else: the four worker metrics (quality of work, punctuality...) the
+/// shared worker-rating dialog asked for don't describe a household, and
+/// with any of them set they replaced the stars as the household's score.
+/// True once sent.
 Future<bool> _rateHousehold(
   BuildContext context,
   WorkerRepository repository, {
@@ -4244,40 +4562,174 @@ Future<bool> _rateHousehold(
   required String householdUsername,
   required int jobId,
   required String jobTitle,
-}) {
+}) async {
   final name = householdName.isNotEmpty
       ? householdName
       : householdUsername.isNotEmpty
       ? householdUsername
       : 'Household';
-  return showRateReviewDialog(
+  final sent = await showAppDialog<bool>(
     context: context,
-    workerName: name,
-    workerInitial: _initial(name),
-    workerVerified: false,
-    feedbackHint: 'Share details about working with this household...',
-    onSubmit:
-        ({
-          required double rating,
-          required String feedback,
-          int? qualityOfWork,
-          int? punctuality,
-          int? communication,
-          int? professionalism,
-        }) => repository.rateHousehold(
-          householdUsername: householdUsername,
-          jobId: jobId,
-          jobTitle: jobTitle,
-          rating: rating,
-          feedback: feedback,
-          qualityOfWork: qualityOfWork,
-          punctuality: punctuality,
-          communication: communication,
-          professionalism: professionalism,
-        ),
+    builder: (_) => _RateHouseholdDialog(
+      householdName: name,
+      jobTitle: jobTitle,
+      onSend: (rating, feedback) => repository.rateHousehold(
+        householdUsername: householdUsername,
+        jobId: jobId,
+        jobTitle: jobTitle,
+        rating: rating,
+        feedback: feedback,
+      ),
+    ),
   );
+  return sent ?? false;
 }
 
+class _RateHouseholdDialog extends StatefulWidget {
+  const _RateHouseholdDialog({
+    required this.householdName,
+    required this.jobTitle,
+    required this.onSend,
+  });
+
+  final String householdName;
+  final String jobTitle;
+  final Future<void> Function(double rating, String feedback) onSend;
+
+  @override
+  State<_RateHouseholdDialog> createState() => _RateHouseholdDialogState();
+}
+
+class _RateHouseholdDialogState extends State<_RateHouseholdDialog> {
+  final _feedback = TextEditingController();
+  // No stars until the worker picks: a preset score let one tap send it.
+  int _rating = 0;
+  bool _sending = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _feedback.dispose();
+    super.dispose();
+  }
+
+  Future<void> _send() async {
+    if (_rating == 0 || _sending) return;
+    setState(() {
+      _sending = true;
+      _error = null;
+    });
+    try {
+      await widget.onSend(_rating.toDouble(), _feedback.text.trim());
+      if (mounted) Navigator.of(context).pop(true);
+    } catch (error) {
+      // The server says why a rating was refused (already rated, the job
+      // isn't done...), which the worker can act on.
+      if (mounted) setState(() => _error = friendlyApiError(error));
+    } finally {
+      if (mounted) setState(() => _sending = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final labelStyle = appDialogText(16, weight: FontWeight.w600);
+    return AppDialogPanel(
+      kicker: 'Rate household',
+      title: widget.householdName,
+      body: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            'For ${widget.jobTitle}. The household sees your rating without '
+            'your name.',
+            style: appDialogText(14, color: GawaGoColors.inkMuted),
+          ),
+          const SizedBox(height: 32),
+          Text('Rating', style: labelStyle),
+          const SizedBox(height: 20),
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 3.2),
+            child: Row(
+              children: [
+                for (var value = 1; value <= 5; value++) ...[
+                  if (value > 1) const SizedBox(width: 5.6),
+                  Semantics(
+                    button: true,
+                    selected: _rating == value,
+                    label: '$value star${value > 1 ? 's' : ''}',
+                    child: InkResponse(
+                      onTap: _sending
+                          ? null
+                          : () => setState(() => _rating = value),
+                      radius: 20,
+                      child: SizedBox(
+                        width: 31.4,
+                        height: 36,
+                        child: Icon(
+                          Icons.star_rounded,
+                          size: 32,
+                          // The web's star buttons: gold once picked.
+                          color: _rating >= value
+                              ? const Color(0xFFF5B301)
+                              : const Color(0xFFC8D2EA),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+                const SizedBox(width: 12.8),
+                Expanded(
+                  child: Text(
+                    _rating == 0 ? 'Tap a star to rate' : '$_rating/5',
+                    style: appDialogText(
+                      16,
+                      weight: FontWeight.w800,
+                      color: GawaGoColors.inkMuted,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 32),
+          Text('Feedback (optional)', style: labelStyle),
+          const SizedBox(height: 24),
+          AppDialogTextArea(
+            controller: _feedback,
+            maxLength: 1000,
+            hintText: 'How was working for this household?',
+          ),
+          if (_error != null) ...[
+            const SizedBox(height: 16),
+            Semantics(
+              liveRegion: true,
+              child: Text(
+                _error!,
+                style: appDialogText(14, color: appDialogErrorInk),
+              ),
+            ),
+          ],
+        ],
+      ),
+      actions: [
+        AppDialogCancelButton(
+          label: 'Cancel',
+          onPressed: _sending ? null : () => Navigator.of(context).pop(false),
+        ),
+        AppDialogActionButton(
+          label: 'Send rating',
+          onPressed: _rating == 0 || _sending ? null : _send,
+        ),
+      ],
+    );
+  }
+}
+
+/// The worker steps away from a job (fourth scan, 2026-11-01), in the web's
+/// words: a pending application is taken back after a confirm; a hire is
+/// given up before the job starts, with a reason the household reads. True
+/// once it went through.
 Future<bool> _stepAwayFromJob(
   BuildContext context,
   WorkerRepository repository,
@@ -4303,33 +4755,25 @@ Future<bool> _stepAwayFromJob(
           "$household is told you can't take this job, with your reason, so "
           'they can hire someone else.',
       label: "Why can't you take this job?",
-      actionLabel: 'Back Out',
+      hintText: "e.g. I'm sick and can't work that week.",
+      actionLabel: 'Back out',
+      cancelLabel: 'Keep job',
+      requiredMessage: "Tell the household why you can't take this job.",
     );
     if (answer == null) return false;
     reason = answer;
   } else {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text('Withdraw your application for $title?'),
-        content: Text(
+    final confirmed = await showAppConfirmDialog(
+      context,
+      title: 'Withdraw your application for $title?',
+      message:
           '$household is told. You can apply again while the job is still '
           'taking applicants.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: const Text('Keep Application'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(dialogContext).pop(true),
-            style: FilledButton.styleFrom(backgroundColor: GawaGoColors.danger),
-            child: const Text('Withdraw'),
-          ),
-        ],
-      ),
+      confirmLabel: 'Withdraw',
+      cancelLabel: 'Keep application',
+      danger: true,
     );
-    if (confirmed != true) return false;
+    if (!confirmed) return false;
   }
   if (!context.mounted) return false;
   final messenger = ScaffoldMessenger.of(context);
@@ -4348,150 +4792,6 @@ Future<bool> _stepAwayFromJob(
   } catch (error) {
     messenger.showSnackBar(SnackBar(content: Text(friendlyApiError(error))));
     return false;
-  }
-}
-
-class _WorkerCompletedJobCard extends StatelessWidget {
-  const _WorkerCompletedJobCard({
-    required this.job,
-    required this.review,
-    required this.onOpen,
-    this.onRate,
-  });
-
-  final WorkerApplication job;
-  final GawaGoReview? review;
-  final VoidCallback onOpen;
-
-  /// Rate the household; null once rated.
-  final VoidCallback? onRate;
-
-  @override
-  Widget build(BuildContext context) {
-    final household = job.householdName.isNotEmpty
-        ? job.householdName
-        : job.householdUsername.isNotEmpty
-        ? job.householdUsername
-        : 'Household';
-    return InkWell(
-      onTap: onOpen,
-      borderRadius: BorderRadius.circular(14),
-      child: Container(
-        padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(
-          color: GawaGoColors.surface,
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: GawaGoColors.border),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              job.jobTitle.isEmpty ? job.jobType : job.jobTitle,
-              style: const TextStyle(
-                color: GawaGoColors.ink,
-                fontSize: 16,
-                fontWeight: FontWeight.w900,
-              ),
-            ),
-            const SizedBox(height: 4),
-            const Text(
-              'Completed',
-              style: TextStyle(
-                color: GawaGoColors.leafDeep,
-                fontSize: 13,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-            const SizedBox(height: 10),
-            Text(
-              household,
-              style: const TextStyle(
-                color: GawaGoColors.ink,
-                fontSize: 14,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-            // Same order as a current job: who and where, then the rate.
-            Text(
-              job.locationLabel.isEmpty
-                  ? 'Location not set'
-                  : job.locationLabel,
-              style: const TextStyle(
-                color: GawaGoColors.textMuted,
-                fontSize: 13,
-              ),
-            ),
-            const SizedBox(height: 6),
-            Text(
-              formatJobRate(job.serviceRate, job.rateTypeLabel),
-              style: const TextStyle(
-                color: GawaGoColors.textMuted,
-                fontSize: 13,
-              ),
-            ),
-            const SizedBox(height: 10),
-            Text(
-              review?.rating == null
-                  ? 'No rating yet'
-                  : review!.isAutomatic
-                  ? "Automatic rating: ${formatRating(review!.rating!)} / 5 (the household didn't rate in time)"
-                  : 'Rating received: ${formatRating(review!.rating!)} / 5',
-              style: const TextStyle(
-                color: GawaGoColors.textMuted,
-                fontSize: 13,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-            if (job.jobStartDate.isNotEmpty || job.jobEndDate.isNotEmpty) ...[
-              const SizedBox(height: 10),
-              JobScheduleBox(
-                startDate: job.jobStartDate,
-                endDate: job.jobEndDate,
-                workingDays: job.jobEstimatedWorkingDays,
-                finished: true,
-              ),
-            ],
-            const SizedBox(height: 6),
-            TextButton(
-              onPressed: onOpen,
-              style: TextButton.styleFrom(
-                foregroundColor: GawaGoColors.leafDeep,
-                padding: EdgeInsets.zero,
-                minimumSize: const Size(0, 36),
-              ),
-              child: const Text(
-                'View job',
-                style: TextStyle(fontWeight: FontWeight.w800),
-              ),
-            ),
-            const SizedBox(height: 4),
-            if (onRate != null)
-              SizedBox(
-                width: double.infinity,
-                child: FilledButton.icon(
-                  onPressed: onRate,
-                  style: FilledButton.styleFrom(
-                    backgroundColor: GawaGoColors.primary,
-                    foregroundColor: GawaGoColors.onPrimary,
-                  ),
-                  icon: const Icon(Icons.star_outline),
-                  label: const Text('Rate household'),
-                ),
-              )
-            else
-              const Text(
-                'You rated this household.',
-                style: TextStyle(
-                  color: GawaGoColors.textMuted,
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-          ],
-        ),
-      ),
-    );
   }
 }
 

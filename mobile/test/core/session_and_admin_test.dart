@@ -299,19 +299,22 @@ void main() {
       expect(repository.reviews, isEmpty);
     });
 
-    testWidgets('Reject stays off until a reason is typed', (tester) async {
-      await pump(tester);
+    testWidgets('Reject asks for a reason before rejecting', (tester) async {
+      final repository = await pump(tester);
 
       await tester.tap(find.widgetWithText(OutlinedButton, 'Reject'));
       await tester.pumpAndSettle();
+      // Blank or spaces only, it says what is missing (as the website's
+      // dialog does) and rejects nothing.
       final reject = find.widgetWithText(FilledButton, 'Reject');
-      expect(tester.widget<FilledButton>(reject).onPressed, isNull);
       await tester.enterText(find.byType(TextField), '   ');
-      await tester.pump();
-      expect(tester.widget<FilledButton>(reject).onPressed, isNull);
+      await tester.tap(reject);
+      await tester.pumpAndSettle();
+      expect(find.text('Give a reason first.'), findsOneWidget);
+      expect(repository.reviews, isEmpty);
       await tester.enterText(find.byType(TextField), 'Blurry scan');
       await tester.pump();
-      expect(tester.widget<FilledButton>(reject).onPressed, isNotNull);
+      expect(find.text('Give a reason first.'), findsNothing);
     });
 
     testWidgets('a certificate with no document cannot be approved', (

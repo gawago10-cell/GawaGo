@@ -141,9 +141,13 @@ void main() {
     await tester.tap(find.text('open'));
     await tester.pumpAndSettle();
 
+    // Sent empty, it says what is missing and stays open, as on the web.
     final action = find.widgetWithText(FilledButton, 'Cancel Job');
-    expect(tester.widget<FilledButton>(action).onPressed, isNull);
-    await tester.enterText(find.byType(TextField), '  The roof is fixed. ');
+    await tester.tap(action);
+    await tester.pumpAndSettle();
+    expect(find.text('Give a reason first.'), findsOneWidget);
+    expect(result, isNull);
+    await tester.enterText(find.byType(TextField), '  The roof   is fixed. ');
     await tester.pump();
     await tester.tap(action);
     await tester.pumpAndSettle();
