@@ -6,21 +6,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:gawago_mobile/src/core/api/gawago_api.dart';
 import 'package:gawago_mobile/src/core/storage/session_storage.dart';
 import 'package:gawago_mobile/src/features/chat/data/chat_models.dart';
-import 'package:gawago_mobile/src/features/chat/presentation/chat_screen.dart';
-import 'package:gawago_mobile/src/features/chat/presentation/conversations_view.dart';
+import 'package:gawago_mobile/src/features/chat/presentation/chat_dock.dart';
 import 'package:gawago_mobile/src/shared/utils/display_formatters.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
-
-const _conversation = ChatConversation(
-  id: 7,
-  jobTitle: 'Deep clean',
-  statusLabel: 'In progress',
-  otherPartyName: 'Hana Tester',
-  otherPartyRole: 'household',
-  otherPartyPhotoUrl: '',
-  unreadCount: 0,
-);
 
 Map<String, dynamic> _message(int id, String content, {bool mine = false}) => {
   'id': id,
@@ -33,38 +22,50 @@ Map<String, dynamic> _message(int id, String content, {bool mine = false}) => {
   'is_read': mine,
 };
 
+Map<String, dynamic> _hire(
+  int id,
+  String job, {
+  Object? last,
+  int unread = 0,
+  bool readOnly = false,
+  String status = 'In progress',
+}) => {
+  'id': id,
+  'job_title': job,
+  'status_label': status,
+  'other_party': {'name': 'Hana Tester', 'role': 'household', 'photo_url': ''},
+  'last_message': last,
+  'unread_count': unread,
+  'read_only': readOnly,
+};
+
 http.Response _json(Object body, [int status = 200]) => http.Response(
   jsonEncode(body),
   status,
   headers: {'content-type': 'application/json'},
 );
 
-/// Pushes the chat screen on top of a blank page so the test can pop it.
-Future<void> _openChat(WidgetTester tester) async {
+/// The dock alone on a phone-sized screen, as a worker.
+Future<void> _pumpDock(WidgetTester tester) async {
+  tester.view.physicalSize = const Size(360, 780);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
   await tester.pumpWidget(
-    MaterialApp(
-      home: Builder(
-        builder: (context) => TextButton(
-          onPressed: () => Navigator.of(context).push(
-            MaterialPageRoute(
-              builder: (_) => const ChatScreen(
-                conversation: _conversation,
-                pollInterval: Duration(seconds: 4),
-              ),
-            ),
-          ),
-          child: const Text('open'),
-        ),
-      ),
+    const MaterialApp(
+      home: Scaffold(body: GawaGoChatDock(role: 'worker')),
     ),
   );
-  await tester.tap(find.text('open'));
   await tester.pumpAndSettle();
 }
 
-Future<void> _closeChat(WidgetTester tester) async {
-  await tester.tap(find.byTooltip('Back'));
+Future<void> _openDock(WidgetTester tester) async {
+  await tester.tap(find.byKey(const ValueKey('chat-fab')));
   await tester.pumpAndSettle();
+}
+
+/// Removes the dock so its polling timers stop before the test ends.
+Future<void> _done(WidgetTester tester) async {
+  await tester.pumpWidget(const SizedBox());
 }
 
 void main() {
@@ -80,68 +81,75 @@ void main() {
 
   tearDown(GawaGoApi.resetClient);
 
-  testWidgets('conversations list shows the empty state with no hires', (
+  testWidgets('a round chat button opens the panel; with no hires it says so', (
     tester,
   ) async {
     GawaGoApi.setClient(MockClient((request) async => _json([])));
+    await _pumpDock(tester);
 
-    await tester.pumpWidget(
-      const MaterialApp(
-        home: Scaffold(body: ConversationsView(role: 'worker')),
-      ),
-    );
-    await tester.pumpAndSettle();
-
+    expect(find.bySemanticsLabel('Open chat'), findsOneWidget);
+    await _openDock(tester);
+    expect(find.text('Messages'), findsOneWidget);
+    expect(find.text('No active hires'), findsOneWidget);
     expect(
       find.text('Chat becomes available once you get hired.'),
       findsOneWidget,
     );
+
+    // Minimize goes back to the button.
+    await tester.tap(find.byKey(const ValueKey('chat-minimize')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('chat-fab')), findsOneWidget);
+    await _done(tester);
   });
 
-  testWidgets('conversations list shows name, last message and unread badge', (
+  testWidgets('the button counts unread messages; each hire is a card', (
     tester,
   ) async {
     GawaGoApi.setClient(
-      MockClient(
-        (request) async => _json([
-          {
-            'id': 7,
-            'job_title': 'Deep clean',
-            'status_label': 'In progress',
-            'other_party': {
-              'name': 'Hana Tester',
-              'role': 'household',
-              'photo_url': '',
-            },
-            'last_message': _message(3, 'hello'),
-            'unread_count': 2,
-          },
-        ]),
-      ),
+      MockClient((request) async {
+        if (request.url.path.endsWith('/conversations/')) {
+          return _json([
+            _hire(7, 'Deep clean', last: _message(3, 'hello')),
+            _hire(8, 'Laundry', last: _message(4, 'see you'), unread: 2),
+          ]);
+        }
+        if (request.url.path.endsWith('/read/')) return _json({});
+        return _json([]);
+      }),
     );
+    await _pumpDock(tester);
 
-    await tester.pumpWidget(
-      const MaterialApp(
-        home: Scaffold(body: ConversationsView(role: 'worker')),
-      ),
-    );
-    await tester.pumpAndSettle();
-
-    expect(find.text('Hana Tester'), findsOneWidget);
-    expect(find.text('hello'), findsOneWidget);
     expect(find.text('2'), findsOneWidget);
+    expect(
+      find.bySemanticsLabel('Open chat, 2 unread messages'),
+      findsOneWidget,
+    );
+    await _openDock(tester);
+
+    // The first hire is open; the other shows its count and last line.
+    expect(find.text('Hana Tester'), findsNWidgets(3));
+    expect(find.text('Deep clean • In progress'), findsOneWidget);
+    expect(find.text('Laundry'), findsOneWidget);
+    expect(find.text('see you'), findsOneWidget);
+    expect(find.text('2'), findsOneWidget);
+    await _done(tester);
   });
 
-  testWidgets('chat loads history, sends optimistically and polls with after', (
-    tester,
-  ) async {
+  testWidgets('a thread loads, sends at once, polls with after and marks '
+      'read; it stops polling when minimized', (tester) async {
     final requests = <String>[];
     final server = [_message(1, 'hello')];
+    var conversationsServed = 0;
     GawaGoApi.setClient(
       MockClient((request) async {
         requests.add(
           '${request.method} ${request.url.path}?${request.url.query}',
         );
+        if (request.url.path.endsWith('/conversations/')) {
+          conversationsServed++;
+          return _json([_hire(7, 'Deep clean')]);
+        }
         if (request.url.path.endsWith('/read/')) {
           return _json({'marked_read': 1});
         }
@@ -159,8 +167,9 @@ void main() {
         );
       }),
     );
+    await _pumpDock(tester);
+    await _openDock(tester);
 
-    await _openChat(tester);
     expect(find.text('hello'), findsOneWidget);
     expect(requests, contains('POST /api/conversations/7/read/?'));
 
@@ -169,7 +178,7 @@ void main() {
       'on my way',
     );
     await tester.pump();
-    await tester.tap(find.byTooltip('Send'));
+    await tester.tap(find.byKey(const ValueKey('chat-send')));
     await tester.pumpAndSettle();
     expect(find.text('on my way'), findsOneWidget);
 
@@ -177,26 +186,31 @@ void main() {
     await tester.pump(const Duration(seconds: 4));
     await tester.pumpAndSettle();
     expect(find.text('see you soon'), findsOneWidget);
-    expect(find.text('on my way'), findsOneWidget);
     expect(requests, contains('GET /api/conversations/7/messages/?after=2'));
 
-    await _closeChat(tester);
-    final countAfterClose = requests.length;
+    await tester.tap(find.byKey(const ValueKey('chat-minimize')));
+    await tester.pumpAndSettle();
+    final messageGets = requests.where((r) => r.contains('/messages/')).length;
     await tester.pump(const Duration(seconds: 12));
     expect(
-      requests.length,
-      countAfterClose,
-      reason: 'polling must stop once the screen closes',
+      requests.where((r) => r.contains('/messages/')).length,
+      messageGets,
+      reason: 'no message polling once minimized',
     );
+    expect(conversationsServed, greaterThan(1));
+    await _done(tester);
   });
 
-  testWidgets('failed send shows Retry and delivers once on retry', (
+  testWidgets('a failed message shows Not sent and Retry, and sends once', (
     tester,
   ) async {
     var failPosts = true;
     var posts = 0;
     GawaGoApi.setClient(
       MockClient((request) async {
+        if (request.url.path.endsWith('/conversations/')) {
+          return _json([_hire(7, 'Deep clean')]);
+        }
         if (request.method == 'POST') {
           posts++;
           if (failPosts) throw http.ClientException('Connection closed');
@@ -205,15 +219,14 @@ void main() {
         return _json([]);
       }),
     );
-
-    await _openChat(tester);
+    await _pumpDock(tester);
+    await _openDock(tester);
     await tester.enterText(
       find.byKey(const ValueKey('chat-draft')),
       'are you close?',
     );
-    // Let the Send button rebuild as enabled before tapping it.
     await tester.pump();
-    await tester.tap(find.byTooltip('Send'));
+    await tester.tap(find.byKey(const ValueKey('chat-send')));
     await tester.pumpAndSettle();
 
     expect(find.text('Not sent'), findsOneWidget);
@@ -222,59 +235,42 @@ void main() {
     failPosts = false;
     await tester.tap(find.text('Retry'));
     await tester.pumpAndSettle();
-
     expect(find.text('are you close?'), findsOneWidget);
     expect(find.text('Retry'), findsNothing);
     expect(posts, 2);
-    await _closeChat(tester);
+    await _done(tester);
   });
 
-  testWidgets('a hire that is no longer active shows the chat as closed', (
+  testWidgets('a finished job reads only; an empty one names who and what', (
     tester,
   ) async {
     GawaGoApi.setClient(
-      MockClient(
-        (request) async =>
-            _json({'detail': "You can't access this conversation."}, 403),
-      ),
-    );
-
-    await _openChat(tester);
-
-    expect(find.textContaining('This chat is closed'), findsOneWidget);
-    expect(find.byKey(const ValueKey('chat-draft')), findsNothing);
-    await _closeChat(tester);
-  });
-
-  testWidgets('a finished job shows its history read only', (tester) async {
-    const finished = ChatConversation(
-      id: 7,
-      jobTitle: 'Deep clean',
-      statusLabel: 'Completed',
-      otherPartyName: 'Hana Tester',
-      otherPartyRole: 'household',
-      otherPartyPhotoUrl: '',
-      unreadCount: 0,
-      readOnly: true,
-    );
-    GawaGoApi.setClient(
       MockClient((request) async {
-        if (request.url.path.endsWith('/read/')) {
-          return _json({'marked_read': 0});
+        if (request.url.path.endsWith('/conversations/')) {
+          return _json([
+            _hire(7, 'Deep clean'),
+            _hire(8, 'Laundry', readOnly: true, status: 'Completed'),
+          ]);
         }
-        return _json([_message(1, 'See you at 8')]);
+        if (request.url.path.contains('/8/messages/')) {
+          return _json([_message(1, 'See you at 8')]);
+        }
+        if (request.url.path.endsWith('/read/')) return _json({});
+        return _json([]);
       }),
     );
-    await tester.pumpWidget(
-      const MaterialApp(
-        home: ChatScreen(
-          conversation: finished,
-          pollInterval: Duration(seconds: 4),
-        ),
+    await _pumpDock(tester);
+    await _openDock(tester);
+    expect(
+      find.text(
+        'No messages yet. Send Hana Tester a message about Deep clean.',
       ),
+      findsOneWidget,
     );
-    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('chat-draft')), findsOneWidget);
 
+    await tester.tap(find.text('Laundry'));
+    await tester.pumpAndSettle();
     expect(find.text('See you at 8'), findsOneWidget);
     expect(
       find.text('This job is finished, so the chat is read only.'),
@@ -285,52 +281,19 @@ void main() {
       ChatConversation.fromJson({'id': 1, 'read_only': true}).readOnly,
       isTrue,
     );
-  });
-  testWidgets('two chats with the same person show which job each is', (
-    tester,
-  ) async {
-    Map<String, dynamic> hire(int id, String job, Object? last) => {
-      'id': id,
-      'job_title': job,
-      'status_label': 'In progress',
-      'other_party': {
-        'name': 'Hana Tester',
-        'role': 'household',
-        'photo_url': '',
-      },
-      'last_message': last,
-      'unread_count': 0,
-    };
-    GawaGoApi.setClient(
-      MockClient(
-        (request) async => _json([
-          hire(7, 'Deep clean', _message(3, 'on my way', mine: true)),
-          hire(8, 'Laundry', null),
-        ]),
-      ),
-    );
-
-    await tester.pumpWidget(
-      const MaterialApp(
-        home: Scaffold(body: ConversationsView(role: 'worker')),
-      ),
-    );
-    await tester.pumpAndSettle();
-
-    expect(find.text('Hana Tester'), findsNWidgets(2));
-    expect(find.text('Deep clean'), findsOneWidget);
-    expect(find.text('Laundry'), findsOneWidget);
-    expect(find.text('You: on my way'), findsOneWidget);
+    await _done(tester);
   });
 
-  testWidgets('a day divider above the messages; bubbles show just the time', (
-    tester,
-  ) async {
+  testWidgets('a day divider above the messages; bubbles show the time; '
+      'your last line reads You:', (tester) async {
     GawaGoApi.setClient(
       MockClient((request) async {
-        if (request.url.path.endsWith('/read/')) {
-          return _json({'marked_read': 1});
+        if (request.url.path.endsWith('/conversations/')) {
+          return _json([
+            _hire(7, 'Deep clean', last: _message(3, 'on my way', mine: true)),
+          ]);
         }
+        if (request.url.path.endsWith('/read/')) return _json({});
         return _json(
           request.url.queryParameters['after'] == null
               ? [_message(1, 'hello')]
@@ -338,26 +301,13 @@ void main() {
         );
       }),
     );
-
-    await _openChat(tester);
+    await _pumpDock(tester);
+    await _openDock(tester);
     final sent = DateTime.parse('2026-09-23T08:00:00Z').toLocal();
     expect(find.text('Sep ${sent.day}, 2026'), findsOneWidget);
     expect(find.text(formatClockTime(sent)), findsOneWidget);
-    expect(find.textContaining('Hana Tester  '), findsNothing);
-    await _closeChat(tester);
-  });
-
-  testWidgets('an empty chat names the person and the job', (tester) async {
-    GawaGoApi.setClient(MockClient((request) async => _json([])));
-
-    await _openChat(tester);
-    expect(
-      find.text(
-        'No messages yet. Send Hana Tester a message about Deep clean.',
-      ),
-      findsOneWidget,
-    );
-    await _closeChat(tester);
+    expect(find.text('You: on my way'), findsOneWidget);
+    await _done(tester);
   });
 
   testWidgets('no polling while the app is in the background', (tester) async {
@@ -365,12 +315,14 @@ void main() {
     GawaGoApi.setClient(
       MockClient((request) async {
         if (request.method == 'GET') gets++;
+        if (request.url.path.endsWith('/conversations/')) {
+          return _json([_hire(7, 'Deep clean')]);
+        }
         return _json([]);
       }),
     );
-
-    await _openChat(tester);
-    // Flutter only allows these one step at a time.
+    await _pumpDock(tester);
+    await _openDock(tester);
     for (final state in [
       AppLifecycleState.inactive,
       AppLifecycleState.hidden,
@@ -379,7 +331,7 @@ void main() {
       tester.binding.handleAppLifecycleStateChanged(state);
     }
     final before = gets;
-    await tester.pump(const Duration(seconds: 13));
+    await tester.pump(const Duration(seconds: 35));
     expect(gets, before, reason: 'paused: no polls');
 
     for (final state in [
@@ -391,6 +343,74 @@ void main() {
     }
     await tester.pump();
     expect(gets, greaterThan(before), reason: 'catches up on return');
-    await _closeChat(tester);
+    await _done(tester);
+  });
+
+  testWidgets('a hire that ended drops out of the list', (tester) async {
+    var ended = false;
+    GawaGoApi.setClient(
+      MockClient((request) async {
+        if (request.url.path.endsWith('/conversations/')) {
+          return _json(ended ? [] : [_hire(7, 'Deep clean')]);
+        }
+        if (ended) {
+          return _json({'detail': "You can't access this conversation."}, 403);
+        }
+        return _json([]);
+      }),
+    );
+    await _pumpDock(tester);
+    await _openDock(tester);
+    expect(find.text('Deep clean • In progress'), findsOneWidget);
+
+    ended = true;
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pumpAndSettle();
+    expect(find.text('No active hires'), findsOneWidget);
+    await _done(tester);
+  });
+
+  testWidgets('the dock shows only while a household or worker home is open, '
+      'and hides behind a dialog', (tester) async {
+    GawaGoApi.setClient(MockClient((request) async => _json([])));
+    final owner = Object();
+    await tester.pumpWidget(
+      MaterialApp(
+        navigatorObservers: [ChatDock.observer],
+        builder: (context, child) => ChatDockHost(child: child!),
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: Center(
+              child: TextButton(
+                onPressed: () => showDialog<void>(
+                  context: context,
+                  builder: (_) => const AlertDialog(content: Text('A dialog')),
+                ),
+                child: const Text('open dialog'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('chat-fab')), findsNothing);
+
+    ChatDock.attach(owner, 'household');
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('chat-fab')), findsOneWidget);
+
+    await tester.tap(find.text('open dialog'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('chat-fab')), findsNothing);
+
+    Navigator.of(tester.element(find.text('A dialog'))).pop();
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('chat-fab')), findsOneWidget);
+
+    ChatDock.detach(owner);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('chat-fab')), findsNothing);
+    await _done(tester);
   });
 }

@@ -33,7 +33,7 @@ import '../../../shared/widgets/reason_dialog.dart';
 import '../../../shared/widgets/report_issue_dialog.dart';
 import '../../../shared/widgets/review_history.dart';
 import '../../../shared/widgets/status_card.dart';
-import '../../chat/presentation/conversations_view.dart';
+import '../../chat/presentation/chat_dock.dart';
 import '../data/worker_models.dart';
 import '../data/worker_repository.dart';
 import 'apply_blocked_note.dart';
@@ -44,7 +44,6 @@ enum _WorkerPage {
   jobs,
   applications,
   myJobs,
-  messages,
   myReports,
   profile,
   reviews,
@@ -83,7 +82,6 @@ class _WorkerHomeScreenState extends State<WorkerHomeScreen>
     _WorkerPage.jobs,
     _WorkerPage.applications,
     _WorkerPage.myJobs,
-    _WorkerPage.messages,
     _WorkerPage.myReports,
     _WorkerPage.notifications,
   ];
@@ -116,10 +114,12 @@ class _WorkerHomeScreenState extends State<WorkerHomeScreen>
     _loadVerificationStatus();
     WidgetsBinding.instance.addObserver(this);
     _startPolling();
+    ChatDock.attach(this, 'worker');
   }
 
   @override
   void dispose() {
+    ChatDock.detach(this);
     WidgetsBinding.instance.removeObserver(this);
     _pollTimer?.cancel();
     super.dispose();
@@ -373,7 +373,6 @@ class _WorkerHomeScreenState extends State<WorkerHomeScreen>
         repository: _repository,
         onChanged: _refreshAll,
       ),
-      _WorkerPage.messages => const ConversationsView(role: 'worker'),
       _WorkerPage.myReports => _WorkerMyReports(
         repository: _repository,
         onOpenJob: (id) => _openJob(
@@ -6946,7 +6945,6 @@ String _title(_WorkerPage page) => switch (page) {
   _WorkerPage.jobs => 'Find Jobs',
   _WorkerPage.applications => 'My Applications',
   _WorkerPage.myJobs => 'My Jobs',
-  _WorkerPage.messages => 'Messages',
   _WorkerPage.myReports => 'My Complaints',
   _WorkerPage.profile => 'My Profile',
   _WorkerPage.reviews => 'Reviews & Feedback',
@@ -6959,7 +6957,6 @@ IconData _icon(_WorkerPage page) => switch (page) {
   _WorkerPage.jobs => Icons.search,
   _WorkerPage.applications => Icons.description_outlined,
   _WorkerPage.myJobs => Icons.work_outline,
-  _WorkerPage.messages => Icons.chat_bubble_outline,
   _WorkerPage.myReports => Icons.flag_outlined,
   _WorkerPage.profile => Icons.person_outline,
   _WorkerPage.reviews => Icons.star_outline,

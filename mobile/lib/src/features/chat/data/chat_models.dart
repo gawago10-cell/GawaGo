@@ -98,4 +98,18 @@ class ChatConversation {
 
   /// The job is done or cancelled: the thread can be read, not added to.
   final bool readOnly;
+
+  ChatConversation copyWith({int? unreadCount, ChatMessage? lastMessage}) {
+    return ChatConversation(
+      id: id,
+      jobTitle: jobTitle,
+      statusLabel: statusLabel,
+      otherPartyName: otherPartyName,
+      otherPartyRole: otherPartyRole,
+      otherPartyPhotoUrl: otherPartyPhotoUrl,
+      unreadCount: unreadCount ?? this.unreadCount,
+      lastMessage: lastMessage ?? this.lastMessage,
+      readOnly: readOnly,
+    );
+  }
 }

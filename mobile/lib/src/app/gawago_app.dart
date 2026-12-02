@@ -17,6 +17,7 @@ import '../shared/widgets/otp_code_field.dart';
 import '../features/worker/presentation/worker_home_screen.dart';
 import '../features/household/presentation/household_home_screen.dart';
 import '../features/admin/presentation/admin_home_screen.dart';
+import '../features/chat/presentation/chat_dock.dart';
 
 class GawaGoApp extends StatefulWidget {
   const GawaGoApp({super.key});
@@ -69,6 +70,11 @@ class _GawaGoAppState extends State<GawaGoApp> {
       debugShowCheckedModeBanner: false,
       theme: _landingTheme(),
       home: const _SessionGate(),
+      // The floating chat over every signed-in screen, as on the website;
+      // it hides behind dialogs and menus.
+      navigatorObservers: [ChatDock.observer],
+      builder: (context, child) =>
+          ChatDockHost(child: child ?? const SizedBox.shrink()),
     );
   }
 }

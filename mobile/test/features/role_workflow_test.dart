@@ -353,26 +353,26 @@ void main() {
     // The mocked profile is verified, so the item reads "Verified" like the
     // website's menu instead of inviting the worker to verify again.
     final drawer = find.byType(AnimatedPositioned);
-    await tester.scrollUntilVisible(
-      find.descendant(of: drawer, matching: find.text('My Profile')),
-      200,
-      scrollable: find.descendant(
-        of: drawer,
-        matching: find.byType(Scrollable),
-      ),
-    );
-
-    expect(find.text('My Profile'), findsOneWidget);
-    expect(
-      find.descendant(of: drawer, matching: find.text('Verified')),
-      findsOneWidget,
-    );
-    expect(find.text('Get Verified'), findsNothing);
+    // Each item is scrolled to on its own: the list builds lazily, so one
+    // scroll position doesn't hold them all.
     // Reviews has its own menu entry now: only a review notification reached
     // it before (mobile worker audit, 2026-11-23).
+    for (final label in ['My Profile', 'Reviews & Feedback', 'Verified']) {
+      final item = find.descendant(of: drawer, matching: find.text(label));
+      await tester.scrollUntilVisible(
+        item,
+        100,
+        scrollable: find
+            .descendant(of: drawer, matching: find.byType(Scrollable))
+            .first,
+      );
+      expect(item, findsOneWidget);
+    }
+    expect(find.text('Get Verified'), findsNothing);
+    // Chat is the floating button, as on the web, not a menu page.
     expect(
-      find.descendant(of: drawer, matching: find.text('Reviews & Feedback')),
-      findsOneWidget,
+      find.descendant(of: drawer, matching: find.text('Messages')),
+      findsNothing,
     );
     await _expectNoChangePasswordInDrawer(tester, drawer);
   });

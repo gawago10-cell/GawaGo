@@ -40,7 +40,7 @@ import '../../../shared/widgets/review_history.dart';
 import '../../../shared/widgets/reason_dialog.dart';
 import '../../../shared/widgets/status_card.dart';
 import '../../../shared/widgets/worker_cards.dart';
-import '../../chat/presentation/conversations_view.dart';
+import '../../chat/presentation/chat_dock.dart';
 import '../../worker/data/worker_models.dart';
 import '../data/household_models.dart';
 import '../data/household_repository.dart';
@@ -50,7 +50,6 @@ enum _Page {
   dashboard,
   postJob,
   jobs,
-  messages,
   myReports,
   profile,
   reviews,
@@ -83,11 +82,12 @@ class _HouseholdHomeScreenState extends State<HouseholdHomeScreen>
     _Page.notifications,
   };
   static const _pollInterval = Duration(seconds: 20);
+  // Chat is the floating button over every page (ChatDock), as on the web,
+  // not a Messages page.
   static const _primaryPages = [
     _Page.dashboard,
     _Page.postJob,
     _Page.jobs,
-    _Page.messages,
     _Page.myReports,
     _Page.notifications,
   ];
@@ -113,10 +113,12 @@ class _HouseholdHomeScreenState extends State<HouseholdHomeScreen>
     _loadVerificationStatus();
     WidgetsBinding.instance.addObserver(this);
     _startPolling();
+    ChatDock.attach(this, 'household');
   }
 
   @override
   void dispose() {
+    ChatDock.detach(this);
     WidgetsBinding.instance.removeObserver(this);
     _pollTimer?.cancel();
     super.dispose();
@@ -343,7 +345,6 @@ class _HouseholdHomeScreenState extends State<HouseholdHomeScreen>
         onChanged: _changed,
         onPostNew: () => _select(_Page.postJob),
       ),
-      _Page.messages => const ConversationsView(role: 'household'),
       _Page.myReports => _HouseholdMyReports(
         repository: _repository,
         onGoToDashboard: () => _select(_Page.dashboard),
@@ -9017,7 +9018,6 @@ String _title(_Page page) => switch (page) {
   _Page.dashboard => 'Dashboard',
   _Page.postJob => 'Post a Job',
   _Page.jobs => 'My Jobs',
-  _Page.messages => 'Messages',
   _Page.myReports => 'My Complaints',
   _Page.profile => 'My Profile',
   _Page.reviews => 'Reviews & Feedback',
@@ -9029,7 +9029,6 @@ IconData _icon(_Page page) => switch (page) {
   _Page.dashboard => Icons.dashboard_outlined,
   _Page.postJob => Icons.post_add,
   _Page.jobs => Icons.work_outline,
-  _Page.messages => Icons.chat_bubble_outline,
   _Page.myReports => Icons.flag_outlined,
   _Page.profile => Icons.person_outline,
   _Page.reviews => Icons.star_outline,
