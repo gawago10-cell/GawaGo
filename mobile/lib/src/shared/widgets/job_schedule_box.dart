@@ -227,9 +227,12 @@ class JobScheduleLines extends StatelessWidget {
   /// For tests; defaults to now.
   final DateTime? today;
 
+  // The web's .job-schedule-lines: a small upper-case word in a fixed
+  // column, the date in bold, and the schedule type in green below.
   static const _valueStyle = TextStyle(
     color: GawaGoColors.ink,
-    fontSize: 13.5,
+    fontSize: 13.76,
+    height: 1.5,
     fontWeight: FontWeight.w700,
   );
 
@@ -260,17 +263,18 @@ class JobScheduleLines extends StatelessWidget {
           _line(schedule.dayWord, schedule.start)
         else ...[
           _line(schedule.startWord, schedule.start),
-          const SizedBox(height: 2),
+          const SizedBox(height: 1.6),
           _line(schedule.endWord, schedule.end),
         ],
         if (extra.isNotEmpty) ...[
-          const SizedBox(height: 3),
+          const SizedBox(height: 1.6),
           Text(
             extra,
             style: const TextStyle(
-              color: GawaGoColors.textMuted,
-              fontSize: 12.5,
-              fontWeight: FontWeight.w600,
+              color: GawaGoColors.leafText,
+              fontSize: 12.16,
+              height: 1.5,
+              fontWeight: FontWeight.w700,
             ),
           ),
         ],
@@ -279,28 +283,43 @@ class JobScheduleLines extends StatelessWidget {
   }
 
   Widget _line(String word, String date) {
-    return Text.rich(
-      TextSpan(
-        children: [
-          TextSpan(
-            text: '$word  ',
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.baseline,
+      textBaseline: TextBaseline.alphabetic,
+      children: [
+        ConstrainedBox(
+          constraints: const BoxConstraints(minWidth: 62.4),
+          child: Text(
+            word.toUpperCase(),
             style: const TextStyle(
-              color: GawaGoColors.textMuted,
-              fontSize: 12.5,
-              fontWeight: FontWeight.w600,
+              color: GawaGoColors.inkMuted,
+              fontSize: 10.56,
+              height: 1.5,
+              fontWeight: FontWeight.w800,
+              letterSpacing: 0.63,
             ),
           ),
-          TextSpan(
-            text: formatJobDay(date),
-            style: date.isEmpty
-                ? _valueStyle.copyWith(
-                    color: GawaGoColors.textMuted,
-                    fontWeight: FontWeight.w600,
-                  )
-                : _valueStyle,
+        ),
+        const SizedBox(width: 6.4),
+        // One line, as on the web: a narrow column shrinks the date a
+        // little rather than splitting it.
+        Flexible(
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text(
+              formatJobDay(date),
+              maxLines: 1,
+              style: date.isEmpty
+                  ? _valueStyle.copyWith(
+                      color: GawaGoColors.inkMuted,
+                      fontWeight: FontWeight.w600,
+                    )
+                  : _valueStyle,
+            ),
           ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 }

@@ -2232,29 +2232,6 @@ class _FindJobsEmptyCard extends StatelessWidget {
   }
 }
 
-InputDecoration _filterFieldDecoration({required String hintText}) {
-  return InputDecoration(
-    hintText: hintText,
-    hintStyle: const TextStyle(color: GawaGoColors.textMuted),
-    isDense: true,
-    contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 15),
-    filled: true,
-    fillColor: GawaGoColors.surfaceMuted,
-    border: OutlineInputBorder(
-      borderRadius: BorderRadius.circular(10),
-      borderSide: BorderSide.none,
-    ),
-    enabledBorder: OutlineInputBorder(
-      borderRadius: BorderRadius.circular(10),
-      borderSide: BorderSide.none,
-    ),
-    focusedBorder: OutlineInputBorder(
-      borderRadius: BorderRadius.circular(10),
-      borderSide: const BorderSide(color: GawaGoColors.primary, width: 1.4),
-    ),
-  );
-}
-
 /// The small upper-case caption above a field or a card detail row.
 class _FieldLabel extends StatelessWidget {
   const _FieldLabel(this.text);
@@ -3490,6 +3467,9 @@ class _WorkerApplicationsState extends State<_WorkerApplications> {
         }
         if (!snapshot.hasData) return const AppLoadingState();
         final applications = snapshot.data!;
+        // The statuses the list actually has, in the backend's words, as on
+        // the web: a fixed list missed Rejected, Withdrawn, Hired and more
+        // (mobile worker audit, 2026-11-23).
         final statusOptions = <String>{
           for (final item in applications)
             _workerApplicationDisplayStatus(item),
@@ -3500,133 +3480,128 @@ class _WorkerApplicationsState extends State<_WorkerApplications> {
             : applications
                   .where(
                     (item) =>
-                        _workerApplicationDisplayStatus(
-                          item,
-                        ).trim().toLowerCase() ==
-                        _statusFilter!.trim().toLowerCase(),
+                        _workerApplicationDisplayStatus(item) == _statusFilter,
                   )
                   .toList();
         return RefreshIndicator(
           onRefresh: () async => _reload(),
           child: ListView(
-            padding: const EdgeInsets.fromLTRB(14, 16, 14, 28),
+            // The web's 12 px page padding; the bottom leaves room for the
+            // chat button.
+            padding: const EdgeInsets.fromLTRB(12, 12, 12, 96),
             children: [
-              Container(
-                decoration: BoxDecoration(
-                  color: GawaGoColors.surface,
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(color: GawaGoColors.border, width: 1.2),
+              Semantics(
+                header: true,
+                child: Text(
+                  'My Applications',
+                  style: gawagoHeading(
+                    fontSize: 24.8,
+                    height: 1.15,
+                  ).copyWith(letterSpacing: -0.248),
                 ),
-                clipBehavior: Clip.antiAlias,
+              ),
+              const SizedBox(height: 34),
+              // The web's .applications-filter: the status list applies as
+              // it changes (a Filter button here only reloaded the list), and
+              // says how many are showing.
+              _ApplicationsPanel(
+                padding: const EdgeInsets.all(15.2),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(18, 18, 18, 16),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Text(
-                            'My Applications',
-                            style: TextStyle(
-                              fontFamily: GawaGoColors.fontHeading,
-                              color: GawaGoColors.ink,
-                              fontSize: 22,
-                              fontWeight: FontWeight.w700,
-                              letterSpacing: 0,
+                    Semantics(
+                      label: 'Filter by status',
+                      child: Container(
+                        height: 38,
+                        padding: const EdgeInsets.only(left: 12, right: 6),
+                        decoration: BoxDecoration(
+                          color: GawaGoColors.input,
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: GawaGoColors.inputBorder),
+                        ),
+                        child: DropdownButtonHideUnderline(
+                          child: DropdownButton<String?>(
+                            value: _statusFilter,
+                            isExpanded: true,
+                            isDense: true,
+                            menuMaxHeight: 360,
+                            borderRadius: BorderRadius.circular(10),
+                            dropdownColor: GawaGoColors.surface,
+                            icon: const Icon(
+                              Icons.arrow_drop_down,
+                              color: GawaGoColors.inkMuted,
                             ),
-                          ),
-                          const SizedBox(height: 14),
-                          Row(
-                            children: [
-                              Expanded(
-                                child: DropdownButtonFormField<String?>(
-                                  isExpanded: true,
-                                  initialValue: _statusFilter,
-                                  decoration: _filterFieldDecoration(
-                                    hintText: 'All Status',
-                                  ),
-                                  // The statuses the list actually has, in
-                                  // the backend's words, as on the web: a
-                                  // fixed list missed Rejected, Withdrawn,
-                                  // Hired and more (mobile worker audit,
-                                  // 2026-11-23).
-                                  items: [
-                                    const DropdownMenuItem<String?>(
-                                      value: null,
-                                      child: Text('All Status'),
-                                    ),
-                                    for (final status in statusOptions)
-                                      DropdownMenuItem<String?>(
-                                        value: status,
-                                        child: Text(status),
-                                      ),
-                                  ],
-                                  onChanged: (value) =>
-                                      setState(() => _statusFilter = value),
-                                ),
+                            style: _applicationsFieldText,
+                            items: [
+                              const DropdownMenuItem<String?>(
+                                value: null,
+                                child: Text('All Status'),
                               ),
-                              const SizedBox(width: 12),
-                              SizedBox(
-                                height: 48,
-                                child: FilledButton(
-                                  onPressed: _reload,
-                                  style: FilledButton.styleFrom(
-                                    backgroundColor: GawaGoColors.primary,
-                                    foregroundColor: GawaGoColors.onPrimary,
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 22,
-                                    ),
-                                    shape: RoundedRectangleBorder(
-                                      borderRadius: BorderRadius.circular(10),
-                                    ),
-                                    textStyle: const TextStyle(
-                                      fontFamily: GawaGoColors.fontBody,
-                                      fontSize: 15,
-                                      fontWeight: FontWeight.w800,
-                                      letterSpacing: 0,
-                                    ),
-                                  ),
-                                  child: const Text('Filter'),
+                              for (final status in statusOptions)
+                                DropdownMenuItem<String?>(
+                                  value: status,
+                                  child: Text(status),
                                 ),
-                              ),
                             ],
+                            onChanged: (value) =>
+                                setState(() => _statusFilter = value),
                           ),
-                        ],
+                        ),
                       ),
                     ),
-                    if (visible.isEmpty)
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(18, 8, 18, 28),
+                    const SizedBox(height: 8),
+                    Text(
+                      'Showing ${visible.length} of ${applications.length}',
+                      style: const TextStyle(
+                        fontSize: 14,
+                        height: 1.5,
+                        color: GawaGoColors.inkMuted,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 16),
+              _ApplicationsPanel(
+                child: visible.isEmpty
+                    ? Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 24,
+                        ),
                         child: Text(
                           applications.isEmpty
-                              ? 'You have not applied to any jobs yet.'
-                              : 'No applications found for this status.',
+                              ? 'No applications yet.'
+                              : 'No applications with this status.',
+                          textAlign: TextAlign.center,
                           style: const TextStyle(
-                            color: GawaGoColors.textMuted,
-                            fontSize: 14,
+                            fontSize: 16,
+                            height: 1.5,
+                            color: GawaGoColors.inkMuted,
                           ),
                         ),
                       )
-                    else
-                      ...visible.map(
-                        (item) => _WorkerApplicationRow(
-                          application: item,
-                          onOpenJob: () => widget.onOpenJob(item.jobId),
-                          onStepAway: item.canWithdraw || item.canBackOut
-                              ? () async {
-                                  final done = await _stepAwayFromJob(
-                                    context,
-                                    widget.repository,
-                                    item,
-                                  );
-                                  if (done && mounted) _reload();
-                                }
-                              : null,
-                        ),
+                    : Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          for (final (index, item) in visible.indexed)
+                            _WorkerApplicationRow(
+                              application: item,
+                              last: index == visible.length - 1,
+                              onOpenJob: () => widget.onOpenJob(item.jobId),
+                              onStepAway: item.canWithdraw || item.canBackOut
+                                  ? () async {
+                                      final done = await _stepAwayFromJob(
+                                        context,
+                                        widget.repository,
+                                        item,
+                                      );
+                                      if (done && mounted) _reload();
+                                    }
+                                  : null,
+                            ),
+                        ],
                       ),
-                  ],
-                ),
               ),
             ],
           ),
@@ -3636,236 +3611,281 @@ class _WorkerApplicationsState extends State<_WorkerApplications> {
   }
 }
 
-/// One application inside the My Applications card: title and live status on
-/// the header line, then the facts a worker checks before following up.
+const _applicationsFieldText = TextStyle(
+  fontFamily: GawaGoColors.fontBody,
+  fontSize: 16,
+  height: 1.5,
+  leadingDistribution: TextLeadingDistribution.even,
+  color: GawaGoColors.ink,
+);
+
+/// A web card: the theme's cream panel with its soft shadow.
+class _ApplicationsPanel extends StatelessWidget {
+  const _ApplicationsPanel({required this.child, this.padding});
+
+  final Widget child;
+  final EdgeInsets? padding;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: padding,
+      decoration: BoxDecoration(
+        color: GawaGoColors.surface,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: GawaGoColors.line),
+        boxShadow: _workerStatShadow,
+      ),
+      child: child,
+    );
+  }
+}
+
+/// One application, as the web stacks its table row on a phone: the job
+/// with View job, then label and value rows down to when it was sent.
 class _WorkerApplicationRow extends StatelessWidget {
   const _WorkerApplicationRow({
     required this.application,
+    required this.last,
     required this.onOpenJob,
     this.onStepAway,
   });
 
   final WorkerApplication application;
+  final bool last;
   final VoidCallback onOpenJob;
 
   /// Withdraw (pending) or back out (hired, before the start); null if neither.
   final VoidCallback? onStepAway;
 
+  static bool _same(String a, String b) =>
+      a.trim().toLowerCase() == b.trim().toLowerCase();
+
   @override
   Widget build(BuildContext context) {
-    final status = _workerApplicationDisplayStatus(application);
-    final stage = _workerApplicationStage(application);
+    final title = application.jobTitle.trim().isNotEmpty
+        ? application.jobTitle.trim()
+        : application.jobType.trim();
+    final service = application.jobType.trim();
+    // Left out when it only repeats the title. The web hides the
+    // description on a phone, so it isn't shown here either.
+    final showService = service.isNotEmpty && !_same(service, title);
     final household = application.householdName.isNotEmpty
         ? application.householdName
-        : application.householdUsername.isNotEmpty
-        ? application.householdUsername
         : 'Household';
+    const small = TextStyle(
+      fontSize: 14,
+      height: 1.5,
+      color: GawaGoColors.inkMuted,
+    );
     return Container(
-      decoration: const BoxDecoration(
-        border: Border(top: BorderSide(color: GawaGoColors.border)),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      decoration: BoxDecoration(
+        border: last
+            ? null
+            : const Border(bottom: BorderSide(color: GawaGoColors.line)),
       ),
-      padding: const EdgeInsets.fromLTRB(18, 16, 18, 18),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(
-                child: Text(
-                  application.jobTitle.isEmpty
-                      ? application.jobType
-                      : application.jobTitle,
+          Padding(
+            padding: const EdgeInsets.only(top: 4, bottom: 6),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title.isEmpty ? 'Job' : title,
                   style: const TextStyle(
-                    fontFamily: GawaGoColors.fontHeading,
+                    fontSize: 16,
+                    height: 1.5,
+                    fontWeight: FontWeight.w600,
                     color: GawaGoColors.ink,
-                    fontSize: 17,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: 0,
-                    height: 1.25,
                   ),
                 ),
-              ),
-              const SizedBox(width: 10),
-              Text(
-                status,
-                textAlign: TextAlign.right,
-                style: TextStyle(
-                  color: _applicationStatusColor(stage),
-                  fontSize: 13.5,
-                  fontWeight: FontWeight.w900,
-                  letterSpacing: 0,
-                ),
-              ),
-            ],
-          ),
-          // Left out when it only repeats the title (a job named after its
-          // own service showed the same text twice).
-          if (application.jobType.isNotEmpty &&
-              application.jobType.trim().toLowerCase() !=
-                  application.jobTitle.trim().toLowerCase()) ...[
-            const SizedBox(height: 3),
-            Text(
-              application.jobType,
-              style: const TextStyle(
-                color: GawaGoColors.leafDeep,
-                fontSize: 14,
-                fontWeight: FontWeight.w700,
-                letterSpacing: 0,
-              ),
+                if (showService) Text(service, style: small),
+                _ApplicationLink(label: 'View job', onTap: onOpenJob),
+              ],
             ),
-          ],
-          const SizedBox(height: 12),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(
-                child: _ApplicationFact(label: 'Household', value: household),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: _ApplicationFact(
-                  label: 'Rate',
-                  // Same wording as the Find Jobs cards and the web.
-                  value: formatJobRate(
-                    application.serviceRate,
-                    application.rateTypeLabel,
-                  ),
-                ),
-              ),
-            ],
           ),
-          const SizedBox(height: 8),
-          _ApplicationFact(
+          _ApplicationRow(
+            label: 'Household',
+            child: Text(household, style: _applicationValueStyle),
+          ),
+          _ApplicationRow(
+            label: 'Schedule',
+            child: JobScheduleLines(
+              startDate: application.jobStartDate,
+              endDate: application.jobEndDate,
+              workingDays: application.jobEstimatedWorkingDays,
+              finished:
+                  application.statusStage == 'completed' ||
+                  application.jobStatus.toLowerCase() == 'completed',
+              // "Planned", not "Started", for a job that never took place.
+              cancelled: application.jobStatus.toLowerCase() == 'cancelled',
+              scheduleLabel: _workerApplicationScheduleType(application),
+            ),
+          ),
+          _ApplicationRow(
             label: 'Location',
-            value: application.locationLabel.isEmpty
-                ? 'Not set'
-                : application.locationLabel,
-          ),
-          const SizedBox(height: 8),
-          const Text(
-            'Schedule:',
-            style: TextStyle(
-              color: GawaGoColors.ink,
-              fontSize: 13.5,
-              fontWeight: FontWeight.w900,
-              letterSpacing: 0,
+            child: Text(
+              _jobCardLocation(application.locationLabel),
+              style: _applicationValueStyle,
             ),
           ),
-          const SizedBox(height: 3),
-          JobScheduleLines(
-            startDate: application.jobStartDate,
-            endDate: application.jobEndDate,
-            workingDays: application.jobEstimatedWorkingDays,
-            finished:
-                application.statusStage == 'completed' ||
-                application.jobStatus.toLowerCase() == 'completed',
-            // "Planned", not "Started", for a job that never took place.
-            cancelled: application.jobStatus.toLowerCase() == 'cancelled',
-            scheduleLabel: _workerApplicationScheduleType(application),
-          ),
-          if (application.distanceKm != null) ...[
-            const SizedBox(height: 8),
-            _ApplicationFact(
-              label: 'Distance',
-              value: application.distanceLabel.isNotEmpty
-                  ? application.distanceLabel
-                  : '${application.distanceKm!.toStringAsFixed(1)} km away',
-            ),
-          ],
-          if (application.note.trim().isNotEmpty) ...[
-            const SizedBox(height: 8),
-            _ApplicationFact(
-              label: 'Your note',
-              value: application.note.trim(),
-            ),
-          ],
-          const SizedBox(height: 12),
-          Text(
-            '${application.invited ? 'Invited' : 'Applied'} '
-            '${formatLocalDateTime(application.appliedAt)}',
-            style: const TextStyle(
-              color: GawaGoColors.textFaint,
-              fontSize: 13,
-              letterSpacing: 0,
+          _ApplicationRow(
+            label: 'Rate',
+            child: Text(
+              // Same wording as the Find Jobs cards and the web.
+              formatJobRate(application.serviceRate, application.rateTypeLabel),
+              style: _applicationValueStyle,
             ),
           ),
-          const SizedBox(height: 6),
-          TextButton(
-            onPressed: onOpenJob,
-            style: TextButton.styleFrom(
-              foregroundColor: GawaGoColors.leafDeep,
-              padding: EdgeInsets.zero,
-              minimumSize: const Size(0, 36),
-            ),
-            child: const Text(
-              'View job',
-              style: TextStyle(fontWeight: FontWeight.w800),
+          _ApplicationRow(
+            label: 'Status',
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  _workerApplicationDisplayStatus(application),
+                  style: _applicationValueStyle,
+                ),
+                if (onStepAway != null)
+                  _ApplicationLink(
+                    label: application.canBackOut ? 'Back out' : 'Withdraw',
+                    onTap: onStepAway!,
+                    underline: false,
+                  ),
+              ],
             ),
           ),
-          if (onStepAway != null) ...[
-            TextButton(
-              onPressed: onStepAway,
-              style: TextButton.styleFrom(
-                foregroundColor: GawaGoColors.danger,
-                padding: EdgeInsets.zero,
-                minimumSize: const Size(0, 36),
-              ),
-              child: Text(
-                application.canBackOut ? 'Back out of this job' : 'Withdraw',
-                style: const TextStyle(fontWeight: FontWeight.w800),
-              ),
+          _ApplicationRow(
+            label: application.invited ? 'Invited' : 'Applied',
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (application.invited)
+                  const Text(
+                    'Invited',
+                    style: TextStyle(
+                      fontSize: 14,
+                      height: 1.5,
+                      fontWeight: FontWeight.w600,
+                      color: GawaGoColors.leafText,
+                    ),
+                  ),
+                Text(
+                  _applicationSentAt(application.appliedAt),
+                  style: _applicationValueStyle,
+                ),
+              ],
             ),
-          ],
+          ),
         ],
       ),
     );
   }
 }
 
-class _ApplicationFact extends StatelessWidget {
-  const _ApplicationFact({required this.label, required this.value});
+const _applicationValueStyle = TextStyle(
+  fontSize: 16,
+  height: 1.5,
+  color: GawaGoColors.ink,
+);
+
+/// "December 3, 2026 at 2:37 AM", as the web writes when it was sent.
+String _applicationSentAt(String value) {
+  final date = DateTime.tryParse(value.trim())?.toLocal();
+  if (date == null) return value.trim().isEmpty ? 'Not available' : value;
+  const months = [
+    'January',
+    'February',
+    'March',
+    'April',
+    'May',
+    'June',
+    'July',
+    'August',
+    'September',
+    'October',
+    'November',
+    'December',
+  ];
+  return '${months[date.month - 1]} ${date.day}, ${date.year} at '
+      '${formatClockTime(date)}';
+}
+
+/// A label in the web's 112 px column, its value beside it.
+class _ApplicationRow extends StatelessWidget {
+  const _ApplicationRow({required this.label, required this.child});
 
   final String label;
-  final String value;
+  final Widget child;
 
   @override
   Widget build(BuildContext context) {
-    return Text.rich(
-      TextSpan(
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          TextSpan(
-            text: '$label: ',
-            style: const TextStyle(fontWeight: FontWeight.w900),
+          SizedBox(
+            width: 112,
+            child: Padding(
+              padding: const EdgeInsets.only(top: 3),
+              child: Text(
+                label.toUpperCase(),
+                style: const TextStyle(
+                  fontSize: 11,
+                  height: 1.5,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: 0.66,
+                  color: Color(0xFF6B6F5C),
+                ),
+              ),
+            ),
           ),
-          TextSpan(text: value),
+          const SizedBox(width: 10),
+          Expanded(child: child),
         ],
-      ),
-      style: const TextStyle(
-        color: GawaGoColors.ink,
-        fontSize: 13.5,
-        height: 1.35,
-        letterSpacing: 0,
       ),
     );
   }
 }
 
-/// Status wording carries the colour on this screen -- there is no pill --
-/// so the three states a worker acts on stay distinguishable at a glance.
-/// Keyed by the canonical stage (apps/jobs/statuses.py), not the display
-/// label, so it doesn't depend on the exact wording of that label.
-Color _applicationStatusColor(String stage) {
-  return switch (stage.toLowerCase()) {
-    'completed' || 'in_progress' || 'hired' => GawaGoColors.leafDeep,
-    'awaiting_confirmation' => GawaGoColors.leafDeep,
-    'rejected' || 'cancelled' => GawaGoColors.danger,
-    'withdrawn' ||
-    'closed' ||
-    'invitation_withdrawn' ||
-    'declined' => GawaGoColors.textMuted,
-    _ => const Color(0xFFB07B12),
-  };
+/// The web's small green link buttons ("View job", "Withdraw").
+class _ApplicationLink extends StatelessWidget {
+  const _ApplicationLink({
+    required this.label,
+    required this.onTap,
+    this.underline = true,
+  });
+
+  final String label;
+  final VoidCallback onTap;
+  final bool underline;
+
+  @override
+  Widget build(BuildContext context) {
+    return TextButton(
+      onPressed: onTap,
+      style: TextButton.styleFrom(
+        foregroundColor: GawaGoColors.leafDeep,
+        padding: EdgeInsets.zero,
+        minimumSize: const Size(0, 32),
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        visualDensity: VisualDensity.standard,
+        alignment: Alignment.centerLeft,
+        textStyle: TextStyle(
+          fontFamily: GawaGoColors.fontBody,
+          fontSize: 14,
+          fontWeight: FontWeight.w700,
+          decoration: underline ? TextDecoration.underline : null,
+          decorationColor: GawaGoColors.leafDeep,
+        ),
+      ),
+      child: Text(label),
+    );
+  }
 }
 
 /// Prefers the backend's status_label (apps/jobs/statuses.py), which is

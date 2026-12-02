@@ -86,11 +86,10 @@ void main() {
         today: today,
       ),
     );
-    expect(
-      find.text('Date  Wed, Dec 2, 2026', findRichText: true),
-      findsOneWidget,
-    );
-    expect(find.textContaining('Ends', findRichText: true), findsNothing);
+    // The web's small upper-case word beside the date.
+    expect(find.text('DATE'), findsOneWidget);
+    expect(find.text('Wed, Dec 2, 2026'), findsOneWidget);
+    expect(find.text('ENDS'), findsNothing);
   });
 
   testWidgets('a cancelled job in a list reads its planned dates', (
@@ -105,14 +104,10 @@ void main() {
         today: today,
       ),
     );
-    expect(
-      find.text('Planned start  Thu, Oct 22, 2026', findRichText: true),
-      findsOneWidget,
-    );
-    expect(
-      find.text('Planned end  Fri, Oct 23, 2026', findRichText: true),
-      findsOneWidget,
-    );
+    expect(find.text('PLANNED START'), findsOneWidget);
+    expect(find.text('Thu, Oct 22, 2026'), findsOneWidget);
+    expect(find.text('PLANNED END'), findsOneWidget);
+    expect(find.text('Fri, Oct 23, 2026'), findsOneWidget);
   });
 
   testWidgets('shows nothing without dates', (tester) async {
@@ -137,14 +132,10 @@ void main() {
         today: today,
       ),
     );
-    expect(
-      find.text('Starts  Sun, Nov 8, 2026', findRichText: true),
-      findsOneWidget,
-    );
-    expect(
-      find.text('Ends  Tue, Nov 10, 2026', findRichText: true),
-      findsOneWidget,
-    );
+    expect(find.text('STARTS'), findsOneWidget);
+    expect(find.text('Sun, Nov 8, 2026'), findsOneWidget);
+    expect(find.text('ENDS'), findsOneWidget);
+    expect(find.text('Tue, Nov 10, 2026'), findsOneWidget);
     expect(find.text('One-Time · 3 working days'), findsOneWidget);
   });
 
@@ -174,13 +165,9 @@ void main() {
         today: today,
       ),
     );
-    expect(
-      find.text('Started  Tue, Oct 20, 2026', findRichText: true),
-      findsOneWidget,
-    );
-    expect(
-      find.text('Ended  Mon, Nov 2, 2026', findRichText: true),
-      findsOneWidget,
-    );
+    expect(find.text('STARTED'), findsOneWidget);
+    expect(find.text('Tue, Oct 20, 2026'), findsOneWidget);
+    expect(find.text('ENDED'), findsOneWidget);
+    expect(find.text('Mon, Nov 2, 2026'), findsOneWidget);
   });
 }

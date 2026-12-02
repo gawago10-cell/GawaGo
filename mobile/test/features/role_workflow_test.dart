@@ -1501,6 +1501,127 @@ void main() {
     expect(find.text('Application sent to the household.'), findsOneWidget);
   });
 
+  testWidgets('worker My Applications lists like the web and filters at once', (
+    tester,
+  ) async {
+    Map<String, dynamic> application(
+      int id,
+      String title,
+      String status,
+      String label, {
+      bool invited = false,
+      bool canWithdraw = false,
+    }) => {
+      'id': id,
+      'job_id': id + 100,
+      'job_title': title,
+      'job_type': 'House Cleaning',
+      'job_status': 'open',
+      'job_schedule_type': 'Part-Time',
+      'job_start_date': '2026-12-12',
+      'job_end_date': '2026-12-13',
+      'job_description': title,
+      'household_username': 'maria',
+      'household_name': 'Maria Santos',
+      'location_label': 'Isabang, Tayabas City',
+      'service_rate': '450.00',
+      'rate_type_label': 'Per Day',
+      'status': status,
+      'status_label': label,
+      'invited': invited,
+      'can_withdraw': canWithdraw,
+      'applied_at': '2026-12-03T02:37:00+08:00',
+    };
+    var applications = [
+      application(
+        1,
+        'Clean the windows',
+        'pending',
+        'Pending',
+        canWithdraw: true,
+      ),
+      application(
+        2,
+        'Mop the floors',
+        'hire_requested',
+        'Hire request received',
+        invited: true,
+      ),
+      application(3, 'Fix the sink', 'rejected', 'Rejected'),
+    ];
+    await SessionStorage.save(
+      const AuthSession(accessToken: 'worker-token', role: 'worker'),
+    );
+    GawaGoApi.setClient(
+      MockClient((request) async {
+        if (request.url.path.endsWith('/jobs/applications/')) {
+          return _json(applications);
+        }
+        return _workerResponses(request);
+      }),
+    );
+    tester.view.physicalSize = const Size(1200, 4000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(
+      MaterialApp(home: WorkerHomeScreen(onLogout: () {})),
+    );
+    await tester.pumpAndSettle();
+    await _openWorkerPage(tester, 'My Applications');
+    await tester.pumpAndSettle();
+
+    // No Filter button: it only reloaded the list.
+    expect(find.text('Filter'), findsNothing);
+    expect(find.text('Showing 3 of 3'), findsOneWidget);
+    // The web's labelled rows, the place without "Tayabas City", and an
+    // invitation marked as one.
+    expect(find.text('HOUSEHOLD'), findsNWidgets(3));
+    expect(find.text('Isabang'), findsNWidgets(3));
+    expect(find.text('INVITED'), findsOneWidget);
+    expect(find.text('Invited'), findsOneWidget);
+    expect(find.text('December 3, 2026 at 2:37 AM'), findsNWidgets(3));
+    // The description isn't repeated when it says the same as the title.
+    expect(find.text('Clean the windows'), findsOneWidget);
+    expect(find.text('Withdraw'), findsOneWidget);
+
+    // Picking a status filters straight away.
+    await tester.tap(find.text('All Status'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Rejected').last);
+    await tester.pumpAndSettle();
+    expect(find.text('Showing 1 of 3'), findsOneWidget);
+    expect(find.text('Fix the sink'), findsOneWidget);
+    expect(find.text('Mop the floors'), findsNothing);
+
+    // Withdraw asks first.
+    await tester.tap(find.text('Rejected').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('All Status').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Withdraw'));
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Withdraw your application for Clean the windows?'),
+      findsOneWidget,
+    );
+    await tester.tap(find.text('Keep Application'));
+    await tester.pumpAndSettle();
+
+    // None at all: the web's sentence.
+    applications = [];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: WorkerHomeScreen(key: UniqueKey(), onLogout: () {}),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await _openWorkerPage(tester, 'My Applications');
+    await tester.pumpAndSettle();
+    expect(find.text('No applications yet.'), findsOneWidget);
+    expect(find.text('Showing 0 of 0'), findsOneWidget);
+  });
+
   testWidgets('household notifications page is laid out as on the web', (
     tester,
   ) async {
