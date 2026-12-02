@@ -374,6 +374,42 @@ void main() {
       find.descendant(of: drawer, matching: find.text('Reviews & Feedback')),
       findsOneWidget,
     );
+    await _expectNoChangePasswordInDrawer(tester, drawer);
+  });
+
+  testWidgets('household drawer has no Change Password; My Profile has the tab', (
+    tester,
+  ) async {
+    await SessionStorage.save(
+      const AuthSession(accessToken: 'household-token', role: 'household'),
+    );
+    GawaGoApi.setClient(
+      MockClient((request) => _householdProfileResponses(request, [])),
+    );
+    tester.view.physicalSize = const Size(1200, 4000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(
+      MaterialApp(home: HouseholdHomeScreen(onLogout: () {})),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byTooltip('Open navigation menu'));
+    await tester.pumpAndSettle();
+    final drawer = find.byType(AnimatedPositioned);
+    await _expectNoChangePasswordInDrawer(tester, drawer);
+
+    // The password is changed from My Profile's Password tab, as on the web.
+    await tester.tap(
+      find.descendant(of: drawer, matching: find.text('My Profile')),
+    );
+    for (var i = 0; i < 6; i++) {
+      await tester.pump(const Duration(milliseconds: 300));
+    }
+    await tester.tap(find.text('Password'));
+    await tester.pumpAndSettle();
+    expect(find.text('Change Password'), findsOneWidget);
   });
 
   testWidgets('unverified household sees the posting restriction', (
@@ -1015,6 +1051,28 @@ void main() {
 
 Future<void> _openWorkerPage(WidgetTester tester, String label) async {
   await _openDashboardPage(tester, label);
+}
+
+/// Household and worker drawers match the web sidebar: Change Password is a
+/// My Profile tab, not a menu item. The menu scrolls to its end first, since
+/// the list builds lazily and an unbuilt item would pass unnoticed.
+Future<void> _expectNoChangePasswordInDrawer(
+  WidgetTester tester,
+  Finder drawer,
+) async {
+  await tester.drag(
+    find.descendant(of: drawer, matching: find.byType(Scrollable)).first,
+    const Offset(0, -2000),
+  );
+  await tester.pumpAndSettle();
+  expect(
+    find.descendant(of: drawer, matching: find.text('My Profile')),
+    findsOneWidget,
+  );
+  expect(
+    find.descendant(of: drawer, matching: find.text('Change Password')),
+    findsNothing,
+  );
 }
 
 Future<http.Response> _householdProfileResponses(

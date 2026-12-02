@@ -227,6 +227,8 @@ class _HouseholdHomeScreenState extends State<HouseholdHomeScreen>
               ),
             )
             .toList(),
+        // Change Password lives in My Profile's Password tab, as on the web;
+        // only the admin drawer keeps it, since admins have no profile page.
         accountDestinations: [
           ..._accountPages.map(
             (page) => GawaGoDrawerDestination(
@@ -235,12 +237,6 @@ class _HouseholdHomeScreenState extends State<HouseholdHomeScreen>
               selected: page == _page,
               onTap: () => _select(page),
             ),
-          ),
-          GawaGoDrawerDestination(
-            icon: Icons.lock_outline,
-            label: 'Change Password',
-            selected: false,
-            onTap: () => showChangePasswordDialog(context),
           ),
         ],
         onLogout: _logout,
