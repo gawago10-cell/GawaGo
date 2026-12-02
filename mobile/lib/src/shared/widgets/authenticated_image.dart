@@ -14,11 +14,15 @@ class AuthenticatedImage extends StatefulWidget {
     required this.url,
     this.height,
     this.fit = BoxFit.cover,
+    this.unavailableLabel,
   });
 
   final String url;
   final double? height;
   final BoxFit fit;
+
+  /// Shown when the image can't be loaded; nothing is shown without it.
+  final String? unavailableLabel;
 
   @override
   State<AuthenticatedImage> createState() => _AuthenticatedImageState();
@@ -45,7 +49,25 @@ class _AuthenticatedImageState extends State<AuthenticatedImage> {
     return FutureBuilder<Uint8List>(
       future: _bytes,
       builder: (context, snapshot) {
-        if (snapshot.hasError) return const SizedBox.shrink();
+        if (snapshot.hasError) {
+          final label = widget.unavailableLabel;
+          if (label == null) return const SizedBox.shrink();
+          return Container(
+            height: widget.height,
+            color: GawaGoColors.surfaceMuted,
+            alignment: Alignment.center,
+            padding: const EdgeInsets.all(4),
+            child: Text(
+              label,
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                color: GawaGoColors.textMuted,
+                fontSize: 9,
+                height: 1.2,
+              ),
+            ),
+          );
+        }
         if (!snapshot.hasData) {
           return Container(
             height: widget.height,

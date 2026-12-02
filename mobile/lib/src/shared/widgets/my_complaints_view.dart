@@ -1,14 +1,19 @@
 import 'package:flutter/material.dart';
 
 import '../../core/theme/gawago_colors.dart';
-import '../utils/display_formatters.dart';
 import '../../features/complaints/data/complaint_models.dart';
 import '../../features/complaints/data/complaint_repository.dart';
-import 'async_state.dart';
+import '../utils/display_formatters.dart';
+import 'authenticated_image.dart';
+import 'authenticated_shell.dart';
 
 /// "My Complaints" -- issues the signed-in user has filed. Reports about the
 /// user are never shown: a report stays confidential from the person it
 /// names, and the API only returns reports the caller filed.
+///
+/// Laid out as the website's MyComplaintsView at phone width: the flag and
+/// title over the page, status filters with counts, and a card per
+/// complaint with its type, who it's about, status, evidence and resolution.
 class MyComplaintsView extends StatefulWidget {
   const MyComplaintsView({
     super.key,
@@ -34,14 +39,52 @@ class MyComplaintsView extends StatefulWidget {
   State<MyComplaintsView> createState() => _MyComplaintsViewState();
 }
 
+const _statusFilters = [
+  'all',
+  'submitted',
+  'under_review',
+  'resolved',
+  'closed',
+];
+
+// The web's sizes and colours (main.css, .my-report*).
+const _leafStrong = GawaGoColors.primaryStrong;
+const _cardShadow = [
+  BoxShadow(color: Color(0x141F2A19), blurRadius: 16.5, offset: Offset(0, 8)),
+];
+
+TextStyle _text(
+  double size, {
+  FontWeight weight = FontWeight.w400,
+  Color color = GawaGoColors.ink,
+  double letterSpacing = 0,
+  String family = GawaGoColors.fontBody,
+}) => TextStyle(
+  fontFamily: family,
+  fontSize: size,
+  fontWeight: weight,
+  color: color,
+  height: 1.5,
+  leadingDistribution: TextLeadingDistribution.even,
+  letterSpacing: letterSpacing,
+);
+
+BoxDecoration _card() => BoxDecoration(
+  color: GawaGoColors.surface,
+  borderRadius: BorderRadius.circular(18),
+  border: Border.all(color: GawaGoColors.line),
+  boxShadow: _cardShadow,
+);
+
 class _MyComplaintsViewState extends State<MyComplaintsView> {
   late Future<List<ComplaintReport>> _future = widget.repository
       .getMyComplaints();
+  String _filter = 'all';
 
-  void _reload() {
-    setState(() {
-      _future = widget.repository.getMyComplaints();
-    });
+  Future<void> _reload() async {
+    final next = widget.repository.getMyComplaints();
+    setState(() => _future = next);
+    await next.then((_) {}, onError: (_) {});
   }
 
   @override
@@ -49,80 +92,259 @@ class _MyComplaintsViewState extends State<MyComplaintsView> {
     return FutureBuilder<List<ComplaintReport>>(
       future: _future,
       builder: (context, snapshot) {
+        final children = <Widget>[const _Header()];
         if (snapshot.hasError) {
-          return AppErrorState(error: snapshot.error, onRetry: _reload);
-        }
-        if (!snapshot.hasData) return const AppLoadingState();
-        final complaints = snapshot.data!;
-        if (complaints.isEmpty) {
-          return ListView(
-            padding: const EdgeInsets.fromLTRB(14, 16, 14, 28),
-            children: [
-              Container(
-                decoration: BoxDecoration(
-                  color: GawaGoColors.surface,
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(color: GawaGoColors.border, width: 1.2),
-                ),
-                clipBehavior: Clip.antiAlias,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    const Padding(
-                      padding: EdgeInsets.fromLTRB(18, 18, 18, 18),
-                      child: Text(
-                        'My Complaints',
-                        style: TextStyle(
-                          fontFamily: GawaGoColors.fontHeading,
-                          color: GawaGoColors.ink,
-                          fontSize: 22,
-                          fontWeight: FontWeight.w700,
-                          letterSpacing: 0,
-                        ),
-                      ),
-                    ),
-                    const Divider(height: 1, color: GawaGoColors.border),
-                    AppEmptyState(
-                      icon: Icons.flag_outlined,
-                      title: 'No complaints yet',
-                      message: widget.emptyMessage,
-                    ),
-                    if (widget.emptyActions.isNotEmpty)
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(18, 0, 18, 18),
-                        child: Wrap(
-                          spacing: 8,
-                          runSpacing: 8,
-                          alignment: WrapAlignment.center,
-                          children: [
-                            for (final (label, onPressed)
-                                in widget.emptyActions)
-                              OutlinedButton(
-                                onPressed: onPressed,
-                                child: Text(label),
-                              ),
-                          ],
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-            ],
-          );
+          children.add(_loadError());
+        } else if (!snapshot.hasData) {
+          children.add(_loading());
+        } else {
+          children.addAll(_content(snapshot.data!));
         }
         return RefreshIndicator(
-          onRefresh: () async => _reload(),
-          child: ListView.separated(
+          onRefresh: _reload,
+          child: ListView(
             padding: const EdgeInsets.fromLTRB(12, 12, 12, 24),
-            itemCount: complaints.length,
-            separatorBuilder: (context, index) => const SizedBox(height: 12),
-            itemBuilder: (context, index) => _ComplaintCard(
-              complaint: complaints[index],
-              onOpenJob: widget.onOpenJob,
-            ),
+            physics: const AlwaysScrollableScrollPhysics(),
+            children: children,
           ),
         );
       },
+    );
+  }
+
+  Widget _loading() => Container(
+    margin: const EdgeInsets.only(top: 16),
+    padding: const EdgeInsets.all(25),
+    decoration: _card(),
+    alignment: Alignment.center,
+    child: const SizedBox(
+      width: 28,
+      height: 28,
+      child: CircularProgressIndicator(
+        strokeWidth: 3,
+        color: GawaGoColors.leafDeep,
+        semanticsLabel: 'Loading complaints',
+      ),
+    ),
+  );
+
+  /// The web's warning box, with a way to try again.
+  Widget _loadError() => Container(
+    margin: const EdgeInsets.only(top: 16),
+    padding: const EdgeInsets.symmetric(horizontal: 17, vertical: 17),
+    decoration: BoxDecoration(
+      color: const Color(0xFFFFF8E1),
+      borderRadius: BorderRadius.circular(6),
+      border: Border.all(color: const Color(0x387A5200)),
+    ),
+    child: Row(
+      children: [
+        Expanded(
+          child: Text(
+            'Unable to load your complaints right now.',
+            style: _text(16, color: const Color(0xFF7A5200)),
+          ),
+        ),
+        TextButton(
+          onPressed: _reload,
+          style: TextButton.styleFrom(foregroundColor: const Color(0xFF7A5200)),
+          child: const Text('Try again'),
+        ),
+      ],
+    ),
+  );
+
+  List<Widget> _content(List<ComplaintReport> complaints) {
+    if (complaints.isEmpty) return [_empty()];
+    final counts = <String, int>{};
+    for (final complaint in complaints) {
+      counts[complaint.status] = (counts[complaint.status] ?? 0) + 1;
+    }
+    // Only statuses the list has, each with its count.
+    final filters = _statusFilters
+        .where((v) => v == 'all' || (counts[v] ?? 0) > 0 || v == _filter)
+        .toList();
+    final visible = _filter == 'all'
+        ? complaints
+        : complaints.where((c) => c.status == _filter).toList();
+    return [
+      Padding(
+        padding: const EdgeInsets.only(top: 19.2, bottom: 17.6),
+        child: Wrap(
+          spacing: 9.6,
+          runSpacing: 9.6,
+          children: [
+            for (final value in filters)
+              _FilterPill(
+                label: value == 'all'
+                    ? 'All (${complaints.length})'
+                    : '${complaintStatusLabels[value] ?? value} '
+                          '(${counts[value] ?? 0})',
+                active: _filter == value,
+                onTap: () => setState(() => _filter = value),
+              ),
+          ],
+        ),
+      ),
+      if (visible.isEmpty)
+        Container(
+          padding: const EdgeInsets.all(25),
+          decoration: _card(),
+          child: Text(
+            'No complaints match this filter.',
+            textAlign: TextAlign.center,
+            style: _text(16, color: GawaGoColors.inkMuted),
+          ),
+        )
+      else
+        for (var i = 0; i < visible.length; i++) ...[
+          if (i > 0) const SizedBox(height: 16),
+          _ComplaintCard(complaint: visible[i], onOpenJob: widget.onOpenJob),
+        ],
+    ];
+  }
+
+  Widget _empty() {
+    return Container(
+      margin: const EdgeInsets.only(top: 16),
+      padding: const EdgeInsets.all(25),
+      decoration: _card(),
+      child: Column(
+        children: [
+          Text(
+            "You haven't filed any complaints. ${widget.emptyMessage}",
+            textAlign: TextAlign.center,
+            style: _text(16),
+          ),
+          if (widget.emptyActions.isNotEmpty) ...[
+            const SizedBox(height: 16),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              alignment: WrapAlignment.center,
+              children: [
+                for (final (label, onPressed) in widget.emptyActions)
+                  OutlinedButton(
+                    onPressed: onPressed,
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: GawaGoColors.ink,
+                      side: const BorderSide(color: GawaGoColors.lineStrong),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 9,
+                        vertical: 5,
+                      ),
+                      minimumSize: const Size(0, 31),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      visualDensity: VisualDensity.standard,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      textStyle: _text(14, weight: FontWeight.w700),
+                    ),
+                    child: Text(label),
+                  ),
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// The flag, "My Complaints" and what the page is for, over the page.
+class _Header extends StatelessWidget {
+  const _Header();
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 16),
+      child: Row(
+        children: [
+          Container(
+            width: 44,
+            height: 44,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: const Color(0x2E9EBF5E),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: const Icon(
+              Icons.flag_outlined,
+              size: 21,
+              color: GawaGoColors.leafDeep,
+            ),
+          ),
+          const SizedBox(width: 13.6),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'My Complaints',
+                  style: gawagoHeading(
+                    fontSize: 24.8,
+                    height: 1.2,
+                  ).copyWith(letterSpacing: -0.248),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  'Complaints you have filed. Our admin team reviews each one '
+                  'confidentially and updates its status here.',
+                  style: _text(14, color: GawaGoColors.inkMuted),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _FilterPill extends StatelessWidget {
+  const _FilterPill({
+    required this.label,
+    required this.active,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool active;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      button: true,
+      selected: active,
+      child: Material(
+        color: active ? GawaGoColors.ink : Colors.transparent,
+        shape: StadiumBorder(
+          side: BorderSide(
+            color: active ? GawaGoColors.ink : GawaGoColors.lineStrong,
+          ),
+        ),
+        child: InkWell(
+          customBorder: const StadiumBorder(),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(
+              horizontal: 16.2,
+              vertical: 7.72,
+            ),
+            child: Text(
+              label,
+              style: _text(
+                13.12,
+                weight: FontWeight.w700,
+                color: active ? GawaGoColors.cream : GawaGoColors.inkMuted,
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
@@ -138,22 +360,51 @@ class _ComplaintCard extends StatelessWidget {
   static String _day(String value) =>
       formatJobDate(value.length >= 10 ? value.substring(0, 10) : value);
 
+  static IconData _icon(String type) => switch (type) {
+    'payment_issue' => Icons.credit_card,
+    'quality_of_work' => Icons.star_border,
+    'no_show' => Icons.access_time,
+    'safety_concern' => Icons.warning_amber_rounded,
+    'behavior' => Icons.chat_bubble_outline,
+    _ => Icons.flag_outlined,
+  };
+
   @override
   Widget build(BuildContext context) {
+    final about = complaint.respondentName.isNotEmpty
+        ? complaint.respondentName
+        : complaint.respondentUsername;
+    final updated =
+        complaint.status != 'submitted' &&
+            complaint.updatedAt.isNotEmpty &&
+            _day(complaint.updatedAt) != _day(complaint.createdAt)
+        ? ' · Updated ${_day(complaint.updatedAt)}'
+        : '';
+    final metaStyle = _text(13.28, color: GawaGoColors.inkMuted);
     return Container(
-      width: double.infinity,
       padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: GawaGoColors.surface,
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: GawaGoColors.border),
-      ),
+      decoration: _card(),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              Container(
+                width: 38,
+                height: 38,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: GawaGoColors.leafTint,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Icon(
+                  _icon(complaint.complaintType),
+                  size: 19,
+                  color: _leafStrong,
+                ),
+              ),
+              const SizedBox(width: 12),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -161,66 +412,157 @@ class _ComplaintCard extends StatelessWidget {
                     Text(
                       complaintTypeLabels[complaint.complaintType] ??
                           complaint.complaintType,
-                      style: const TextStyle(
-                        color: GawaGoColors.ink,
-                        fontWeight: FontWeight.w800,
-                        fontSize: 14,
-                      ),
+                      style: _text(15.68, weight: FontWeight.w700),
                     ),
-                    if (complaint.respondentName.isNotEmpty ||
-                        complaint.respondentUsername.isNotEmpty)
-                      Text(
-                        'About ${complaint.respondentName.isNotEmpty ? complaint.respondentName : complaint.respondentUsername}',
-                        style: const TextStyle(
-                          color: GawaGoColors.textMuted,
-                          fontSize: 11,
+                    if (about.isNotEmpty) ...[
+                      const SizedBox(height: 4),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8.8,
+                          vertical: 2.24,
+                        ),
+                        decoration: BoxDecoration(
+                          color: GawaGoColors.leafTint,
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: Text(
+                          'About $about',
+                          style: _text(
+                            11.52,
+                            weight: FontWeight.w700,
+                            color: _leafStrong,
+                            letterSpacing: 0.115,
+                          ),
                         ),
                       ),
+                    ],
                   ],
                 ),
               ),
-              _StatusBadge(status: complaint.status),
+              const SizedBox(width: 16),
+              _StatusPill(status: complaint.status),
             ],
           ),
-          const SizedBox(height: 6),
-          Text(
-            '${complaint.jobTitle.isEmpty ? "Job complaint" : complaint.jobTitle} '
-            '· Filed ${_day(complaint.createdAt)}'
-            // When the admin team moved it on, if on a later day.
-            '${complaint.status != 'submitted' && complaint.updatedAt.isNotEmpty && _day(complaint.updatedAt) != _day(complaint.createdAt) ? ' · Updated ${_day(complaint.updatedAt)}' : ''}',
-            style: const TextStyle(color: GawaGoColors.textMuted, fontSize: 12),
-          ),
-          if (onOpenJob != null && complaint.jobId != null)
-            TextButton(
-              onPressed: () => onOpenJob!(complaint.jobId!),
-              style: TextButton.styleFrom(
-                foregroundColor: GawaGoColors.leafDeep,
-                padding: EdgeInsets.zero,
-                minimumSize: const Size(0, 32),
-              ),
-              child: const Text(
-                'View job',
-                style: TextStyle(fontWeight: FontWeight.w800),
-              ),
+          const SizedBox(height: 11.2),
+          Text.rich(
+            TextSpan(
+              children: [
+                TextSpan(
+                  text:
+                      '${complaint.jobTitle.isEmpty ? "Job complaint" : complaint.jobTitle}'
+                      ' · Filed ${_day(complaint.createdAt)}$updated',
+                ),
+                if (onOpenJob != null && complaint.jobId != null) ...[
+                  const TextSpan(text: ' · '),
+                  WidgetSpan(
+                    alignment: PlaceholderAlignment.baseline,
+                    baseline: TextBaseline.alphabetic,
+                    child: GestureDetector(
+                      onTap: () => onOpenJob!(complaint.jobId!),
+                      child: Text(
+                        'View job',
+                        style: metaStyle.copyWith(
+                          color: GawaGoColors.leafDeep,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ],
             ),
+            style: metaStyle,
+          ),
           if (complaint.description.isNotEmpty) ...[
-            const SizedBox(height: 8),
-            Text(
-              complaint.description,
-              style: const TextStyle(color: GawaGoColors.text, fontSize: 13),
+            const SizedBox(height: 9.6),
+            Text(complaint.description, style: _text(14.08)),
+          ],
+          if (complaint.evidenceUrls.isNotEmpty) ...[
+            const SizedBox(height: 13.6),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(
+                      Icons.photo_camera_outlined,
+                      size: 14,
+                      color: GawaGoColors.inkMuted,
+                    ),
+                    const SizedBox(width: 5.6),
+                    Text(
+                      'Evidence (${complaint.evidenceUrls.length})',
+                      style: _text(
+                        12.16,
+                        weight: FontWeight.w700,
+                        color: GawaGoColors.inkMuted,
+                      ),
+                    ),
+                  ],
+                ),
+                for (final url in complaint.evidenceUrls)
+                  Container(
+                    width: 52,
+                    height: 52,
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: GawaGoColors.line),
+                    ),
+                    clipBehavior: Clip.antiAlias,
+                    child: AuthenticatedImage(
+                      url: url,
+                      height: 52,
+                      unavailableLabel: 'Photo no longer available',
+                    ),
+                  ),
+              ],
             ),
           ],
           if (complaint.resolution.isNotEmpty) ...[
-            const SizedBox(height: 8),
+            const SizedBox(height: 14.4),
             Container(
-              padding: const EdgeInsets.all(10),
+              padding: const EdgeInsets.symmetric(
+                horizontal: 15.2,
+                vertical: 12,
+              ),
               decoration: BoxDecoration(
                 color: GawaGoColors.leafTint,
-                borderRadius: BorderRadius.circular(6),
+                borderRadius: BorderRadius.circular(12),
               ),
-              child: Text(
-                'Resolution: ${complaint.resolution}',
-                style: const TextStyle(fontSize: 12, color: GawaGoColors.text),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Padding(
+                    padding: EdgeInsets.only(top: 1.6),
+                    child: Icon(
+                      Icons.check_circle_outline,
+                      size: 18,
+                      color: _leafStrong,
+                    ),
+                  ),
+                  const SizedBox(width: 9.6),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'RESOLUTION',
+                          style: _text(
+                            12.16,
+                            weight: FontWeight.w800,
+                            color: _leafStrong,
+                            letterSpacing: 0.49,
+                          ),
+                        ),
+                        const SizedBox(height: 2.4),
+                        Text(complaint.resolution, style: _text(13.6)),
+                      ],
+                    ),
+                  ),
+                ],
               ),
             ),
           ],
@@ -230,33 +572,52 @@ class _ComplaintCard extends StatelessWidget {
   }
 }
 
-class _StatusBadge extends StatelessWidget {
-  const _StatusBadge({required this.status});
+/// Submitted, Under Review, Resolved or Closed, with the web's colours.
+class _StatusPill extends StatelessWidget {
+  const _StatusPill({required this.status});
 
   final String status;
 
-  Color get _color => switch (status) {
-    'resolved' => GawaGoColors.leafDeep,
-    'under_review' => const Color(0xFF1F6FB2),
-    'closed' => Colors.grey,
-    _ => const Color(0xFFB8860B),
-  };
-
   @override
   Widget build(BuildContext context) {
+    final (Color background, Color foreground, Color dot) = switch (status) {
+      'under_review' => (
+        const Color(0xFFFFF8E1),
+        const Color(0xFF7A5200),
+        const Color(0xFFD19B00),
+      ),
+      'resolved' => (GawaGoColors.leafTint, _leafStrong, GawaGoColors.primary),
+      'closed' => (
+        const Color(0xFFF0EFE9),
+        const Color(0xFF7C7C72),
+        const Color(0xFFA8A89C),
+      ),
+      _ => (
+        const Color(0xFFEEF1EE),
+        GawaGoColors.inkMuted,
+        GawaGoColors.textFaint,
+      ),
+    };
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5.12),
       decoration: BoxDecoration(
-        color: _color.withValues(alpha: 0.15),
+        color: background,
         borderRadius: BorderRadius.circular(999),
       ),
-      child: Text(
-        complaintStatusLabels[status] ?? status,
-        style: TextStyle(
-          color: _color,
-          fontSize: 11,
-          fontWeight: FontWeight.w700,
-        ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 7,
+            height: 7,
+            decoration: BoxDecoration(color: dot, shape: BoxShape.circle),
+          ),
+          const SizedBox(width: 5.6),
+          Text(
+            complaintStatusLabels[status] ?? status,
+            style: _text(12.16, weight: FontWeight.w700, color: foreground),
+          ),
+        ],
       ),
     );
   }
