@@ -132,7 +132,10 @@ export function useGawaGoActions({
     }
   }
 
-  function handleApplyToJob(jobId) {
+  // Applying tells the household at once (a notification and an email), so
+  // it asks first, as the app does: a stray click sent an application the
+  // worker then had to withdraw, after the household had been told.
+  async function handleApplyToJob(jobId) {
     if (!currentWorker) {
       window.alert("Please login as a worker first.");
       return;
@@ -146,7 +149,19 @@ export function useGawaGoActions({
       window.alert("Applications are unavailable for this job right now.");
       return;
     }
-    runExclusive(`apply-${jobId}`, async () => {
+    if (isActionPending(`apply-${jobId}`)) {
+      return;
+    }
+    const confirmed = await confirmDialog({
+      title: `Apply to ${job.jobTitle || job.serviceType || "this job"}?`,
+      message: "The household will be notified.",
+      confirmLabel: "Apply Now",
+      cancelLabel: "Cancel",
+    });
+    if (!confirmed) {
+      return;
+    }
+    await runExclusive(`apply-${jobId}`, async () => {
       try {
         const response = await apiRequest(`jobs/${jobId}/apply/`, {
           method: "POST",

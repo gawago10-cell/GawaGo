@@ -1227,39 +1227,11 @@ class _WorkerJobsState extends State<_WorkerJobs> {
   }
 
   /// Apply straight from the card, so a worker who already knows the job
-  /// does not have to open the detail screen just to reach the button. A
-  /// tap on a phone is easy to make by mistake, so it asks first, with room
-  /// for a note to the household.
+  /// does not have to open the detail screen just to reach the button.
   Future<void> _apply(WorkerJob job) async {
-    final note = await showDialog<String>(
-      context: context,
-      builder: (dialogContext) {
-        final controller = TextEditingController();
-        return AlertDialog(
-          title: Text(job.title.isEmpty ? 'Apply to this job' : job.title),
-          content: TextField(
-            controller: controller,
-            maxLines: 3,
-            decoration: const InputDecoration(
-              labelText: 'Optional note to the household',
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(dialogContext, controller.text),
-              child: const Text('Apply Now'),
-            ),
-          ],
-        );
-      },
-    );
-    if (note == null) return;
+    if (!await _confirmApply(context, job)) return;
     try {
-      await widget.repository.apply(job.id, note);
+      await widget.repository.apply(job.id, '');
       // Refreshes the other pages only: remounting this one threw away the
       // AI results, map view and filters the worker was working through.
       widget.onApplied?.call();
@@ -1520,6 +1492,34 @@ class _WorkerJobsState extends State<_WorkerJobs> {
       },
     );
   }
+}
+
+/// Applying tells the household at once (a notification and an email), so
+/// it asks first, as the website does: a stray tap sent an application the
+/// worker then had to withdraw. There's no note box: no household ever saw
+/// the note.
+Future<bool> _confirmApply(BuildContext context, WorkerJob job) async {
+  final title = job.title.trim().isNotEmpty
+      ? job.title.trim()
+      : (_jobServiceType(job).isNotEmpty ? _jobServiceType(job) : 'this job');
+  final confirmed = await showDialog<bool>(
+    context: context,
+    builder: (dialogContext) => AlertDialog(
+      title: Text('Apply to $title?'),
+      content: const Text('The household will be notified.'),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(dialogContext, false),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(dialogContext, true),
+          child: const Text('Apply Now'),
+        ),
+      ],
+    ),
+  );
+  return confirmed ?? false;
 }
 
 const _findJobsHintStyle = TextStyle(
@@ -2834,37 +2834,6 @@ class _WorkerJobDetailState extends State<_WorkerJobDetail> {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(value)));
   }
 
-  Future<String?> _askNote(String title) async {
-    final controller = TextEditingController();
-    final result = await showDialog<String>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(title),
-        content: TextField(
-          controller: controller,
-          maxLines: 3,
-          decoration: const InputDecoration(labelText: 'Optional note'),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, controller.text),
-            child: const Text('Submit'),
-          ),
-        ],
-      ),
-    );
-    // The TextField stays mounted through the dialog's close animation, so
-    // disposing the controller immediately could hit it mid-transition
-    // ("used after being disposed"). Deferring past the animation avoids
-    // that without blocking this function's return (F-27).
-    Future.delayed(const Duration(milliseconds: 300), controller.dispose);
-    return result;
-  }
-
   /// The shared Rate & Review dialog, as households use: with the four
   /// metrics rated the overall is their average, which is what the server
   /// stores. This page's own dialog showed the stars picked (5/5) while the
@@ -2909,13 +2878,11 @@ class _WorkerJobDetailState extends State<_WorkerJobDetail> {
                 onPressed: _busy
                     ? null
                     : () async {
-                        final note = await _askNote('Apply to this job');
-                        if (note != null) {
-                          await _run(
-                            () => widget.repository.apply(job.id, note),
-                            'Application sent.',
-                          );
-                        }
+                        if (!await _confirmApply(context, job)) return;
+                        await _run(
+                          () => widget.repository.apply(job.id, ''),
+                          'Application sent to the household.',
+                        );
                       },
                 icon: const Icon(Icons.send_outlined),
                 label: const Text('Apply Now'),

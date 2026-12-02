@@ -1439,6 +1439,68 @@ void main() {
     );
   });
 
+  testWidgets('applying from Find Jobs asks first, with no note box', (
+    tester,
+  ) async {
+    final applied = <String>[];
+    await SessionStorage.save(
+      const AuthSession(accessToken: 'worker-token', role: 'worker'),
+    );
+    GawaGoApi.setClient(
+      MockClient((request) async {
+        if (request.url.path.endsWith('/apply/')) {
+          applied.add('${request.url.path} ${request.body}');
+          return _json({'id': 1}, 201);
+        }
+        return _workerResponses(request);
+      }),
+    );
+    tester.view.physicalSize = const Size(1200, 4000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(
+      MaterialApp(home: WorkerHomeScreen(onLogout: () {})),
+    );
+    await tester.pumpAndSettle();
+    await _openWorkerPage(tester, 'Find Jobs');
+    await tester.pumpAndSettle();
+
+    final apply = find.widgetWithText(FilledButton, 'Apply Now').first;
+    await tester.ensureVisible(apply);
+    await tester.pumpAndSettle();
+    await tester.tap(apply);
+    await tester.pumpAndSettle();
+    // A plain question: the household is told at once, and no household
+    // ever saw the note the old box asked for.
+    expect(find.text('Apply to House cleaning?'), findsOneWidget);
+    expect(find.text('The household will be notified.'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.byType(TextField),
+      ),
+      findsNothing,
+    );
+
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(applied, isEmpty);
+
+    await tester.tap(apply);
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.text('Apply Now'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(applied, hasLength(1));
+    expect(applied.single, contains('/apply/'));
+    expect(find.text('Application sent to the household.'), findsOneWidget);
+  });
+
   testWidgets('household notifications page is laid out as on the web', (
     tester,
   ) async {
