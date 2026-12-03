@@ -99,6 +99,44 @@ String notificationListTime(
   return '${_month(local.month)} ${local.day}, ${local.year} · $time';
 }
 
+/// A notification's time with its day: "Today · 9:05 AM", "Yesterday ·
+/// 9:05 AM" or "Nov 1, 2026 · 9:05 AM" -- the web's formatNotificationTime
+/// without timeOnly, used where no day heading sits above it.
+String notificationTimeWithDay(
+  DateTime? date, {
+  String fallback = '',
+  DateTime? now,
+}) {
+  if (date == null) return fallback;
+  final local = date.toLocal();
+  final group = notificationDayGroup(local, now: now);
+  if (group == 'Earlier') return notificationListTime(local, now: now);
+  return '$group · ${formatClockTime(local)}';
+}
+
+/// "December 2, 2026 at 10:27 PM", as the web's formatDateTime writes a
+/// moment ('' without one).
+String formatLongDateTime(DateTime? date) {
+  if (date == null) return '';
+  final local = date.toLocal();
+  const months = [
+    'January',
+    'February',
+    'March',
+    'April',
+    'May',
+    'June',
+    'July',
+    'August',
+    'September',
+    'October',
+    'November',
+    'December',
+  ];
+  return '${months[local.month - 1]} ${local.day}, ${local.year} at '
+      '${formatClockTime(local)}';
+}
+
 /// The divider above a day's chat messages: "Today", "Yesterday" or
 /// "Nov 1, 2026" (matches the web's formatChatDay).
 String chatDayLabel(DateTime? date, {DateTime? now}) {

@@ -23,12 +23,13 @@ import '../../../shared/widgets/async_state.dart';
 import '../../../shared/widgets/authenticated_image.dart';
 import '../../../shared/widgets/authenticated_shell.dart';
 import '../../../shared/widgets/change_password_dialog.dart';
-import '../../../shared/widgets/rejected_submission_note.dart';
+import '../../../shared/widgets/get_verified_view.dart';
 import '../../../shared/widgets/job_image_gallery.dart';
 import '../../../shared/widgets/job_schedule_box.dart';
 import '../../../shared/widgets/location_route_map.dart';
 import '../../../shared/widgets/my_complaints_view.dart';
 import '../../../shared/widgets/notification_badge.dart';
+import '../../../shared/widgets/notification_pieces.dart';
 import '../../../shared/widgets/ai_match_breakdown.dart';
 import '../../../shared/widgets/app_dialog.dart';
 import '../../../shared/widgets/profile_section.dart';
@@ -44,6 +45,7 @@ import '../data/worker_repository.dart';
 import 'apply_blocked_note.dart';
 import 'worker_jobs_map.dart';
 
+part 'worker_notifications_page.dart';
 part 'worker_profile_page.dart';
 
 enum _WorkerPage {
@@ -102,7 +104,6 @@ class _WorkerHomeScreenState extends State<WorkerHomeScreen>
   ];
 
   WorkerRepository get _repository => widget.repository;
-  final _notificationKey = GlobalKey<_WorkerNotificationsState>();
   _WorkerPage _page = _WorkerPage.dashboard;
   final Set<_WorkerPage> _visitedPages = {_WorkerPage.dashboard};
   late Future<int> _unreadCount;
@@ -303,56 +304,19 @@ class _WorkerHomeScreenState extends State<WorkerHomeScreen>
           ),
         ],
         onLogout: _logout,
-        actions: _page == _WorkerPage.notifications
-            ? [
-                IconButton(
-                  tooltip: 'Filter notifications by date',
-                  onPressed: () => _notificationKey.currentState?.chooseDate(),
-                  icon: const Icon(Icons.calendar_month_outlined),
-                ),
-                PopupMenuButton<String>(
-                  tooltip: 'Notification actions',
-                  onSelected: (value) {
-                    if (value == 'mark_all') {
-                      _notificationKey.currentState?.markAllRead();
-                    } else {
-                      _notificationKey.currentState?.clearDateFilter();
-                    }
-                  },
-                  itemBuilder: (_) => [
-                    const PopupMenuItem(
-                      value: 'mark_all',
-                      child: ListTile(
-                        leading: Icon(Icons.done_all),
-                        title: Text('Mark all as read'),
-                        contentPadding: EdgeInsets.zero,
-                      ),
-                    ),
-                    if (_notificationKey.currentState?.hasDateFilter ?? false)
-                      const PopupMenuItem(
-                        value: 'clear_filter',
-                        child: ListTile(
-                          leading: Icon(Icons.filter_alt_off_outlined),
-                          title: Text('Clear date filter'),
-                          contentPadding: EdgeInsets.zero,
-                        ),
-                      ),
-                  ],
-                ),
-              ]
-            : [
-                FutureBuilder<int>(
-                  future: _unreadCount,
-                  builder: (context, snapshot) => IconButton(
-                    tooltip: 'Notifications',
-                    onPressed: () => _select(_WorkerPage.notifications),
-                    icon: NotificationBadge(
-                      count: snapshot.data ?? 0,
-                      child: const Icon(Icons.notifications_none),
-                    ),
-                  ),
-                ),
-              ],
+        actions: [
+          FutureBuilder<int>(
+            future: _unreadCount,
+            builder: (context, snapshot) => IconButton(
+              tooltip: 'Notifications',
+              onPressed: () => _select(_WorkerPage.notifications),
+              icon: NotificationBadge(
+                count: snapshot.data ?? 0,
+                child: const Icon(Icons.notifications_none),
+              ),
+            ),
+          ),
+        ],
         child: IndexedStack(
           index: _WorkerPage.values.indexOf(_page),
           children: [
@@ -416,8 +380,8 @@ class _WorkerHomeScreenState extends State<WorkerHomeScreen>
         givenTitle: 'Feedback You Gave Households',
       ),
       _WorkerPage.notifications => _WorkerNotifications(
-        key: _notificationKey,
         repository: _repository,
+        verificationStatus: _verificationStatus,
         // Back returns to the notifications, so it says so (it read "Back to
         // Find Jobs"; mobile worker audit, 2026-11-23).
         onOpenJob: (id) => _openJob(
@@ -425,17 +389,54 @@ class _WorkerHomeScreenState extends State<WorkerHomeScreen>
           backLabel: 'Back to Notifications',
           refreshPage: _WorkerPage.notifications,
         ),
-        onOpenReviews: () => _select(_WorkerPage.reviews),
-        onOpenMyJobs: () => _select(_WorkerPage.myJobs),
-        onOpenMyReports: () => _select(_WorkerPage.myReports),
-        onToolbarChanged: () => setState(() {}),
+        onOpenReviews: () => _openFromNotification(_WorkerPage.reviews),
+        onOpenMyJobs: () => _openFromNotification(_WorkerPage.myJobs),
+        onOpenMyReports: () => _openFromNotification(_WorkerPage.myReports),
+        onOpenVerification: () =>
+            _openFromNotification(_WorkerPage.verification),
+        onHireDecided: _afterHireDecision,
         onNotificationsChanged: _refreshUnreadCount,
       ),
-      _WorkerPage.verification => _WorkerVerification(
-        repository: _repository,
+      _WorkerPage.verification => GetVerifiedView(
+        loadAccountStatus: () async =>
+            (await _repository.getProfile()).verificationStatus,
+        loadRequests: _repository.getVerificationRequests,
+        submit: _repository.submitVerification,
+        whyGetVerified:
+            'Verified workers appear higher in smart matching and help '
+            'households trust your profile faster.',
         onSubmitted: _refreshAll,
+        onCancel: () => _select(_WorkerPage.dashboard),
       ),
     };
+  }
+
+  /// A tapped notification opens its page freshly loaded, as on the web.
+  void _openFromNotification(_WorkerPage page) {
+    setState(() {
+      _pageRefresh[page] = (_pageRefresh[page] ?? 0) + 1;
+      _page = page;
+      _visitedPages.add(page);
+    });
+  }
+
+  /// After a hire request is answered the web moves on to My Applications;
+  /// every page built from the applications reloads.
+  void _afterHireDecision() {
+    setState(() {
+      for (final page in [
+        _WorkerPage.dashboard,
+        _WorkerPage.jobs,
+        _WorkerPage.applications,
+        _WorkerPage.myJobs,
+        _WorkerPage.notifications,
+      ]) {
+        _pageRefresh[page] = (_pageRefresh[page] ?? 0) + 1;
+      }
+      _page = _WorkerPage.applications;
+      _visitedPages.add(_WorkerPage.applications);
+      _unreadCount = _loadUnreadCount();
+    });
   }
 
   /// [backLabel] names the list Back returns to, and [refreshPage] is the
@@ -4801,984 +4802,6 @@ String _workerApplicationScheduleType(WorkerApplication item) {
   final schedule = item.jobSchedule.trim();
   if (schedule.isEmpty || DateTime.tryParse(schedule) != null) return '';
   return schedule;
-}
-
-class _WorkerNotifications extends StatefulWidget {
-  const _WorkerNotifications({
-    super.key,
-    required this.repository,
-    required this.onOpenJob,
-    required this.onOpenReviews,
-    required this.onOpenMyJobs,
-    required this.onOpenMyReports,
-    required this.onToolbarChanged,
-    required this.onNotificationsChanged,
-  });
-
-  final WorkerRepository repository;
-  final ValueChanged<int> onOpenJob;
-
-  /// Where a review notice leads: the reviews page, not the job.
-  final VoidCallback onOpenReviews;
-
-  /// "Job marked done": the household is rated from My Jobs.
-  final VoidCallback onOpenMyJobs;
-
-  /// A complaint update: My Complaints shows its status and resolution.
-  final VoidCallback onOpenMyReports;
-  final VoidCallback onToolbarChanged;
-  final VoidCallback onNotificationsChanged;
-
-  @override
-  State<_WorkerNotifications> createState() => _WorkerNotificationsState();
-}
-
-class _WorkerNotificationsState extends State<_WorkerNotifications> {
-  late Future<List<WorkerNotification>> _future = widget.repository
-      .getNotifications();
-  DateTime? _selectedDate;
-  bool _markingAllRead = false;
-
-  bool get hasDateFilter => _selectedDate != null;
-
-  Future<void> chooseDate() => _chooseDate();
-
-  void clearDateFilter() {
-    if (_selectedDate == null) return;
-    setState(() => _selectedDate = null);
-    widget.onToolbarChanged();
-  }
-
-  Future<void> markAllRead() async {
-    if (_markingAllRead) return;
-    await _markAllRead(await _future);
-  }
-
-  void _reload() {
-    setState(() {
-      _future = widget.repository.getNotifications();
-    });
-    widget.onNotificationsChanged();
-  }
-
-  Future<void> _viewDetails(WorkerNotification item) async {
-    if (!item.isRead) {
-      // A network failure here must not block opening the notification --
-      // it used to throw and silently stop the whole handler, so the
-      // hire-request dialog (below) never opened (F-17).
-      try {
-        await widget.repository.markNotificationRead(item.id);
-      } catch (_) {
-        // Still show the notification; it just stays marked unread.
-      }
-    }
-    if (!mounted) return;
-    if (item.requiresAction &&
-        item.actionType == 'hire_request' &&
-        item.applicationId != null) {
-      await _showHireRequestDecision(item);
-      _reload();
-      return;
-    }
-    if (item.type == 'review') {
-      widget.onOpenReviews();
-      _reload();
-      return;
-    }
-    if (item.type == 'completion' && item.actionType == 'review') {
-      widget.onOpenMyJobs();
-      _reload();
-      return;
-    }
-    // A complaint update opened a bare dialog without the resolution
-    // (mobile worker audit, 2026-11-23).
-    if (item.actionType == 'complaint') {
-      widget.onOpenMyReports();
-      _reload();
-      return;
-    }
-    final jobId = item.targetJobId;
-    if (jobId != null) {
-      widget.onOpenJob(jobId);
-    } else {
-      await _showDetails(item);
-    }
-    _reload();
-  }
-
-  Future<void> _showHireRequestDecision(WorkerNotification item) async {
-    WorkerJob? job;
-    final jobId = item.targetJobId;
-    if (jobId != null) {
-      try {
-        job = await widget.repository.getJob(jobId);
-      } catch (_) {
-        job = null;
-      }
-    }
-    if (!mounted) return;
-    final decision = await showDialog<String>(
-      context: context,
-      builder: (context) => Dialog(
-        insetPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 24),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 620, maxHeight: 720),
-          child: Column(
-            children: [
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.fromLTRB(20, 18, 20, 16),
-                decoration: const BoxDecoration(
-                  color: GawaGoColors.cardGreen,
-                  borderRadius: BorderRadius.vertical(top: Radius.circular(14)),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text(
-                      'HIRE REQUEST',
-                      style: TextStyle(
-                        color: GawaGoColors.primary,
-                        fontSize: 13,
-                        fontWeight: FontWeight.w900,
-                        letterSpacing: 0,
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    // Light on the dark green header: the title was ink on
-                    // cardGreen and all but invisible (mobile worker audit,
-                    // 2026-11-23).
-                    Text(
-                      job?.title ?? item.title,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontFamily: GawaGoColors.fontHeading,
-                        color: GawaGoColors.cream,
-                        fontSize: 24,
-                        fontWeight: FontWeight.w700,
-                        height: 1.05,
-                        letterSpacing: 0,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      item.message.isEmpty
-                          ? 'A household wants to hire you for this job.'
-                          : item.message,
-                      style: const TextStyle(
-                        color: GawaGoColors.mutedText,
-                        height: 1.3,
-                        letterSpacing: 0,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              Expanded(
-                child: SingleChildScrollView(
-                  padding: const EdgeInsets.all(16),
-                  child: job == null
-                      ? const Text(
-                          'Job details are not available yet. You can still respond from this request.',
-                          style: TextStyle(color: GawaGoColors.textMuted),
-                        )
-                      : Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            // Two even columns when there is room, one when
-                            // not: fixed 260 px boxes left a ragged column
-                            // on a phone. The dates were missing, so a
-                            // worker accepted without knowing when (mobile
-                            // worker audit, 2026-11-23).
-                            LayoutBuilder(
-                              builder: (context, constraints) {
-                                // Shown only once the job loaded.
-                                final shown = job!;
-                                final width = constraints.maxWidth >= 480
-                                    ? (constraints.maxWidth - 10) / 2
-                                    : constraints.maxWidth;
-                                // Each fact keeps its own 8 px bottom
-                                // margin, like the ones below.
-                                return Wrap(
-                                  spacing: 10,
-                                  children: [
-                                    for (final fact in [
-                                      (
-                                        'Household',
-                                        shown.householdName.isEmpty
-                                            ? shown.householdUsername
-                                            : shown.householdName,
-                                      ),
-                                      (
-                                        'When',
-                                        formatJobPeriod(
-                                          shown.jobStartDate,
-                                          shown.jobEndDate,
-                                        ),
-                                      ),
-                                      (
-                                        'Rate',
-                                        formatJobRate(
-                                          shown.serviceRate,
-                                          shown.rateTypeLabel,
-                                        ),
-                                      ),
-                                      (
-                                        'Schedule',
-                                        _scheduleLabel(
-                                          shown.scheduleType.isNotEmpty
-                                              ? shown.scheduleType
-                                              : shown.schedule,
-                                        ),
-                                      ),
-                                      ('Distance', _jobDistanceText(shown)),
-                                    ])
-                                      SizedBox(
-                                        width: width,
-                                        child: _HireRequestFact(
-                                          label: fact.$1,
-                                          value: fact.$2,
-                                        ),
-                                      ),
-                                  ],
-                                );
-                              },
-                            ),
-                            const SizedBox(height: 10),
-                            _HireRequestFact(
-                              label: 'Job background',
-                              value: job.description.isEmpty
-                                  ? 'No description provided.'
-                                  : job.description,
-                              multiline: true,
-                            ),
-                            _HireRequestFact(
-                              label: 'Location',
-                              value: job.locationLabel.isEmpty
-                                  ? 'Not set'
-                                  : job.locationLabel,
-                              multiline: true,
-                            ),
-                            if (job.images.isNotEmpty) ...[
-                              const SizedBox(height: 6),
-                              const Text(
-                                'Reference images',
-                                style: TextStyle(
-                                  color: GawaGoColors.ink,
-                                  fontWeight: FontWeight.w900,
-                                  letterSpacing: 0,
-                                ),
-                              ),
-                              const SizedBox(height: 8),
-                              JobImageGallery(images: job.images),
-                            ],
-                            const SizedBox(height: 16),
-                            const Text(
-                              'Household reviews',
-                              style: TextStyle(
-                                fontFamily: GawaGoColors.fontHeading,
-                                color: GawaGoColors.ink,
-                                fontSize: 17,
-                                fontWeight: FontWeight.w700,
-                                letterSpacing: 0,
-                              ),
-                            ),
-                            const SizedBox(height: 8),
-                            FutureBuilder<List<GawaGoReview>>(
-                              future: widget.repository.getHouseholdReviews(
-                                job.householdUsername,
-                              ),
-                              builder: (context, reviews) {
-                                final items =
-                                    reviews.data ?? const <GawaGoReview>[];
-                                if (reviews.connectionState ==
-                                        ConnectionState.waiting &&
-                                    !reviews.hasData) {
-                                  return const Padding(
-                                    padding: EdgeInsets.symmetric(vertical: 10),
-                                    child: LinearProgressIndicator(),
-                                  );
-                                }
-                                if (items.isEmpty) {
-                                  return const _HireRequestReviewBox(
-                                    text:
-                                        'No worker feedback for this household yet.',
-                                  );
-                                }
-                                return Column(
-                                  children: items.take(3).map((review) {
-                                    final rating = review.rating == null
-                                        ? 'Feedback'
-                                        : '${review.rating!.toStringAsFixed(1)} / 5';
-                                    return _HireRequestReviewBox(
-                                      text:
-                                          '$rating - ${review.feedback.isEmpty ? 'No written feedback.' : review.feedback}',
-                                    );
-                                  }).toList(),
-                                );
-                              },
-                            ),
-                          ],
-                        ),
-                ),
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    if (jobId != null)
-                      OutlinedButton.icon(
-                        onPressed: () => Navigator.pop(context, 'details'),
-                        icon: const Icon(Icons.open_in_new),
-                        label: const Text('Open full job details'),
-                      ),
-                    const SizedBox(height: 8),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: OutlinedButton(
-                            onPressed: () => Navigator.pop(context, 'reject'),
-                            child: const Text('Reject'),
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: FilledButton(
-                            onPressed: () => Navigator.pop(context, 'accept'),
-                            child: const Text('Accept'),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-    if (decision == null || item.applicationId == null) return;
-    if (decision == 'details') {
-      if (jobId != null) widget.onOpenJob(jobId);
-      return;
-    }
-    try {
-      await widget.repository.decideHireRequest(item.applicationId!, decision);
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              decision == 'accept'
-                  ? 'Hire request accepted.'
-                  : 'Hire request rejected.',
-            ),
-          ),
-        );
-      }
-    } catch (error) {
-      if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(friendlyApiError(error))));
-      }
-    }
-  }
-
-  Future<void> _showDetails(WorkerNotification item) {
-    return showDialog<void>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(item.title),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(item.message),
-            const SizedBox(height: 12),
-            // No sender handle or internal application number: an admin's
-            // username showed on certificate decisions (mobile worker audit,
-            // 2026-11-23).
-            Text(item.displayDate),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Close'),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Future<void> _delete(WorkerNotification item) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Delete notification?'),
-        content: const Text('This notification will be permanently removed.'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('Delete'),
-          ),
-        ],
-      ),
-    );
-    if (confirmed != true) return;
-    try {
-      await widget.repository.deleteNotification(item.id);
-    } catch (_) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text(
-              "Couldn't delete that notification. Please try again.",
-            ),
-          ),
-        );
-      }
-      return;
-    }
-    _reload();
-  }
-
-  Future<void> _chooseDate() async {
-    final selected = await showDatePicker(
-      context: context,
-      initialDate: _selectedDate ?? DateTime.now(),
-      firstDate: DateTime(2020),
-      lastDate: DateTime.now().add(const Duration(days: 365)),
-    );
-    if (selected != null && mounted) {
-      setState(() => _selectedDate = selected);
-      widget.onToolbarChanged();
-    }
-  }
-
-  Future<void> _markAllRead(List<WorkerNotification> notifications) async {
-    final unread = notifications.where((item) => !item.isRead).toList();
-    if (unread.isEmpty) return;
-    setState(() => _markingAllRead = true);
-    try {
-      await widget.repository.markAllNotificationsRead();
-      _reload();
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('All notifications marked as read.')),
-        );
-      }
-    } catch (error) {
-      if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(friendlyApiError(error))));
-      }
-    } finally {
-      if (mounted) setState(() => _markingAllRead = false);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return FutureBuilder<List<WorkerNotification>>(
-      future: _future,
-      builder: (context, snapshot) {
-        if (snapshot.hasError) {
-          return AppErrorState(error: snapshot.error, onRetry: _reload);
-        }
-        if (!snapshot.hasData) return const AppLoadingState();
-        final notifications = snapshot.data!;
-        final visible = _selectedDate == null
-            ? notifications
-            : notifications.where((item) {
-                final date = item.createdDate;
-                return date != null &&
-                    date.year == _selectedDate!.year &&
-                    date.month == _selectedDate!.month &&
-                    date.day == _selectedDate!.day;
-              }).toList();
-        final selectedDateLabel = _selectedDate == null
-            ? null
-            : 'Filtered: ${_selectedDate!.month}/${_selectedDate!.day}/${_selectedDate!.year}';
-        return ListView(
-          padding: const EdgeInsets.all(12),
-          children: [
-            NotificationControlsCard(
-              selectedDateLabel: selectedDateLabel,
-              markingAllRead: _markingAllRead,
-              onChooseDate: _chooseDate,
-              onClearDate: clearDateFilter,
-              onMarkAllRead: markAllRead,
-            ),
-            if (notifications.isEmpty)
-              const AppEmptyState(message: 'No notifications.')
-            else if (visible.isEmpty)
-              const AppEmptyState(
-                message: 'No notifications found for the selected date.',
-              ),
-            // Under "Today", "Yesterday" and "Earlier", like the website.
-            for (final (index, item) in visible.indexed) ...[
-              if (index == 0 ||
-                  notificationDayGroup(item.createdDate) !=
-                      notificationDayGroup(visible[index - 1].createdDate))
-                NotificationDayHeading(
-                  label: notificationDayGroup(item.createdDate),
-                ),
-              StatusCard(
-                // The card opens it; only the menu did before.
-                onTap: () => _viewDetails(item),
-                icon: item.requiresAction
-                    ? Icons.notification_important_outlined
-                    : Icons.notifications_none,
-                title: item.title,
-                status: item.requiresAction ? 'Action Required' : null,
-                subtitle:
-                    '${item.message}\n${notificationListTime(item.createdDate, fallback: item.displayDate)}',
-                emphasized: !item.isRead,
-                trailing: NotificationActionMenu(
-                  showMarkRead: !item.isRead,
-                  onSelected: (action) async {
-                    if (action == 'details') {
-                      await _viewDetails(item);
-                    } else if (action == 'read') {
-                      try {
-                        await widget.repository.markNotificationRead(item.id);
-                      } catch (_) {
-                        return;
-                      }
-                      _reload();
-                    } else {
-                      await _delete(item);
-                    }
-                  },
-                ),
-              ),
-            ],
-          ],
-        );
-      },
-    );
-  }
-}
-
-class _WorkerVerification extends StatefulWidget {
-  const _WorkerVerification({
-    required this.repository,
-    required this.onSubmitted,
-  });
-
-  final WorkerRepository repository;
-  final VoidCallback onSubmitted;
-
-  @override
-  State<_WorkerVerification> createState() => _WorkerVerificationState();
-}
-
-class _WorkerVerificationState extends State<_WorkerVerification> {
-  late Future<List<VerificationRequest>> _future = widget.repository
-      .getVerificationRequests();
-  String? _primary;
-  String? _secondary;
-  String? _idType;
-  final _idOtherName = TextEditingController();
-  final _idNumber = TextEditingController();
-  final _notes = TextEditingController();
-  bool _submitting = false;
-
-  Future<String?> _pick() async {
-    const group = XTypeGroup(
-      label: 'Verification documents',
-      extensions: ['jpg', 'jpeg', 'png', 'webp', 'heic', 'heif', 'pdf'],
-    );
-    final file = await openFile(acceptedTypeGroups: [group]);
-    return file?.path;
-  }
-
-  Future<void> _submit() async {
-    if (_submitting) return;
-    if (_primary == null || _secondary == null) {
-      _message('Choose both required verification documents.');
-      return;
-    }
-    if (_idType == null) {
-      _message('Choose which government ID you are uploading.');
-      return;
-    }
-    if (_idType == 'other' && _idOtherName.text.trim().isEmpty) {
-      _message('Name the government ID you are uploading.');
-      return;
-    }
-    // Same bounds as the backend: 4 to 30 letters and digits once dashes
-    // and spaces are dropped.
-    final idNumberLength = _idNumber.text
-        .replaceAll(RegExp(r'[^0-9A-Za-z]'), '')
-        .length;
-    if (idNumberLength < 4 || idNumberLength > 30) {
-      _message('Enter the ID number exactly as it is printed on your ID.');
-      return;
-    }
-    setState(() => _submitting = true);
-    try {
-      final rejectedNote = await widget.repository.submitVerification(
-        primaryPath: _primary!,
-        secondaryPath: _secondary!,
-        primaryIdType: _idType!,
-        primaryIdNumber: _idNumber.text.trim(),
-        primaryIdOtherName: _idOtherName.text.trim(),
-        notes: _notes.text.trim(),
-      );
-      widget.onSubmitted();
-      setState(() {
-        _future = widget.repository.getVerificationRequests();
-      });
-      if (mounted) {
-        _message(rejectedNote ?? 'Verification submitted for admin review.');
-      }
-    } catch (error) {
-      if (mounted) _message(friendlyApiError(error));
-    } finally {
-      if (mounted) setState(() => _submitting = false);
-    }
-  }
-
-  void _message(String value) {
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(value)));
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return FutureBuilder<List<VerificationRequest>>(
-      future: _future,
-      builder: (context, snapshot) {
-        if (snapshot.hasError) {
-          return AppErrorState(
-            error: snapshot.error,
-            onRetry: () {
-              setState(() {
-                _future = widget.repository.getVerificationRequests();
-              });
-            },
-          );
-        }
-        if (!snapshot.hasData) return const AppLoadingState();
-        final latest = snapshot.data!.isEmpty ? null : snapshot.data!.first;
-        final locked = latest != null && latest.status != 'rejected';
-        final normalizedStatus = latest?.status.trim().toLowerCase() ?? '';
-        final verified =
-            normalizedStatus == 'verified' || normalizedStatus == 'approved';
-        return ListView(
-          padding: const EdgeInsets.fromLTRB(12, 12, 12, 24),
-          children: [
-            if (latest != null)
-              _Panel(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Align(
-                      alignment: Alignment.centerLeft,
-                      child: StatusBadge(
-                        status: latest.status,
-                        prefix: 'Status',
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      'Submitted: ${formatLocalDateTime(latest.submittedAt)}',
-                    ),
-                    Text('Primary ID: ${latest.primaryName}'),
-                    Text('Supporting document: ${latest.secondaryName}'),
-                    if (latest.reviewNote.isNotEmpty)
-                      Text('Admin note: ${latest.reviewNote}'),
-                  ],
-                ),
-              ),
-            if (locked)
-              Padding(
-                padding: const EdgeInsets.only(top: 18),
-                child: StatusCard(
-                  icon: verified
-                      ? Icons.verified_outlined
-                      : Icons.pending_actions_outlined,
-                  title: verified
-                      ? "You're verified"
-                      : 'Verification is under review',
-                  subtitle: verified
-                      ? "${latest.approvedOnSentence}Your documents were approved. There's nothing else you need to do."
-                      : 'Your submission is locked while the admin reviews your documents.',
-                  status: latest.status,
-                ),
-              )
-            else ...[
-              if (latest != null) ...[
-                RejectedSubmissionNote(reason: latest.reviewNote),
-                const SizedBox(height: 12),
-              ],
-              const _WorkerVerificationIntro(),
-              const SizedBox(height: 12),
-              DropdownButtonFormField<String>(
-                initialValue: _idType,
-                isExpanded: true,
-                decoration: const InputDecoration(
-                  labelText: 'Which government ID are you uploading?',
-                ),
-                items: [
-                  for (final option in gawagoGovernmentIdTypes)
-                    DropdownMenuItem(
-                      value: option.value,
-                      child: Text(option.label),
-                    ),
-                ],
-                onChanged: (value) => setState(() => _idType = value),
-              ),
-              if (_idType == 'other') ...[
-                const SizedBox(height: 12),
-                TextField(
-                  controller: _idOtherName,
-                  maxLength: 255,
-                  decoration: const InputDecoration(
-                    labelText: 'Name the ID',
-                    hintText: 'e.g. PRC Professional ID',
-                  ),
-                ),
-              ],
-              const SizedBox(height: 12),
-              TextField(
-                key: const Key('verification-id-number'),
-                controller: _idNumber,
-                maxLength: 64,
-                autocorrect: false,
-                textCapitalization: TextCapitalization.characters,
-                decoration: const InputDecoration(
-                  labelText: 'ID number',
-                  hintText: 'e.g. N01-23-456789',
-                  helperText:
-                      'Type it exactly as printed on the ID. Only admins see it.',
-                ),
-              ),
-              const SizedBox(height: 12),
-              _WorkerVerificationPicker(
-                title: 'Primary ID document',
-                subtitle: 'A clear photo or scan of the ID you chose above.',
-                path: _primary,
-                icon: Icons.badge_outlined,
-                onPick: () async {
-                  final path = await _pick();
-                  if (path != null) setState(() => _primary = path);
-                },
-              ),
-              const SizedBox(height: 12),
-              _WorkerVerificationPicker(
-                title: 'Supporting document',
-                subtitle: 'Proof of work, address, or another supporting file.',
-                path: _secondary,
-                icon: Icons.description_outlined,
-                onPick: () async {
-                  final path = await _pick();
-                  if (path != null) setState(() => _secondary = path);
-                },
-              ),
-              const SizedBox(height: 16),
-              TextField(
-                controller: _notes,
-                maxLines: 3,
-                decoration: const InputDecoration(
-                  labelText: 'Notes (optional)',
-                ),
-              ),
-              const SizedBox(height: 16),
-              SizedBox(
-                width: double.infinity,
-                child: FilledButton.icon(
-                  onPressed: _submitting ? null : _submit,
-                  icon: const Icon(Icons.upload_file_outlined),
-                  label: Text(
-                    _submitting ? 'Submitting...' : 'Submit Documents',
-                  ),
-                ),
-              ),
-            ],
-          ],
-        );
-      },
-    );
-  }
-}
-
-class _WorkerVerificationIntro extends StatelessWidget {
-  const _WorkerVerificationIntro();
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: GawaGoColors.primary.withValues(alpha: 0.10),
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: GawaGoColors.primary.withValues(alpha: 0.45)),
-      ),
-      child: const Text(
-        'Submit clear documents to receive a verification badge and higher priority in smart matching.',
-        style: TextStyle(color: GawaGoColors.ink, height: 1.4),
-      ),
-    );
-  }
-}
-
-class _WorkerVerificationPicker extends StatelessWidget {
-  const _WorkerVerificationPicker({
-    required this.title,
-    required this.subtitle,
-    required this.path,
-    required this.icon,
-    required this.onPick,
-  });
-
-  final String title;
-  final String subtitle;
-  final String? path;
-  final IconData icon;
-  final VoidCallback onPick;
-
-  @override
-  Widget build(BuildContext context) {
-    final filename = path == null
-        ? 'No file selected'
-        : path!.split(RegExp(r'[/\\]')).last;
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: GawaGoColors.surface,
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: GawaGoColors.border),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Icon(icon, color: GawaGoColors.leafDeep),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  title,
-                  style: const TextStyle(fontWeight: FontWeight.w900),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 6),
-          Text(subtitle, style: const TextStyle(color: GawaGoColors.textMuted)),
-          const SizedBox(height: 12),
-          OutlinedButton.icon(
-            onPressed: onPick,
-            icon: const Icon(Icons.attach_file),
-            label: const Text('Choose file'),
-          ),
-          const SizedBox(height: 6),
-          Text(filename, maxLines: 1, overflow: TextOverflow.ellipsis),
-        ],
-      ),
-    );
-  }
-}
-
-class _Panel extends StatelessWidget {
-  const _Panel({required this.child});
-
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) {
-    return Card(
-      child: Padding(padding: const EdgeInsets.all(16), child: child),
-    );
-  }
-}
-
-class _HireRequestFact extends StatelessWidget {
-  const _HireRequestFact({
-    required this.label,
-    required this.value,
-    this.multiline = false,
-  });
-
-  final String label;
-  final String value;
-  final bool multiline;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: double.infinity,
-      margin: const EdgeInsets.only(bottom: 8),
-      padding: const EdgeInsets.all(10),
-      decoration: BoxDecoration(
-        color: GawaGoColors.surface,
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: GawaGoColors.border),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            label,
-            style: const TextStyle(
-              color: GawaGoColors.textMuted,
-              fontSize: 12,
-              fontWeight: FontWeight.w800,
-            ),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            value.isEmpty ? 'Not available' : value,
-            maxLines: multiline ? null : 2,
-            overflow: multiline ? null : TextOverflow.ellipsis,
-            style: const TextStyle(
-              color: GawaGoColors.text,
-              fontWeight: FontWeight.w900,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _HireRequestReviewBox extends StatelessWidget {
-  const _HireRequestReviewBox({required this.text});
-
-  final String text;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: double.infinity,
-      margin: const EdgeInsets.only(bottom: 8),
-      padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
-      decoration: BoxDecoration(
-        color: GawaGoColors.surfaceMuted,
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: GawaGoColors.border),
-      ),
-      child: Text(
-        text,
-        style: const TextStyle(
-          color: GawaGoColors.textMuted,
-          height: 1.3,
-          letterSpacing: 0,
-        ),
-      ),
-    );
-  }
 }
 
 String _scheduleLabel(String value) {

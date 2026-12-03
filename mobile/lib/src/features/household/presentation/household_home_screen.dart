@@ -20,14 +20,15 @@ import '../../../shared/utils/display_formatters.dart';
 import '../../../shared/utils/signup_validation.dart';
 import '../../../shared/utils/map_tile_guard.dart';
 import '../../../shared/widgets/async_state.dart';
-import '../../../shared/widgets/authenticated_image.dart';
 import '../../../shared/widgets/authenticated_shell.dart';
 import '../../../shared/widgets/change_password_dialog.dart';
+import '../../../shared/widgets/get_verified_view.dart';
 import '../../../shared/widgets/job_schedule_box.dart';
 import '../../../shared/widgets/list_map_view_toggle.dart';
 import '../../../shared/widgets/location_route_map.dart';
 import '../../../shared/widgets/notification_badge.dart';
 import '../../../shared/widgets/my_complaints_view.dart';
+import '../../../shared/widgets/notification_pieces.dart';
 import '../../../shared/widgets/persistent_action_bar.dart';
 import '../../../shared/widgets/ai_match_breakdown.dart';
 import '../../../shared/widgets/profile_section.dart';
@@ -39,6 +40,7 @@ import '../../../shared/widgets/report_issue_dialog.dart';
 import '../../../shared/widgets/review_history.dart';
 import '../../../shared/widgets/reason_dialog.dart';
 import '../../../shared/widgets/status_card.dart';
+import '../../../shared/widgets/web_form_controls.dart';
 import '../../../shared/widgets/worker_cards.dart';
 import '../../chat/presentation/chat_dock.dart';
 import '../../worker/data/worker_models.dart' hide parseBackendDateTime;
@@ -337,8 +339,14 @@ class _HouseholdHomeScreenState extends State<HouseholdHomeScreen>
         receivedTitle: 'Feedback from Workers',
         givenTitle: 'Reviews You Gave Workers',
       ),
-      _Page.verification => _Verification(
-        repository: _repository,
+      _Page.verification => GetVerifiedView(
+        loadAccountStatus: () async =>
+            (await _repository.getProfile()).verificationStatus,
+        loadRequests: _repository.getVerificationRequests,
+        submit: _repository.submitVerification,
+        whyGetVerified:
+            'Verification helps workers trust that job postings come from a '
+            'reviewed household account.',
         onSubmitted: _changed,
         onCancel: () => _select(_Page.dashboard),
       ),
@@ -2930,25 +2938,11 @@ class _PostJobState extends State<_PostJob> {
 
 // The Post a Job form's look, measured from the website's form at phone
 // width (Bootstrap's form-control and form-select in the workspace theme).
-const _jobFormRed = Color(0xFFC44747);
+const _jobFormRed = webFormRed;
 const _jobFormErrorInk = Color(0xFFDC3545);
 
-/// Body text with the web's 1.5 line height, the leading split evenly above
-/// and below the way CSS does it.
-TextStyle _jobFormText(
-  double size, {
-  FontWeight weight = FontWeight.w400,
-  Color color = GawaGoColors.ink,
-  String family = GawaGoColors.fontBody,
-}) => TextStyle(
-  fontFamily: family,
-  fontSize: size,
-  fontWeight: weight,
-  color: color,
-  height: 1.5,
-  leadingDistribution: TextLeadingDistribution.even,
-  letterSpacing: 0,
-);
+/// Body text with the web's 1.5 line height (shared with Get Verified).
+const _jobFormText = webFormText;
 
 /// A label as the web writes it: Space Grotesk, a red asterisk while a
 /// required field is still empty, or a grey "Optional".
@@ -3100,130 +3094,11 @@ class _JobFieldRow extends StatelessWidget {
   }
 }
 
-/// The web's input box: 38 px, beige fill, 10 px corners; red with a soft
-/// ring when invalid.
+/// The web's input box (shared with Get Verified).
+typedef _JobTextBox = WebTextBox;
 
-class _JobTextBox extends StatelessWidget {
-  const _JobTextBox({
-    required this.controller,
-    this.hint,
-    this.keyboardType,
-    this.lines = 1,
-    this.maxLength,
-    this.invalid = false,
-  });
-
-  final TextEditingController controller;
-  final String? hint;
-  final TextInputType? keyboardType;
-  final int lines;
-  final int? maxLength;
-  final bool invalid;
-
-  @override
-  Widget build(BuildContext context) {
-    // The box draws the fill, border and ring; the field inside is bare, so
-    // its lines are the web's 24 px (16 px text at 1.5) and one line makes
-    // the box 38 px, three make it 86 px.
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-      decoration: BoxDecoration(
-        color: GawaGoColors.input,
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(
-          color: invalid ? _jobFormRed : GawaGoColors.inputBorder,
-        ),
-        boxShadow: invalid
-            ? const [BoxShadow(color: Color(0x38C44747), spreadRadius: 2.88)]
-            : null,
-      ),
-      child: TextField(
-        controller: controller,
-        keyboardType: keyboardType,
-        minLines: lines,
-        maxLines: lines,
-        maxLength: maxLength,
-        style: _jobFormText(16),
-        strutStyle: const StrutStyle(
-          fontFamily: GawaGoColors.fontBody,
-          fontSize: 16,
-          height: 1.5,
-          leadingDistribution: TextLeadingDistribution.even,
-          forceStrutHeight: true,
-        ),
-        // Every border, fill and padding off, or the app theme's input
-        // style draws a second box inside this one.
-        decoration: InputDecoration(
-          isCollapsed: true,
-          filled: false,
-          contentPadding: EdgeInsets.zero,
-          border: InputBorder.none,
-          enabledBorder: InputBorder.none,
-          focusedBorder: InputBorder.none,
-          disabledBorder: InputBorder.none,
-          errorBorder: InputBorder.none,
-          focusedErrorBorder: InputBorder.none,
-          counterText: '',
-          hintText: hint,
-          hintStyle: _jobFormText(16, color: GawaGoColors.textFaint),
-        ),
-      ),
-    );
-  }
-}
-
-/// The web's select box. It keeps a small arrow, which the website's
-/// theme dropped, so it still reads as a list on a phone.
-class _JobSelectBox extends StatelessWidget {
-  const _JobSelectBox({
-    required this.value,
-    required this.items,
-    required this.onChanged,
-    this.hint,
-    this.invalid = false,
-  });
-
-  final String? value;
-  final List<String> items;
-  final ValueChanged<String?> onChanged;
-  final String? hint;
-  final bool invalid;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      height: 38,
-      padding: const EdgeInsets.only(left: 13, right: 6),
-      decoration: BoxDecoration(
-        color: GawaGoColors.input,
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(
-          color: invalid ? _jobFormRed : GawaGoColors.inputBorder,
-        ),
-        boxShadow: invalid
-            ? const [BoxShadow(color: Color(0x38C44747), spreadRadius: 2.88)]
-            : null,
-      ),
-      child: DropdownButtonHideUnderline(
-        child: DropdownButton<String>(
-          value: value,
-          isExpanded: true,
-          isDense: true,
-          menuMaxHeight: 360,
-          borderRadius: BorderRadius.circular(10),
-          dropdownColor: GawaGoColors.surface,
-          icon: const Icon(Icons.arrow_drop_down, color: GawaGoColors.inkMuted),
-          style: _jobFormText(16),
-          hint: hint == null ? null : Text(hint!, style: _jobFormText(16)),
-          items: items
-              .map((item) => DropdownMenuItem(value: item, child: Text(item)))
-              .toList(),
-          onChanged: onChanged,
-        ),
-      ),
-    );
-  }
-}
+/// The web's select box (shared with Get Verified).
+typedef _JobSelectBox = WebSelectBox;
 
 /// The web's date input: the date (or mm/dd/yyyy) with a calendar icon.
 class _JobDateBox extends StatelessWidget {
@@ -3283,47 +3158,8 @@ class _JobDateBox extends StatelessWidget {
   }
 }
 
-/// A web Bootstrap button: leaf green when [filled], otherwise outlined in
-/// the theme's line colour; faded to 65% when disabled, as Bootstrap does.
-ButtonStyle _jobButtonStyle({
-  required bool filled,
-  required EdgeInsets padding,
-  required Size minimumSize,
-  required double fontSize,
-}) {
-  final foreground = filled ? GawaGoColors.onPrimary : GawaGoColors.ink;
-  return ButtonStyle(
-    backgroundColor: WidgetStateProperty.resolveWith(
-      (states) => !filled
-          ? Colors.transparent
-          : states.contains(WidgetState.disabled)
-          ? GawaGoColors.primary.withValues(alpha: 0.65)
-          : GawaGoColors.primary,
-    ),
-    foregroundColor: WidgetStateProperty.resolveWith(
-      (states) => states.contains(WidgetState.disabled)
-          ? foreground.withValues(alpha: 0.65)
-          : foreground,
-    ),
-    overlayColor: WidgetStatePropertyAll(foreground.withValues(alpha: 0.08)),
-    side: WidgetStatePropertyAll(
-      BorderSide(
-        color: filled ? GawaGoColors.primary : GawaGoColors.lineStrong,
-      ),
-    ),
-    padding: WidgetStatePropertyAll(padding),
-    minimumSize: WidgetStatePropertyAll(minimumSize),
-    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-    visualDensity: VisualDensity.standard,
-    elevation: const WidgetStatePropertyAll(0),
-    shape: WidgetStatePropertyAll(
-      RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-    ),
-    textStyle: WidgetStatePropertyAll(
-      _jobFormText(fontSize, weight: FontWeight.w700),
-    ),
-  );
-}
+/// A web Bootstrap button (shared with Get Verified).
+const _jobButtonStyle = webButtonStyle;
 
 /// The web's small buttons under the map and in the image box: 31 px tall,
 /// 14 px bold text.
@@ -8179,857 +8015,6 @@ Future<bool> _rateJobWorker(
   return true;
 }
 
-class _Verification extends StatefulWidget {
-  const _Verification({
-    required this.repository,
-    required this.onSubmitted,
-    required this.onCancel,
-  });
-
-  final HouseholdRepository repository;
-  final VoidCallback onSubmitted;
-
-  /// The form's Cancel: back to the Dashboard, as on the web.
-  final VoidCallback onCancel;
-
-  @override
-  State<_Verification> createState() => _VerificationState();
-}
-
-typedef _VerificationData = (HouseholdProfile, List<VerificationRequest>);
-
-/// Get Verified, as the website shows it at phone width: "You're verified"
-/// with the sent documents, "Verification Under Review" while an admin
-/// looks, or the form to send documents (with the reason if the last ones
-/// were rejected).
-class _VerificationState extends State<_Verification> {
-  String? _primary;
-  String? _secondary;
-  String? _idType;
-  final _idOtherName = TextEditingController();
-  final _idNumber = TextEditingController();
-  final _notes = TextEditingController();
-  bool _submitting = false;
-  late Future<_VerificationData> _future = _load();
-
-  Future<_VerificationData> _load() async {
-    final values = await Future.wait([
-      widget.repository.getProfile(),
-      widget.repository.getVerificationRequests(),
-    ]);
-    return (
-      values[0] as HouseholdProfile,
-      values[1] as List<VerificationRequest>,
-    );
-  }
-
-  @override
-  void dispose() {
-    _idOtherName.dispose();
-    _idNumber.dispose();
-    _notes.dispose();
-    super.dispose();
-  }
-
-  Future<String?> _pick() async {
-    const group = XTypeGroup(
-      label: 'Verification documents',
-      extensions: ['jpg', 'jpeg', 'png', 'webp', 'heic', 'heif', 'pdf'],
-    );
-    return (await openFile(acceptedTypeGroups: [group]))?.path;
-  }
-
-  void _say(String message) {
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text(message)));
-  }
-
-  Future<void> _submit() async {
-    if (_submitting) return;
-    if (_idType == null) {
-      _say('Choose which government ID you are uploading.');
-      return;
-    }
-    if (_idType == 'other' && _idOtherName.text.trim().isEmpty) {
-      _say('Name the government ID you are uploading.');
-      return;
-    }
-    // Same bounds as the backend: 4 to 30 letters and digits once dashes
-    // and spaces are dropped.
-    final idNumberLength = _idNumber.text
-        .replaceAll(RegExp(r'[^0-9A-Za-z]'), '')
-        .length;
-    if (idNumberLength < 4 || idNumberLength > 30) {
-      _say('Enter the ID number exactly as it is printed on your ID.');
-      return;
-    }
-    if (_primary == null || _secondary == null) {
-      _say('Choose both required documents.');
-      return;
-    }
-    setState(() => _submitting = true);
-    try {
-      final rejectedNote = await widget.repository.submitVerification(
-        primaryPath: _primary!,
-        secondaryPath: _secondary!,
-        primaryIdType: _idType!,
-        primaryIdNumber: _idNumber.text.trim(),
-        primaryIdOtherName: _idOtherName.text.trim(),
-        notes: _notes.text.trim(),
-      );
-      widget.onSubmitted();
-      if (!mounted) return;
-      setState(() => _future = _load());
-      _say(rejectedNote ?? 'Verification submitted for review.');
-    } catch (error) {
-      if (mounted) _say(friendlyApiError(error));
-    } finally {
-      if (mounted) setState(() => _submitting = false);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return FutureBuilder<_VerificationData>(
-      future: _future,
-      builder: (context, snapshot) {
-        if (snapshot.hasError) {
-          return AppErrorState(
-            error: snapshot.error,
-            onRetry: () => setState(() => _future = _load()),
-          );
-        }
-        if (!snapshot.hasData) return const AppLoadingState();
-        final (profile, requests) = snapshot.data!;
-        final latest = requests.isEmpty ? null : requests.first;
-        final latestStatus = latest?.status.trim().toLowerCase() ?? '';
-        // The account's own status decides, as on the web: an account
-        // verified with no request on file was shown the upload form.
-        final verified =
-            profile.verificationStatus.trim().toLowerCase() == 'verified' ||
-            latestStatus == 'approved' ||
-            latestStatus == 'verified';
-        final pending = !verified && latestStatus == 'pending';
-        return ListView(
-          padding: const EdgeInsets.fromLTRB(12, 32, 12, 96),
-          // The web's 12 px page padding plus the card's 20 px margin.
-          children: [
-            if (verified)
-              _approvedCard(latest)
-            else if (pending)
-              _pendingCard(latest!)
-            else
-              _formCard(latestStatus == 'rejected' ? latest : null),
-          ],
-        );
-      },
-    );
-  }
-
-  Widget _approvedCard(VerificationRequest? latest) {
-    final approvedOn = latest?.approvedOnSentence.trim() ?? '';
-    // "Approved on Oct 20, 2026." -> "Oct 20, 2026"
-    final approvedDate = approvedOn.isEmpty
-        ? ''
-        : approvedOn.replaceFirst('Approved on ', '').replaceAll('.', '');
-    final note = latest?.reviewNote.trim() ?? '';
-    return _VerificationCard(
-      title: 'Verification',
-      child: Padding(
-        padding: const EdgeInsets.all(25.6),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            _VerificationBox(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const _VerificationHeading("You're verified"),
-                  const SizedBox(height: 5.6),
-                  Text(
-                    '${approvedOn.isEmpty ? '' : '$approvedOn '}'
-                    "Your documents were approved. There's nothing else you "
-                    'need to do.',
-                    style: _verificationValueStyle,
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 20),
-            _VerificationDocumentBox(
-              label: 'Primary ID',
-              value: latest?.primaryName.trim().isNotEmpty ?? false
-                  ? latest!.primaryName
-                  : 'Primary ID',
-              buttonLabel: 'Primary ID',
-              url: latest?.primaryUrl ?? '',
-              fileType: latest?.primaryFileType ?? '',
-            ),
-            const SizedBox(height: 20),
-            _VerificationDocumentBox(
-              label: 'Supporting Document',
-              value: latest?.secondaryName.trim().isNotEmpty ?? false
-                  ? latest!.secondaryName
-                  : 'Supporting document',
-              buttonLabel: 'Supporting Document',
-              url: latest?.secondaryUrl ?? '',
-              fileType: latest?.secondaryFileType ?? '',
-            ),
-            const SizedBox(height: 20),
-            _VerificationBox(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const _VerificationLabel('Admin Note'),
-                  const SizedBox(height: 4),
-                  Text(
-                    note.isNotEmpty
-                        ? note
-                        : (approvedDate.isEmpty
-                              ? 'Approved by the admin team.'
-                              : 'Approved by the admin team on '
-                                    '$approvedDate.'),
-                    style: _verificationValueStyle,
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _pendingCard(VerificationRequest latest) {
-    final submitted = _longDateTime(latest.submittedAt);
-    return _VerificationCard(
-      title: 'Verification Under Review',
-      child: Padding(
-        padding: const EdgeInsets.all(25.6),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            _VerificationBox(
-              pending: true,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12.8,
-                      vertical: 6.72,
-                    ),
-                    decoration: BoxDecoration(
-                      gradient: const LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                        colors: [Color(0xFFFFF7DF), Color(0xFFFFE8A8)],
-                      ),
-                      borderRadius: BorderRadius.circular(999),
-                      border: Border.all(color: const Color(0xFFF6D36B)),
-                    ),
-                    child: const Text(
-                      'Under Review',
-                      style: TextStyle(
-                        fontSize: 12.48,
-                        height: 1.5,
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: 0.25,
-                        color: Color(0xFF8A5C00),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 13.6),
-                  const _VerificationHeading(
-                    'Your documents have been submitted',
-                  ),
-                  const SizedBox(height: 5.6),
-                  const Text(
-                    'The verification form is locked while an admin reviews '
-                    'your documents. You will receive a notification after a '
-                    'decision is made.',
-                    style: _verificationValueStyle,
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 20),
-            _VerificationDocumentBox(
-              label: 'Primary ID',
-              value: latest.primaryName.trim().isEmpty
-                  ? 'Primary ID submitted'
-                  : latest.primaryName,
-            ),
-            const SizedBox(height: 20),
-            _VerificationDocumentBox(
-              label: 'Supporting Document',
-              value: latest.secondaryName.trim().isEmpty
-                  ? 'Supporting document submitted'
-                  : latest.secondaryName,
-            ),
-            const SizedBox(height: 20),
-            _VerificationBox(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const _VerificationLabel('Submission Status'),
-                  const SizedBox(height: 4),
-                  Text(
-                    'Submitted ${submitted.isEmpty ? 'for admin review' : submitted}. '
-                    'You can submit new documents only if this request is '
-                    'rejected.',
-                    style: _verificationValueStyle,
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _formCard(VerificationRequest? rejected) {
-    final reason = rejected?.reviewNote.trim() ?? '';
-    return _VerificationCard(
-      title: 'Submit Verification Documents',
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            if (rejected != null) ...[
-              Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 10,
-                ),
-                decoration: BoxDecoration(
-                  color: const Color(0xFFFFF3DF),
-                  borderRadius: BorderRadius.circular(10),
-                  border: Border.all(color: const Color(0xFFECD2A2)),
-                ),
-                child: Text.rich(
-                  TextSpan(
-                    children: [
-                      const TextSpan(
-                        text: 'Your last submission was rejected.',
-                        style: TextStyle(fontWeight: FontWeight.w700),
-                      ),
-                      TextSpan(
-                        text:
-                            ' ${reason.isEmpty ? '' : 'Reason: “$reason” '}'
-                            'Fix this and submit again; an admin will review '
-                            'it.',
-                      ),
-                    ],
-                  ),
-                  style: const TextStyle(
-                    fontSize: 13,
-                    height: 1.5,
-                    color: Color(0xFF7A5216),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 16),
-            ],
-            _VerificationBox(
-              padding: 12,
-              child: const Text.rich(
-                TextSpan(
-                  children: [
-                    TextSpan(
-                      text: 'Why get verified?',
-                      style: TextStyle(fontWeight: FontWeight.w700),
-                    ),
-                    TextSpan(
-                      text:
-                          ' Verification helps workers trust that job postings '
-                          'come from a reviewed household account.',
-                    ),
-                  ],
-                ),
-                style: TextStyle(
-                  fontSize: 14,
-                  height: 1.5,
-                  color: GawaGoColors.ink,
-                ),
-              ),
-            ),
-            const SizedBox(height: 16),
-            const _VerificationFormLabel(
-              'Which government ID are you uploading?',
-            ),
-            const SizedBox(height: 8),
-            _JobSelectBox(
-              value: _idType == null
-                  ? null
-                  : gawagoGovernmentIdTypes
-                        .firstWhere((option) => option.value == _idType)
-                        .label,
-              hint: '---Select ID Type---',
-              items: [
-                for (final option in gawagoGovernmentIdTypes) option.label,
-              ],
-              onChanged: (label) => setState(
-                () => _idType = gawagoGovernmentIdTypes
-                    .firstWhere((option) => option.label == label)
-                    .value,
-              ),
-            ),
-            if (_idType == 'other') ...[
-              const SizedBox(height: 8),
-              const _VerificationFormLabel('Name the ID'),
-              const SizedBox(height: 8),
-              _JobTextBox(
-                controller: _idOtherName,
-                hint: 'e.g. PRC Professional ID',
-                maxLength: 255,
-              ),
-            ],
-            const SizedBox(height: 16),
-            const _VerificationFormLabel('ID number'),
-            const SizedBox(height: 8),
-            KeyedSubtree(
-              key: const Key('verification-id-number'),
-              child: _JobTextBox(
-                controller: _idNumber,
-                hint: 'e.g. N01-23-456789',
-                maxLength: 64,
-              ),
-            ),
-            const SizedBox(height: 4),
-            const Text(
-              'Type it exactly as printed on the ID. Only admins see it.',
-              style: _verificationHelpStyle,
-            ),
-            const SizedBox(height: 16),
-            const _VerificationFormLabel('Primary ID Document'),
-            const SizedBox(height: 8),
-            _VerificationFileBox(
-              path: _primary,
-              label: 'Primary ID Document',
-              onPick: () async {
-                final value = await _pick();
-                if (value != null) setState(() => _primary = value);
-              },
-            ),
-            const SizedBox(height: 4),
-            const Text(
-              'Upload a clear photo or scan of the ID you chose above.',
-              style: _verificationHelpStyle,
-            ),
-            if (_primary != null) ...[
-              const SizedBox(height: 4),
-              Text(
-                'Selected: ${_fileName(_primary!)}',
-                style: _verificationHelpStyle,
-              ),
-            ],
-            const SizedBox(height: 16),
-            const _VerificationFormLabel('Supporting Document'),
-            const SizedBox(height: 8),
-            _VerificationFileBox(
-              path: _secondary,
-              label: 'Supporting Document',
-              onPick: () async {
-                final value = await _pick();
-                if (value != null) setState(() => _secondary = value);
-              },
-            ),
-            const SizedBox(height: 4),
-            const Text(
-              'Accepted: Barangay clearance, NBI clearance, certificate of '
-              'employment, etc.',
-              style: _verificationHelpStyle,
-            ),
-            if (_secondary != null) ...[
-              const SizedBox(height: 4),
-              Text(
-                'Selected: ${_fileName(_secondary!)}',
-                style: _verificationHelpStyle,
-              ),
-            ],
-            const SizedBox(height: 16),
-            const _VerificationFormLabel('Additional Notes (Optional)'),
-            const SizedBox(height: 8),
-            _JobTextBox(
-              controller: _notes,
-              lines: 3,
-              hint: 'Add any notes about your submitted documents...',
-            ),
-            const SizedBox(height: 16),
-            Row(
-              children: [
-                FilledButton(
-                  onPressed: _submitting ? null : _submit,
-                  style: _jobButtonStyle(
-                    filled: true,
-                    padding: const EdgeInsets.symmetric(horizontal: 12),
-                    minimumSize: const Size(0, 38),
-                    fontSize: 16,
-                  ),
-                  child: Text(
-                    _submitting ? 'Submitting...' : 'Submit Documents',
-                  ),
-                ),
-                const SizedBox(width: 8),
-                OutlinedButton(
-                  onPressed: _submitting ? null : widget.onCancel,
-                  style: _jobButtonStyle(
-                    filled: false,
-                    padding: const EdgeInsets.symmetric(horizontal: 12),
-                    minimumSize: const Size(0, 38),
-                    fontSize: 16,
-                  ),
-                  child: const Text('Cancel'),
-                ),
-              ],
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-String _fileName(String path) => path.split(RegExp(r'[/\\]')).last;
-
-/// "December 2, 2026 at 10:27 PM", as the web writes a submission time.
-String _longDateTime(String value) {
-  final date = parseBackendDateTime(value.trim())?.toLocal();
-  if (date == null) return '';
-  const months = [
-    'January',
-    'February',
-    'March',
-    'April',
-    'May',
-    'June',
-    'July',
-    'August',
-    'September',
-    'October',
-    'November',
-    'December',
-  ];
-  return '${months[date.month - 1]} ${date.day}, ${date.year} at '
-      '${formatClockTime(date)}';
-}
-
-const _verificationValueStyle = TextStyle(
-  fontSize: 14.08,
-  height: 1.5,
-  color: GawaGoColors.inkMuted,
-);
-
-const _verificationHelpStyle = TextStyle(
-  fontSize: 14,
-  height: 1.5,
-  color: GawaGoColors.inkMuted,
-);
-
-/// The web's .verification-card: a titled card over a rule.
-class _VerificationCard extends StatelessWidget {
-  const _VerificationCard({required this.title, required this.child});
-
-  final String title;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      decoration: BoxDecoration(
-        color: GawaGoColors.surface,
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: GawaGoColors.line),
-        boxShadow: const [
-          BoxShadow(
-            color: GawaGoColors.line,
-            blurRadius: 16.5,
-            offset: Offset(0, 8),
-          ),
-        ],
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14.4),
-            decoration: const BoxDecoration(
-              border: Border(bottom: BorderSide(color: GawaGoColors.line)),
-            ),
-            child: Semantics(
-              header: true,
-              child: Text(
-                title,
-                style: const TextStyle(
-                  fontSize: 16,
-                  height: 1.5,
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: 0.32,
-                  color: GawaGoColors.ink,
-                ),
-              ),
-            ),
-          ),
-          child,
-        ],
-      ),
-    );
-  }
-}
-
-/// A pale rounded box inside the card (banner, document, note); gold while
-/// the request waits for review.
-class _VerificationBox extends StatelessWidget {
-  const _VerificationBox({
-    required this.child,
-    this.pending = false,
-    this.padding = 20,
-  });
-
-  final Widget child;
-  final bool pending;
-  final double padding;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: EdgeInsets.all(padding),
-      decoration: BoxDecoration(
-        color: pending ? const Color(0x1FD6AA48) : const Color(0x80F1E7CC),
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(
-          color: pending ? const Color(0x73C49234) : GawaGoColors.line,
-        ),
-      ),
-      child: child,
-    );
-  }
-}
-
-class _VerificationHeading extends StatelessWidget {
-  const _VerificationHeading(this.text);
-
-  final String text;
-
-  @override
-  Widget build(BuildContext context) {
-    return Semantics(
-      header: true,
-      child: Text(
-        text,
-        style: gawagoHeading(
-          fontSize: 18.4,
-          height: 1.2,
-          fontWeight: FontWeight.w800,
-        ).copyWith(letterSpacing: -0.184),
-      ),
-    );
-  }
-}
-
-class _VerificationLabel extends StatelessWidget {
-  const _VerificationLabel(this.text);
-
-  final String text;
-
-  @override
-  Widget build(BuildContext context) {
-    return Text(
-      text,
-      style: const TextStyle(
-        fontFamily: GawaGoColors.fontHeading,
-        fontSize: 14.4,
-        height: 1.5,
-        fontWeight: FontWeight.w800,
-        color: GawaGoColors.ink,
-      ),
-    );
-  }
-}
-
-class _VerificationFormLabel extends StatelessWidget {
-  const _VerificationFormLabel(this.text);
-
-  final String text;
-
-  @override
-  Widget build(BuildContext context) {
-    return Text(
-      text,
-      style: _jobFormText(
-        16,
-        weight: FontWeight.w700,
-        family: GawaGoColors.fontHeading,
-      ),
-    );
-  }
-}
-
-/// One sent document: its name, and on the verified page a small
-/// "View ..." link (dimmed when there is no file to open).
-class _VerificationDocumentBox extends StatelessWidget {
-  const _VerificationDocumentBox({
-    required this.label,
-    required this.value,
-    this.buttonLabel,
-    this.url = '',
-    this.fileType = '',
-  });
-
-  final String label;
-  final String value;
-  final String? buttonLabel;
-  final String url;
-  final String fileType;
-
-  void _open(BuildContext context) {
-    showDialog<void>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text(label),
-        contentPadding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-        content: SizedBox(
-          width: double.maxFinite,
-          child: fileType == 'image'
-              ? AuthenticatedImage(
-                  url: url,
-                  fit: BoxFit.contain,
-                  unavailableLabel: 'Photo no longer available',
-                )
-              : CertificateFileNote(isPdf: fileType == 'pdf'),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext),
-            child: const Text('Close'),
-          ),
-        ],
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final canOpen = url.isNotEmpty;
-    return _VerificationBox(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          _VerificationLabel(label),
-          const SizedBox(height: 4),
-          Text(value, style: _verificationValueStyle),
-          if (buttonLabel != null) ...[
-            const SizedBox(height: 12),
-            Opacity(
-              opacity: canOpen ? 1 : 0.75,
-              child: InkWell(
-                onTap: canOpen ? () => _open(context) : null,
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    // The web's small card outline before the link.
-                    Container(
-                      width: 13.6,
-                      height: 10.4,
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(2),
-                        border: const Border.fromBorderSide(
-                          BorderSide(color: GawaGoColors.leafText, width: 2),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 5.6),
-                    Text(
-                      canOpen ? 'View $buttonLabel' : buttonLabel!,
-                      style: const TextStyle(
-                        fontSize: 13.12,
-                        height: 1.5,
-                        fontWeight: FontWeight.w700,
-                        color: GawaGoColors.leafText,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-}
-
-/// The web's file input: "Choose File | No file chosen" in a 38 px box.
-class _VerificationFileBox extends StatelessWidget {
-  const _VerificationFileBox({
-    required this.path,
-    required this.label,
-    required this.onPick,
-  });
-
-  final String? path;
-  final String label;
-  final VoidCallback onPick;
-
-  @override
-  Widget build(BuildContext context) {
-    final name = path == null ? 'No file chosen' : _fileName(path!);
-    return Semantics(
-      // Its own node, or the label merges into the panel around it.
-      container: true,
-      button: true,
-      label: '$label, Choose File, $name',
-      // excludeSemantics drops the InkWell's action too, so it is given here.
-      onTap: onPick,
-      excludeSemantics: true,
-      child: Material(
-        color: GawaGoColors.input,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(10),
-          side: const BorderSide(color: GawaGoColors.inputBorder),
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: onPick,
-          child: SizedBox(
-            height: 38,
-            child: Row(
-              children: [
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 12),
-                  alignment: Alignment.center,
-                  decoration: const BoxDecoration(
-                    color: GawaGoColors.surface,
-                    border: Border(
-                      right: BorderSide(color: GawaGoColors.inputBorder),
-                    ),
-                  ),
-                  child: Text('Choose File', style: _jobFormText(16)),
-                ),
-                Expanded(
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 12),
-                    child: Text(
-                      name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: _jobFormText(16),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 /// The household Notifications page, laid out as the website's
 /// .household-notifications-container at phone width: the title with its
 /// unread count, then one panel holding the date filter, "Mark all as read"
@@ -9516,65 +8501,11 @@ class _NotificationGroupHeading extends StatelessWidget {
   }
 }
 
-const _notificationTitleStyle = TextStyle(
-  fontFamily: GawaGoColors.fontHeading,
-  fontSize: 16,
-  height: 1.2,
-  fontWeight: FontWeight.w500,
-  letterSpacing: -0.16,
-  color: GawaGoColors.ink,
-);
-
 const _notificationMessageStyle = TextStyle(
   fontSize: 16,
   height: 1.5,
   color: GawaGoColors.inkMuted,
 );
-
-/// The card shape the web gives .household-notification-item: a 4 px left
-/// edge (green while unread), square on the left and rounded on the right.
-class _NotificationCardFrame extends StatelessWidget {
-  const _NotificationCardFrame({required this.unread, required this.child});
-
-  final bool unread;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) {
-    const radius = BorderRadius.horizontal(right: Radius.circular(14));
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        borderRadius: radius,
-        boxShadow: unread
-            ? const [
-                BoxShadow(
-                  color: GawaGoColors.line,
-                  blurRadius: 16.5,
-                  offset: Offset(0, 8),
-                ),
-              ]
-            : null,
-      ),
-      child: ClipRRect(
-        borderRadius: radius,
-        child: Material(
-          color: unread ? GawaGoColors.surface : GawaGoColors.surfaceMuted,
-          child: Container(
-            decoration: BoxDecoration(
-              border: Border(
-                left: BorderSide(
-                  width: 4,
-                  color: unread ? GawaGoColors.primary : Colors.transparent,
-                ),
-              ),
-            ),
-            child: child,
-          ),
-        ),
-      ),
-    );
-  }
-}
 
 class _HouseholdNotificationItem extends StatelessWidget {
   const _HouseholdNotificationItem({
@@ -9598,7 +8529,7 @@ class _HouseholdNotificationItem extends StatelessWidget {
       item.createdDate,
       fallback: item.displayDate,
     );
-    return _NotificationCardFrame(
+    return NotificationCardFrame(
       unread: unread,
       child: InkWell(
         onTap: onOpen,
@@ -9616,7 +8547,7 @@ class _HouseholdNotificationItem extends StatelessWidget {
                       child: Row(
                         children: [
                           if (unread) ...[
-                            const _NotificationNewPill(),
+                            const NotificationNewPill(),
                             const SizedBox(width: 8),
                           ],
                           Flexible(
@@ -9632,118 +8563,22 @@ class _HouseholdNotificationItem extends StatelessWidget {
                         ],
                       ),
                     ),
-                    Text(item.title, style: _notificationTitleStyle),
+                    Text(item.title, style: notificationTitleStyle),
                     const SizedBox(height: 4),
                     Text(item.message, style: _notificationMessageStyle),
                   ],
                 ),
               ),
               const SizedBox(width: 16),
-              _NotificationMenuButton(
-                title: item.title,
-                showMarkRead: unread,
+              NotificationMenuButton(
+                tooltip: 'Actions for ${item.title}',
                 enabled: !busy,
-                onMarkRead: onMarkRead,
+                firstLabel: unread ? 'Mark as read' : null,
+                onFirst: onMarkRead,
                 onDelete: onDelete,
               ),
             ],
           ),
-        ),
-      ),
-    );
-  }
-}
-
-/// The web's small green "New" tag (.worker-notification-new).
-class _NotificationNewPill extends StatelessWidget {
-  const _NotificationNewPill();
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 1),
-      decoration: BoxDecoration(
-        color: GawaGoColors.primary,
-        borderRadius: BorderRadius.circular(999),
-      ),
-      child: const Text(
-        'New',
-        style: TextStyle(
-          fontSize: 11.52,
-          height: 1.5,
-          fontWeight: FontWeight.w700,
-          letterSpacing: 0.23,
-          color: GawaGoColors.onPrimary,
-        ),
-      ),
-    );
-  }
-}
-
-/// The 40 px round ⋮ button and its small white menu: "Mark as read" while
-/// unread, and a red "Delete".
-class _NotificationMenuButton extends StatelessWidget {
-  const _NotificationMenuButton({
-    required this.title,
-    required this.showMarkRead,
-    required this.enabled,
-    required this.onMarkRead,
-    required this.onDelete,
-  });
-
-  final String title;
-  final bool showMarkRead;
-  final bool enabled;
-  final VoidCallback onMarkRead;
-  final VoidCallback onDelete;
-
-  @override
-  Widget build(BuildContext context) {
-    const itemStyle = TextStyle(
-      fontFamily: GawaGoColors.fontBody,
-      fontSize: 16,
-      fontWeight: FontWeight.w800,
-      color: GawaGoColors.ink,
-    );
-    return PopupMenuButton<String>(
-      tooltip: 'Actions for $title',
-      enabled: enabled,
-      padding: EdgeInsets.zero,
-      offset: const Offset(0, 45.6),
-      color: Colors.white,
-      elevation: 6,
-      shadowColor: const Color(0x2E10251A),
-      menuPadding: EdgeInsets.zero,
-      constraints: const BoxConstraints(minWidth: 150, maxWidth: 150),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(10),
-        side: const BorderSide(color: GawaGoColors.border),
-      ),
-      popUpAnimationStyle: AnimationStyle.noAnimation,
-      onSelected: (value) => value == 'read' ? onMarkRead() : onDelete(),
-      itemBuilder: (_) => [
-        if (showMarkRead)
-          const PopupMenuItem(
-            value: 'read',
-            height: 45.6,
-            padding: EdgeInsets.symmetric(horizontal: 13.6),
-            child: Text('Mark as read', style: itemStyle),
-          ),
-        PopupMenuItem(
-          value: 'delete',
-          height: 45.6,
-          padding: const EdgeInsets.symmetric(horizontal: 13.6),
-          child: Text(
-            'Delete',
-            style: itemStyle.copyWith(color: const Color(0xFFB42318)),
-          ),
-        ),
-      ],
-      child: const SizedBox(
-        width: 40,
-        height: 40,
-        child: Center(
-          child: Icon(Icons.more_vert, size: 26, color: GawaGoColors.ink),
         ),
       ),
     );
@@ -9758,17 +8593,14 @@ class _NotificationEmptyCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return _NotificationCardFrame(
+    return NotificationCardFrame(
       unread: false,
       child: Padding(
         padding: const EdgeInsets.fromLTRB(16, 15.2, 16, 15.2),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text(
-              'No notifications found',
-              style: _notificationTitleStyle,
-            ),
+            const Text('No notifications found', style: notificationTitleStyle),
             const SizedBox(height: 4),
             Text(message, style: _notificationMessageStyle),
           ],

@@ -275,53 +275,294 @@ void main() {
     expect(find.text('No photos uploaded yet.'), findsOneWidget);
   });
 
-  testWidgets('worker notification menu opens the backend job action', (
-    tester,
-  ) async {
-    await SessionStorage.save(
-      const AuthSession(accessToken: 'worker-token', role: 'worker'),
-    );
-    GawaGoApi.setClient(MockClient(_workerResponses));
-
-    await tester.pumpWidget(
-      MaterialApp(home: WorkerHomeScreen(onLogout: () {})),
-    );
-    await tester.pumpAndSettle();
-
-    await tester.tap(find.byTooltip('Notifications'));
-    await tester.pumpAndSettle();
-
-    expect(find.text('Action Required'), findsOneWidget);
-    await tester.tap(find.byTooltip('Notification options').first);
-    await tester.pumpAndSettle();
-    expect(find.text('View Details'), findsOneWidget);
-
-    await tester.tap(find.text('View Details'));
-    await tester.pumpAndSettle();
-
-    expect(find.text('Application accepted'), findsWidgets);
-    expect(find.text('Review the household request.'), findsOneWidget);
-    expect(find.text('Accept'), findsOneWidget);
-    expect(find.text('Reject'), findsOneWidget);
-  });
-
-  testWidgets('worker notification tools match the website behavior', (
-    tester,
-  ) async {
-    var markReadRequests = 0;
-    var readAllRequests = 0;
+  testWidgets('worker notifications put a waiting hire request first, as on '
+      'the web', (tester) async {
+    final decisions = <String>[];
+    var status = 'hire_requested';
     await SessionStorage.save(
       const AuthSession(accessToken: 'worker-token', role: 'worker'),
     );
     GawaGoApi.setClient(
       MockClient((request) async {
-        if (request.url.path.endsWith('/notifications/2/read/')) {
-          markReadRequests += 1;
+        final path = request.url.path;
+        if (path.endsWith('/jobs/applications/1/decision/')) {
+          expect(request.method, 'PATCH');
+          decisions.add(jsonDecode(request.body)['decision'] as String);
+          status = 'hired';
+          return _json({});
         }
-        if (request.url.path.endsWith('/notifications/read-all/')) {
+        if (path.endsWith('/jobs/applications/')) {
+          return _json([
+            {
+              'id': 1,
+              'job_id': 8,
+              'job_title': 'House cleaning',
+              'job_type': 'Cleaning',
+              'job_start_date': '2026-06-12',
+              'job_description': 'Clean the living room.',
+              'household_username': 'maria',
+              'household_name': 'Maria Household',
+              'location_label': 'Isabang, Tayabas City',
+              'service_rate': '500.00',
+              'rate_type_label': 'Per Day',
+              'distance_label': 'Within 1 km',
+              'status': status,
+              'status_label': status == 'hired'
+                  ? 'Hired'
+                  : 'Hire request received',
+              'can_accept_hire_request': status == 'hire_requested',
+              'applied_at': '2026-06-09T10:00:00+08:00',
+            },
+          ]);
+        }
+        if (path.endsWith('/notifications/')) {
+          return _json([
+            {
+              'id': 2,
+              'title': 'Application accepted',
+              'message': 'Review the household request.',
+              'notification_type': 'hiring',
+              'is_read': false,
+              'requires_action': true,
+              'related_job_id': 8,
+              'related_application_id': 1,
+              'actor_username': 'maria',
+              'action_type': 'hire_request',
+              'created_at': '2026-06-09T10:01:00+08:00',
+            },
+            {
+              'id': 3,
+              'title': 'New review',
+              'message': 'Maria Household rated your work.',
+              'notification_type': 'review',
+              'is_read': true,
+              'created_at': '2026-06-08T09:00:00+08:00',
+            },
+          ]);
+        }
+        return _workerResponses(request);
+      }),
+    );
+    tester.view.physicalSize = const Size(390, 2400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(
+      MaterialApp(home: WorkerHomeScreen(onLogout: () {})),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Notifications'));
+    await tester.pumpAndSettle();
+
+    // The request is a card of its own at the top, with the job's facts.
+    expect(find.text('Hire request'), findsOneWidget);
+    expect(find.text('Needs your response'), findsOneWidget);
+    expect(find.text('Review the household request.'), findsOneWidget);
+    expect(find.text('Jun 9, 2026 · 10:01 AM'), findsOneWidget);
+    for (final value in [
+      'Cleaning',
+      'Jun 12, 2026',
+      'Isabang',
+      'Within 1 km',
+      'PHP 500.00 / day',
+      'Maria Household',
+      'Clean the living room.',
+    ]) {
+      expect(find.text(value), findsOneWidget, reason: value);
+    }
+    // Its notice isn't listed a second time; the rest sit under their day.
+    expect(find.text('Application accepted'), findsNothing);
+    expect(find.text('EARLIER'), findsOneWidget);
+    expect(find.text('New review'), findsOneWidget);
+    expect(find.text('Jun 8, 2026 · 9:00 AM'), findsOneWidget);
+    expect(
+      tester.getTopLeft(find.text('Hire request')).dy,
+      lessThan(tester.getTopLeft(find.text('EARLIER')).dy),
+    );
+    // The web has no date filter or second actions menu.
+    expect(find.byTooltip('Filter notifications by date'), findsNothing);
+    expect(find.byTooltip('Notification actions'), findsNothing);
+
+    // Its menu: View details and Delete.
+    await tester.tap(find.byTooltip('Actions for hire request'));
+    await tester.pumpAndSettle();
+    expect(find.text('Delete'), findsOneWidget);
+    await tester.tap(find.text('View details'));
+    await tester.pumpAndSettle();
+    expect(find.text('Hire request details'), findsOneWidget);
+    expect(
+      find.text(
+        'Maria Household wants to hire you for House cleaning.',
+        findRichText: true,
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('Job title'), findsOneWidget);
+    expect(find.text('House cleaning'), findsOneWidget);
+    expect(find.text('Reference images'), findsOneWidget);
+    expect(find.text('None'), findsOneWidget);
+    expect(find.text('View Details'), findsOneWidget);
+
+    // Rejecting asks first; going back leaves the request as it was.
+    await tester.tap(find.text('Reject Request'));
+    await tester.pumpAndSettle();
+    expect(find.text('Reject this hire request?'), findsOneWidget);
+    await tester.tap(find.text('Go back'));
+    await tester.pumpAndSettle();
+    expect(decisions, isEmpty);
+    expect(find.text('Hire request details'), findsOneWidget);
+
+    // Accepting answers it and moves on to My Applications, as the web does.
+    await tester.tap(find.text('Accept Request'));
+    await tester.pumpAndSettle();
+    expect(decisions, ['accept']);
+    expect(find.text('Hire request accepted.'), findsOneWidget);
+    expect(find.text('Showing 1 of 1'), findsOneWidget);
+  });
+
+  testWidgets('worker notifications open where the web sends them', (
+    tester,
+  ) async {
+    var allRead = false;
+    var markReadRequests = 0;
+    var readAllRequests = 0;
+    final deleted = <String>[];
+    await SessionStorage.save(
+      const AuthSession(accessToken: 'worker-token', role: 'worker'),
+    );
+    GawaGoApi.setClient(
+      MockClient((request) async {
+        final path = request.url.path;
+        if (path.endsWith('/notifications/read-all/')) {
           readAllRequests += 1;
           expect(request.method, 'POST');
-          return _json({'updated': 1});
+          allRead = true;
+          return _json({'updated': 2});
+        }
+        if (RegExp(r'/notifications/\d+/read/$').hasMatch(path)) {
+          markReadRequests += 1;
+          return _json({});
+        }
+        if (request.method == 'DELETE') {
+          deleted.add(path);
+          return http.Response('', 204);
+        }
+        if (path.endsWith('/notifications/unread-count/')) {
+          return _json({'unread': allRead ? 0 : 2});
+        }
+        if (path.endsWith('/notifications/')) {
+          final now = DateTime.now();
+          return _json([
+            {
+              'id': 3,
+              'title': 'New review',
+              'message': 'Maria Household rated your work.',
+              'notification_type': 'review',
+              'is_read': allRead,
+              'created_at': now.toUtc().toIso8601String(),
+            },
+            {
+              'id': 4,
+              'title': 'Password changed',
+              'message': 'Your password was changed.',
+              'notification_type': 'account_activity',
+              'is_read': allRead,
+              'created_at': now
+                  .subtract(const Duration(days: 1))
+                  .toUtc()
+                  .toIso8601String(),
+            },
+          ]);
+        }
+        return _workerResponses(request);
+      }),
+    );
+    tester.view.physicalSize = const Size(390, 1600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(
+      MaterialApp(home: WorkerHomeScreen(onLogout: () {})),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Notifications'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('2 unread'), findsOneWidget);
+    expect(find.text('TODAY'), findsOneWidget);
+    expect(find.text('YESTERDAY'), findsOneWidget);
+    expect(find.text('New'), findsNWidgets(2));
+    // No hire request waiting, so no request card.
+    expect(find.text('Hire request'), findsNothing);
+
+    // One request for all of them, and no message: the list says it.
+    await tester.tap(find.text('Mark all as read'));
+    await tester.pumpAndSettle();
+    expect(readAllRequests, 1);
+    expect(markReadRequests, 0);
+    expect(find.text("You're all caught up."), findsOneWidget);
+    expect(find.text('New'), findsNothing);
+    expect(find.text('All notifications marked as read.'), findsNothing);
+
+    // A notice with nowhere to go shows its details, with only Close.
+    await tester.tap(find.byTooltip('Actions for Password changed'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('View details'));
+    await tester.pumpAndSettle();
+    expect(find.text('Your password was changed.'), findsNWidgets(2));
+    expect(find.text('Close'), findsOneWidget);
+    expect(find.text('See the review'), findsNothing);
+    await tester.tap(find.text('Close'));
+    await tester.pumpAndSettle();
+
+    // Delete asks first, then removes it on the server.
+    await tester.tap(find.byTooltip('Actions for Password changed'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Delete'));
+    await tester.pumpAndSettle();
+    expect(find.text('Delete this notification?'), findsOneWidget);
+    await tester.tap(find.text('Delete').last);
+    await tester.pumpAndSettle();
+    expect(deleted, hasLength(1));
+    expect(deleted.single, endsWith('/notifications/4/'));
+
+    // A review's details offer the way to it ...
+    await tester.tap(find.byTooltip('Actions for New review'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('View details'));
+    await tester.pumpAndSettle();
+    expect(find.text('See the review'), findsOneWidget);
+    await tester.tap(find.text('Close'));
+    await tester.pumpAndSettle();
+
+    // ... and the card itself goes straight there.
+    await tester.tap(find.text('New review'));
+    await tester.pumpAndSettle();
+    expect(find.text('Feedback & Ratings from Households'), findsOneWidget);
+    expect(find.textContaining('Excellent cleaning.'), findsOneWidget);
+  });
+
+  testWidgets('an unverified worker with no notifications sees the web note '
+      'and empty card', (tester) async {
+    await SessionStorage.save(
+      const AuthSession(accessToken: 'worker-token', role: 'worker'),
+    );
+    GawaGoApi.setClient(
+      MockClient((request) async {
+        final path = request.url.path;
+        if (path.endsWith('/accounts/me/')) {
+          final response = await _workerResponses(request);
+          final body = jsonDecode(response.body) as Map<String, dynamic>;
+          (body['profile'] as Map<String, dynamic>)['verification_status'] =
+              'pending';
+          return _json(body);
+        }
+        if (path.endsWith('/jobs/applications/') ||
+            path.endsWith('/notifications/')) {
+          return _json([]);
+        }
+        if (path.endsWith('/notifications/unread-count/')) {
+          return _json({'unread': 0});
         }
         return _workerResponses(request);
       }),
@@ -331,28 +572,113 @@ void main() {
       MaterialApp(home: WorkerHomeScreen(onLogout: () {})),
     );
     await tester.pumpAndSettle();
-
     await tester.tap(find.byTooltip('Notifications'));
     await tester.pumpAndSettle();
 
-    expect(find.byTooltip('Filter notifications by date'), findsOneWidget);
-    expect(find.byTooltip('Notification actions'), findsOneWidget);
-    // Under "Earlier" the date and time, as the web writes them.
-    expect(find.textContaining('Jun 9, 2026 · 10:01 AM'), findsOneWidget);
-    expect(find.text('EARLIER'), findsOneWidget);
+    expect(find.text("You're all caught up."), findsOneWidget);
+    expect(
+      find.textContaining('Your account is not verified yet.'),
+      findsOneWidget,
+    );
+    expect(find.text('No notifications yet'), findsOneWidget);
+    expect(
+      find.text('Hire requests and job updates will appear here.'),
+      findsOneWidget,
+    );
+    // Nothing to mark: the button is there but off, as on the web.
+    final markAll = tester.widget<OutlinedButton>(
+      find.widgetWithText(OutlinedButton, 'Mark all as read'),
+    );
+    expect(markAll.onPressed, isNull);
+  });
 
-    // One request for all of them, not one per notification.
-    await tester.tap(find.text('Mark all as read').first);
-    await tester.pumpAndSettle();
-    expect(readAllRequests, 1);
-    expect(markReadRequests, 0);
-    expect(find.text('All notifications marked as read.'), findsOneWidget);
+  testWidgets('worker Get Verified shows the three web states', (tester) async {
+    var status = 'verified';
+    var requests = <Map<String, dynamic>>[];
+    await SessionStorage.save(
+      const AuthSession(accessToken: 'worker-token', role: 'worker'),
+    );
+    GawaGoApi.setClient(
+      MockClient((request) async {
+        final path = request.url.path;
+        if (path.endsWith('/common/verification-requests/')) {
+          return _json(requests);
+        }
+        if (path.endsWith('/accounts/me/')) {
+          final response = await _workerResponses(request);
+          final body = jsonDecode(response.body) as Map<String, dynamic>;
+          final profile = body['profile'] as Map<String, dynamic>;
+          profile['verification_status'] = status;
+          if (requests.isNotEmpty) {
+            profile['verification_request'] = {
+              'status': requests.first['status'],
+            };
+          }
+          return _json(body);
+        }
+        return _workerResponses(request);
+      }),
+    );
+    tester.view.physicalSize = const Size(390, 2400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    Future<void> open(String menu) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: WorkerHomeScreen(key: UniqueKey(), onLogout: () {}),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await _openWorkerPage(tester, menu);
+      await tester.pumpAndSettle();
+    }
 
-    // The card itself opens the notification (only its menu did before).
-    await tester.tap(find.text('Application accepted'));
+    await open('Verified');
+    expect(find.text("You're verified"), findsOneWidget);
+    expect(find.text('Approved by the admin team.'), findsOneWidget);
+    expect(find.text('Submit Documents'), findsNothing);
+
+    status = 'pending';
+    requests = [
+      {
+        'id': 4,
+        'status': 'pending',
+        'primary_id_name': 'National ID (PhilSys)',
+        'secondary_doc_name': 'Barangay clearance',
+        'submitted_at': '2026-12-02T22:27:00+08:00',
+        'review_note': '',
+      },
+    ];
+    await open('Under Review');
+    expect(find.text('Verification Under Review'), findsOneWidget);
+    expect(find.text('National ID (PhilSys)'), findsOneWidget);
+    expect(
+      find.textContaining('Submitted December 2, 2026 at 10:27 PM.'),
+      findsOneWidget,
+    );
+
+    // Rejected: the form again with the reason and the worker's own why.
+    status = 'rejected';
+    requests = [
+      {...requests.first, 'status': 'rejected', 'review_note': 'Blurry.'},
+    ];
+    await open('Verify Again');
+    expect(find.text('Submit Verification Documents'), findsOneWidget);
+    expect(
+      find.textContaining('Reason: “Blurry.”', findRichText: true),
+      findsOneWidget,
+    );
+    expect(
+      find.textContaining(
+        'Verified workers appear higher in smart matching',
+        findRichText: true,
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('---Select ID Type---'), findsOneWidget);
+    await tester.tap(find.widgetWithText(OutlinedButton, 'Cancel'));
     await tester.pumpAndSettle();
-    expect(find.text('Review the household request.'), findsWidgets);
-    expect(find.text('Accept'), findsOneWidget);
+    expect(find.textContaining('Welcome'), findsWidgets);
   });
 
   testWidgets('worker drawer follows website account navigation', (
