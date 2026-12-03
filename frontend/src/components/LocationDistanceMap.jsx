@@ -287,8 +287,8 @@ export default function LocationDistanceMap({
       <div className="location-distance-summary">
         <span>{distanceLabel}</span>
         <small>
-          {approximateTarget && !hasRoadRoute ? (
-            "Road distance to the worker's general area (about 1 km). Their exact pin shows once they apply or you invite them."
+          {approximateTarget ? (
+            "Road distance to the worker's general area (about 1 km); the line stops there. Their exact pin shows once they apply or you invite them."
           ) : (
             <>
               {hasRoadRoute ? "Driving route" : "No road route available"}: {userLocation || "Job site"} to{" "}

@@ -432,6 +432,7 @@ class RecommendedWorker {
     required this.locationLabel,
     required this.approximateLatitude,
     required this.approximateLongitude,
+    this.approximateRoute = const [],
     required this.bio,
     required this.profilePhotoUrl,
     required this.ratingCount,
@@ -463,6 +464,9 @@ class RecommendedWorker {
   /// their application carries the exact point and the route.
   final double? approximateLatitude;
   final double? approximateLongitude;
+
+  /// The road there as [lat, lng] pairs, cut off at that ~1 km area.
+  final List<List<double>> approximateRoute;
   final String bio;
   final String profilePhotoUrl;
   final int ratingCount;
@@ -502,6 +506,13 @@ class RecommendedWorker {
       locationLabel: _text(json['worker_location_label']),
       approximateLatitude: _number(json['worker_approximate_latitude']),
       approximateLongitude: _number(json['worker_approximate_longitude']),
+      approximateRoute: _list(json['worker_approximate_route'])
+          .whereType<List>()
+          .map(
+            (point) => point.map((value) => (value as num).toDouble()).toList(),
+          )
+          .where((point) => point.length >= 2)
+          .toList(),
       bio: _text(json['worker_bio']),
       profilePhotoUrl: _text(json['worker_profile_photo_url']),
       ratingCount: _integer(json['worker_rating_count']),

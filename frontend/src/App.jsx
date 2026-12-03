@@ -734,7 +734,8 @@ function App() {
         longitude: selectedWorkerApplication?.workerLongitude ?? null,
         distanceKm: selectedWorkerApplication?.routeDistanceKm ?? selectedWorkerRecord.distanceKm ?? null,
         distanceLabel: selectedWorkerApplication?.distanceLabel || selectedWorkerRecord.distanceLabel || "",
-        routePoints: selectedWorkerApplication?.routePoints || [],
+        // Before an application the road there is cut off at the ~1 km area.
+        routePoints: selectedWorkerApplication?.routePoints || selectedWorkerRecord.approximateRoutePoints || [],
       }
     : null;
   const selectedWorkerPhoto = getWorkerPhoto(selectedWorker);

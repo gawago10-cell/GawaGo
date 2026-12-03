@@ -1162,3 +1162,23 @@ class RecommendedJobsEmptyReasonTests(TestCase):
         self.assert_reason("no_skills")
         UserProfile.objects.filter(pk=self.profile.pk).update(skills=["House Cleaning"], latitude=None, longitude=None)
         self.assert_reason("no_location")
+
+
+class ApproximateRouteTests(TestCase):
+    def test_route_stops_at_the_grid_cell_around_the_approximate_pin(self):
+        from apps.jobs.privacy import approximate_route
+
+        route = [[13.96, 121.56], [13.97, 121.565], [13.9795, 121.5648], [13.9833, 121.5652]]
+        # Approximate pin (13.98, 121.56 after snapping to the 0.01 grid).
+        cut = approximate_route(route, 13.98, 121.56)
+        self.assertEqual(cut[0], [13.96, 121.56])
+        self.assertEqual(cut[-1], [13.98, 121.56])
+        # Nothing finer than the cell: the exact last points are not sent.
+        self.assertNotIn([13.9833, 121.5652], cut)
+        self.assertNotIn([13.9795, 121.5648], cut)
+
+    def test_no_pin_or_no_route_sends_nothing(self):
+        from apps.jobs.privacy import approximate_route
+
+        self.assertEqual(approximate_route([], 13.98, 121.57), [])
+        self.assertEqual(approximate_route([[13.9, 121.5]], None, None), [])

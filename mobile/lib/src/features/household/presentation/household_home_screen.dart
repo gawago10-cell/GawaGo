@@ -6438,6 +6438,9 @@ Widget? _approximateWorkerMap(HouseholdJob job, RecommendedWorker worker) {
     startLabel: 'Worker',
     endLabel: 'Job',
     approximateStart: true,
+    routePoints: worker.approximateRoute
+        .map((point) => LatLng(point[0], point[1]))
+        .toList(),
     headline: worker.distanceLabel.isEmpty
         ? 'Road distance unavailable'
         : worker.distanceLabel,

@@ -67,6 +67,28 @@ def approximate_coordinate(value):
     return round(round(float(value) / APPROXIMATE_GRID_DEGREES) * APPROXIMATE_GRID_DEGREES, 4)
 
 
+def approximate_route(route_points, approximate_latitude, approximate_longitude, max_points=80):
+    """A road route cut off where it enters the ~1 km grid cell around the
+    approximate pin, and ended at that pin. The full route finishes at the
+    worker's exact pin, so sending it would give the home away; this shows
+    the household the way there without the last stretch. Thinned to
+    max_points so a list of candidates stays light."""
+    if approximate_latitude is None or approximate_longitude is None or not route_points:
+        return []
+    half_cell = APPROXIMATE_GRID_DEGREES / 2
+    kept = []
+    for latitude, longitude in route_points:
+        if abs(latitude - approximate_latitude) <= half_cell and abs(longitude - approximate_longitude) <= half_cell:
+            break
+        kept.append([round(latitude, 5), round(longitude, 5)])
+    if len(kept) > max_points:
+        step = (len(kept) - 1) / (max_points - 1)
+        kept = [kept[round(index * step)] for index in range(max_points)]
+    if not kept:
+        return []
+    return kept + [[approximate_latitude, approximate_longitude]]
+
+
 def masked_location_label(location_label):
     """A job's location cut down to its barangay.
 

@@ -122,12 +122,12 @@ class LocationRouteMap extends StatelessWidget {
                 Align(
                   alignment: Alignment.centerLeft,
                   child: Text(
-                    routeAvailable
+                    approximateStart
+                        ? "The worker's pin is their general area (about 1 km), "
+                              'and the line stops there. The exact pin shows '
+                              'once they apply to this job or you invite them.'
+                        : routeAvailable
                         ? 'The line follows the available road route.'
-                        : approximateStart
-                        ? "The worker's pin is their general area (about 1 km). "
-                              'The exact pin shows once they apply to this '
-                              'job or you invite them.'
                         : endpoints.length == 2
                         ? 'Both registered locations are shown. No road route line is available.'
                         : 'Both registered coordinates are required to display the location comparison.',

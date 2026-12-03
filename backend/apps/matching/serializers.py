@@ -32,6 +32,10 @@ class MatchResultSerializer(serializers.Serializer):
     worker_location_label = serializers.CharField(allow_blank=True)
     worker_approximate_latitude = serializers.FloatField(allow_null=True)
     worker_approximate_longitude = serializers.FloatField(allow_null=True)
+    # The road there, cut off at the ~1 km area around the pin.
+    worker_approximate_route = serializers.ListField(
+        child=serializers.ListField(child=serializers.FloatField()), default=list
+    )
     worker_bio = serializers.CharField(allow_blank=True)
     worker_profile_photo_url = serializers.SerializerMethodField()
     worker_rating_count = serializers.IntegerField()

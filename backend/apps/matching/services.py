@@ -9,7 +9,7 @@ from django.conf import settings
 from django.db import models
 
 from apps.common.barangays import barangay_from_location_label
-from apps.jobs.privacy import approximate_coordinate, distance_label, rounded_distance_km
+from apps.jobs.privacy import approximate_coordinate, approximate_route, distance_label, rounded_distance_km
 from apps.matching.models import RouteDistanceCache
 
 logger = logging.getLogger(__name__)
@@ -449,6 +449,11 @@ def build_match_results(job, worker_profiles):
                 "worker_location_label": barangay_from_location_label(profile.location_label),
                 "worker_approximate_latitude": approximate_coordinate(profile.latitude),
                 "worker_approximate_longitude": approximate_coordinate(profile.longitude),
+                "worker_approximate_route": approximate_route(
+                    route["route_points"],
+                    approximate_coordinate(profile.latitude),
+                    approximate_coordinate(profile.longitude),
+                ),
                 "worker_bio": profile.bio or "",
                 "worker_profile_photo_url": profile.profile_photo.url if profile.profile_photo else "",
                 "worker_rating_count": profile.rating_count or 0,

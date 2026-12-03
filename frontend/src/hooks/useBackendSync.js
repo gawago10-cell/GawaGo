@@ -336,6 +336,7 @@ export function useBackendSync({
             longitude: null,
             approximateLatitude: result.worker_approximate_latitude ?? null,
             approximateLongitude: result.worker_approximate_longitude ?? null,
+            approximateRoutePoints: result.worker_approximate_route || [],
             matchesSkill: Boolean(result.matches_skill),
             distanceKm:
               result.distance_km !== null &&
