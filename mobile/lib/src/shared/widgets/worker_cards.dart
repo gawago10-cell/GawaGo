@@ -300,12 +300,15 @@ class WorkerMatchCard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          // 4:3 at phone width, but capped so a wide window (tablet, or the
-          // web build) doesn't turn the photo into the whole card.
+          // 16:9 on a phone and 4:3 beyond it, as on the website, and capped so
+          // a wide window (tablet, or the web build) doesn't turn the photo
+          // into the whole card.
           ConstrainedBox(
             constraints: const BoxConstraints(maxHeight: 260),
             child: AspectRatio(
-              aspectRatio: 4 / 3,
+              aspectRatio: MediaQuery.sizeOf(context).width < 600
+                  ? 16 / 9
+                  : 4 / 3,
               child: Stack(
                 fit: StackFit.expand,
                 children: [
@@ -436,57 +439,87 @@ class WorkerMatchCard extends StatelessWidget {
                   ),
                 ],
                 const SizedBox(height: 12),
-                Row(
-                  children: [
-                    Expanded(
-                      child: OutlinedButton(
-                        onPressed: onViewProfile,
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: GawaGoColors.ink,
-                          side: const BorderSide(color: _cardBorder),
-                          padding: const EdgeInsets.symmetric(vertical: 11),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                        ),
-                        child: const Text(
-                          'View Profile',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(fontSize: 12.5),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: FilledButton(
-                        onPressed: requestSent || requestBlockedLabel != null
-                            ? null
-                            : onSendRequest,
-                        style: FilledButton.styleFrom(
-                          backgroundColor: GawaGoColors.primary,
-                          foregroundColor: GawaGoColors.onPrimary,
-                          padding: const EdgeInsets.symmetric(vertical: 11),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                        ),
-                        child: Text(
-                          requestBlockedLabel ??
-                              (requestSent ? 'Request Sent' : 'Send a Request'),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontSize: 12.5),
-                        ),
-                      ),
-                    ),
-                  ],
+                _MatchActions(
+                  onViewProfile: onViewProfile,
+                  onSendRequest: onSendRequest,
+                  requestSent: requestSent,
+                  requestBlockedLabel: requestBlockedLabel,
                 ),
               ],
             ),
           ),
         ],
       ),
+    );
+  }
+}
+
+/// View Profile + the request button: stacked on a phone and side by side
+/// beyond it, as on the website.
+class _MatchActions extends StatelessWidget {
+  const _MatchActions({
+    required this.onViewProfile,
+    required this.onSendRequest,
+    required this.requestSent,
+    required this.requestBlockedLabel,
+  });
+
+  final VoidCallback onViewProfile;
+  final VoidCallback onSendRequest;
+  final bool requestSent;
+  final String? requestBlockedLabel;
+
+  @override
+  Widget build(BuildContext context) {
+    final stacked = MediaQuery.sizeOf(context).width < 600;
+    final profile = OutlinedButton(
+      onPressed: onViewProfile,
+      style: OutlinedButton.styleFrom(
+        foregroundColor: GawaGoColors.ink,
+        side: const BorderSide(color: _cardBorder),
+        padding: const EdgeInsets.symmetric(vertical: 11),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+      ),
+      child: const Text(
+        'View Profile',
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(fontSize: 13.6, fontWeight: FontWeight.w700),
+      ),
+    );
+    final request = FilledButton(
+      onPressed: requestSent || requestBlockedLabel != null
+          ? null
+          : onSendRequest,
+      style: FilledButton.styleFrom(
+        backgroundColor: GawaGoColors.primary,
+        foregroundColor: GawaGoColors.onPrimary,
+        // The website's greyed button: visible, not a ghost.
+        disabledBackgroundColor: const Color(0xFFECE6D6),
+        disabledForegroundColor: const Color(0xFF6B6F5C),
+        padding: const EdgeInsets.symmetric(vertical: 11),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+      ),
+      child: Text(
+        requestBlockedLabel ??
+            (requestSent ? 'Request sent' : 'Send a Request to Worker'),
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: const TextStyle(fontSize: 13.6, fontWeight: FontWeight.w700),
+      ),
+    );
+    if (stacked) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [profile, const SizedBox(height: 10), request],
+      );
+    }
+    return Row(
+      children: [
+        Expanded(child: profile),
+        const SizedBox(width: 10),
+        Expanded(child: request),
+      ],
     );
   }
 }

@@ -151,7 +151,7 @@ void main() {
                 bio: '',
                 onViewProfile: () {},
                 onSendRequest: () => sent++,
-                requestBlockedLabel: 'Not Verified Yet',
+                requestBlockedLabel: 'Not verified yet',
               ),
             ),
           ),
@@ -159,9 +159,9 @@ void main() {
       ),
     );
 
-    expect(find.text('Not Verified Yet'), findsOneWidget);
-    expect(find.text('Send a Request'), findsNothing);
-    await tester.tap(find.text('Not Verified Yet'));
+    expect(find.text('Not verified yet'), findsOneWidget);
+    expect(find.text('Send a Request to Worker'), findsNothing);
+    await tester.tap(find.text('Not verified yet'));
     expect(sent, 0);
   });
 }

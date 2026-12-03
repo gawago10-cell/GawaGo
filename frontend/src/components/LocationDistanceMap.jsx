@@ -60,15 +60,20 @@ function normalizeRoutePoints(routePoints) {
     );
 }
 
-function createPopupContent(title, location, point) {
+function createPopupContent(title, location, point, approximate = false) {
   const wrapper = document.createElement("div");
   const heading = document.createElement("strong");
   const address = document.createElement("div");
   const coordinates = document.createElement("small");
   heading.textContent = title;
   address.textContent = location || "Registered coordinates";
-  coordinates.textContent = `${point[0].toFixed(6)}, ${point[1].toFixed(6)}`;
-  wrapper.append(heading, address, coordinates);
+  wrapper.append(heading, address);
+  // An approximate point is a ~1 km grid cell, so its digits would only
+  // pretend to be exact.
+  if (!approximate) {
+    coordinates.textContent = `${point[0].toFixed(6)}, ${point[1].toFixed(6)}`;
+    wrapper.append(coordinates);
+  }
   return wrapper;
 }
 
@@ -89,6 +94,7 @@ export default function LocationDistanceMap({
   targetMarkerType = "worker",
   distanceKm,
   routePoints = [],
+  approximateTarget = false,
   formatDistanceFn,
   onRouteDistanceChange,
 }) {
@@ -131,7 +137,8 @@ export default function LocationDistanceMap({
     return null;
   }, [distanceKm]);
   const hasRoadRoute = normalizedRoutePoints.length > 1 && distanceKm !== null && distanceKm !== undefined && distanceKm !== "";
-  const distanceLabel = hasRoadRoute
+  const hasDistance = resolvedDistanceKm !== null && Number.isFinite(resolvedDistanceKm);
+  const distanceLabel = hasRoadRoute || (approximateTarget && hasDistance)
     ? (formatDistanceFn || localFormatDistance)(resolvedDistanceKm)
     : "Driving route unavailable";
 
@@ -192,9 +199,14 @@ export default function LocationDistanceMap({
           .addTo(map)
           .bindPopup(
             createPopupContent(
-              targetMarker.type === "worker" ? "Worker registered location" : "Household location",
+              targetMarker.type === "worker"
+                ? approximateTarget
+                  ? "Worker's general area"
+                  : "Worker registered location"
+                : "Household location",
               targetLocation,
               targetPoint,
+              approximateTarget && targetMarker.type === "worker",
             ),
           );
         if (normalizedRoutePoints.length > 1) {
@@ -240,6 +252,7 @@ export default function LocationDistanceMap({
     targetLocation,
     userMarkerType,
     targetMarkerType,
+    approximateTarget,
   ]);
 
   return (
@@ -274,8 +287,14 @@ export default function LocationDistanceMap({
       <div className="location-distance-summary">
         <span>{distanceLabel}</span>
         <small>
-          {hasRoadRoute ? "Driving route" : "No road route available"}:{" "}
-          {userLocation || "Job site"} to {targetLocation || "worker location"}
+          {approximateTarget && !hasRoadRoute ? (
+            "Road distance to the worker's general area (about 1 km). Their exact pin shows once they apply or you invite them."
+          ) : (
+            <>
+              {hasRoadRoute ? "Driving route" : "No road route available"}: {userLocation || "Job site"} to{" "}
+              {targetLocation || "worker location"}
+            </>
+          )}
         </small>
       </div>
     </div>

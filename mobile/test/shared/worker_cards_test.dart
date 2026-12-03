@@ -24,7 +24,7 @@ void main() {
               ratingCount: 48,
               distanceLabel: '2.4 km away',
               completedJobs: 72,
-              rateLabel: 'PHP 650/day',
+              rateLabel: 'PHP 650.00/day',
               skills: const ['House Cleaning', 'Deep Clean', 'Laundry'],
               bio: 'Experienced house cleaner.',
               onViewProfile: () => viewedProfile = true,
@@ -43,13 +43,13 @@ void main() {
     expect(find.text('(48)'), findsOneWidget);
     expect(find.text('· 2.4 km away'), findsOneWidget);
     expect(find.text('· 72 jobs'), findsOneWidget);
-    expect(find.text('PHP 650/day'), findsOneWidget);
+    expect(find.text('PHP 650.00/day'), findsOneWidget);
     // Two skills plus a "+1" for the rest, matching the design.
     expect(find.text('House Cleaning'), findsOneWidget);
     expect(find.text('+1'), findsOneWidget);
 
     await tester.tap(find.text('View Profile'));
-    await tester.tap(find.text('Send a Request'));
+    await tester.tap(find.text('Send a Request to Worker'));
     expect(viewedProfile, isTrue);
     expect(requested, isTrue);
   });
@@ -104,7 +104,7 @@ void main() {
             matchScore: 0.94,
             ratingLabel: '4.90',
             ratingCount: 48,
-            rateLabel: 'PHP 650/day',
+            rateLabel: 'PHP 650.00/day',
             completedJobs: 72,
             skills: const ['House Cleaning'],
             bio: 'Experienced house cleaner.',
@@ -145,7 +145,7 @@ void main() {
             matchScore: null,
             ratingLabel: '4.90',
             ratingCount: 48,
-            rateLabel: 'PHP 650/day',
+            rateLabel: 'PHP 650.00/day',
             completedJobs: 72,
             skills: const ['House Cleaning'],
             bio: '',

@@ -1472,13 +1472,26 @@ export default function AppViews({
     latitude: selectedJob?.latitude ?? currentHousehold?.latitude ?? null,
     longitude: selectedJob?.longitude ?? currentHousehold?.longitude ?? null,
   }, true);
-  const selectedWorkerPoint = selectedWorker
+  // The exact pin arrives once the worker applies or is invited. Before that
+  // the household still gets the worker's general area (a ~1 km grid-snapped
+  // point from the matches), so the map is never blocked on an application.
+  const selectedWorkerExactPoint = selectedWorker
     ? getDistancePoint({
         barangay: selectedWorker.barangay,
         latitude: selectedWorker.latitude ?? null,
         longitude: selectedWorker.longitude ?? null,
       }, true)
     : null;
+  const selectedWorkerApproximatePoint =
+    selectedWorker && !selectedWorkerExactPoint
+      ? getDistancePoint({
+          barangay: selectedWorker.barangay,
+          latitude: selectedWorker.approximateLatitude ?? null,
+          longitude: selectedWorker.approximateLongitude ?? null,
+        }, true)
+      : null;
+  const selectedWorkerPoint = selectedWorkerExactPoint || selectedWorkerApproximatePoint;
+  const selectedWorkerPointIsApproximate = !selectedWorkerExactPoint && Boolean(selectedWorkerApproximatePoint);
   const selectedWorkerJobLatitude = selectedWorkerJobPoint?.latitude ?? null;
   const selectedWorkerJobLongitude = selectedWorkerJobPoint?.longitude ?? null;
   const selectedWorkerJobLocationLabel = selectedWorkerJobPoint?.boundaryBarangay
@@ -1502,7 +1515,6 @@ export default function AppViews({
     selectedWorkerRouteLabel ||
     selectedWorker?.distanceLabel ||
     (selectedWorkerDistanceKm !== null ? formatDistance(selectedWorkerDistanceKm) : "Road distance unavailable");
-  // Exact location is only sent once this worker is hired for the job.
   const selectedWorkerLocationShared = Boolean(selectedWorkerPoint);
   const selectedWorkerReviews = selectedWorker?.receivedReviews || [];
   const selectedWorkerRatings = selectedWorkerReviews.filter((review) => reviewScore(review) != null);
@@ -7601,6 +7613,7 @@ export default function AppViews({
                             targetLocation={selectedWorkerLocationLabel}
                             distanceKm={selectedWorkerDistanceKm}
                             routePoints={selectedWorker.routePoints || []}
+                            approximateTarget={selectedWorkerPointIsApproximate}
                             formatDistanceFn={formatDistance}
                             onRouteDistanceChange={setSelectedWorkerRouteDistanceKm}
                           />
@@ -7611,13 +7624,7 @@ export default function AppViews({
                               {selectedWorkerDistanceLabel === "Road distance unavailable"
                                 ? "Road distance from your job site could not be calculated."
                                 : "Road distance from your job site."}{" "}
-                              {/* Every worker pins a location at sign-up; the map just waits for this
-                                  job's application, which carries the pin. Saying the worker had no pin
-                                  was wrong for every worker opened from the matches (full audit,
-                                  2026-11-16). */}
-                              {selectedWorkerApplication
-                                ? "This worker hasn't pinned a location on their profile yet, so there's nothing to show on the map."
-                                : "Their pin shows on this map once they apply to this job or you invite them."}
+                              This worker hasn&apos;t pinned a location on their profile yet, so there&apos;s nothing to show on the map.
                             </span>
                           </div>
                         )}

@@ -352,7 +352,8 @@ class RecommendedWorkersAvailabilityTests(TestCase):
         )
         self.assertEqual(result["worker_name"], "Ava Lopez")
         self.assertEqual(result["worker_bio"], "Five years of deep cleaning.")
-        self.assertEqual(result["worker_location_label"], "Poblacion, Tayabas")
+        # The barangay only: a worker who has not applied keeps street and pin private.
+        self.assertEqual(result["worker_location_label"], "Poblacion")
         self.assertEqual(result["worker_rating_count"], 4)
         self.assertEqual(result["worker_completed_jobs"], 1)
         self.assertEqual(result["worker_profile_photo_url"], "")

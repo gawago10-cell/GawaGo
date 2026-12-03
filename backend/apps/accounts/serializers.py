@@ -418,15 +418,19 @@ class PublicUserProfileSerializer(UserProfileSerializer):
         ]
 
     def to_representation(self, instance):
-        """A household's own label is its home address. Any signed-in member
-        could list every household's street through accounts/profiles/, even
-        one that never posted a job (full audit, 2026-11-16), so other members
-        get the barangay only. The street a worker needs comes with the job
-        itself; the household still sees its own full label."""
+        """A profile's label is a home address: a household's street, or a
+        worker's pin written out as "coordinates lat, lng". Any signed-in
+        member could list every one of them through accounts/profiles/, even
+        for a worker who never applied to them (full audit, 2026-11-16; Browse
+        Workers audit, 2026-12-03), so other members get the barangay only.
+        The street a worker needs comes with the job itself; the owner and
+        staff still see the full label."""
         data = super().to_representation(instance)
         request = self.context.get("request")
-        viewer_id = getattr(getattr(request, "user", None), "id", None)
-        if instance.role == UserProfile.ROLE_HOUSEHOLD and viewer_id != instance.user_id:
+        viewer = getattr(request, "user", None)
+        viewer_id = getattr(viewer, "id", None)
+        viewer_is_staff = bool(getattr(viewer, "is_staff", False) or getattr(viewer, "is_superuser", False))
+        if viewer_id != instance.user_id and not viewer_is_staff:
             data["location_label"] = barangay_from_location_label(instance.location_label)
         return data
 

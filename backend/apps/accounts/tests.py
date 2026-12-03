@@ -540,6 +540,21 @@ class PublicProfilePrivacyTests(TestCase):
         self.assertNotIn("blocked_reason", first_profile)
         self.assertNotIn("is_staff", first_profile)
 
+    def test_worker_pin_written_in_the_label_is_shown_to_others_as_the_barangay(self):
+        # A worker's label can read "Anos, Tayabas City coordinates 13.98, 121.56".
+        profile = self.worker.profile
+        profile.location_label = "Anos, Tayabas City coordinates 13.98337, 121.56527"
+        profile.save()
+
+        def label_seen_by(user):
+            self.client.defaults["HTTP_AUTHORIZATION"] = f"Bearer {create_jwt_token({'user_id': user.id})}"
+            rows = self.client.get(reverse("profile-list")).json()["results"]
+            return next(row for row in rows if row["username"] == "public-worker")["location_label"]
+
+        self.assertEqual(label_seen_by(self.household), "Anos")
+        self.assertEqual(label_seen_by(self.worker), "Anos, Tayabas City coordinates 13.98337, 121.56527")
+        self.assertIn("coordinates", label_seen_by(self.admin))
+
     def test_staff_profile_list_includes_private_contact_fields(self):
         self.client.defaults["HTTP_AUTHORIZATION"] = f"Bearer {create_jwt_token({'user_id': self.admin.id})}"
 

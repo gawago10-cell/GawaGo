@@ -8,6 +8,7 @@ from urllib import error, request
 from django.conf import settings
 from django.db import models
 
+from apps.common.barangays import barangay_from_location_label
 from apps.jobs.privacy import approximate_coordinate, distance_label, rounded_distance_km
 from apps.matching.models import RouteDistanceCache
 
@@ -445,7 +446,7 @@ def build_match_results(job, worker_profiles):
                 "worker_id": profile.user_id,
                 "worker_username": profile.user.username,
                 "worker_name": profile.user.get_full_name().strip() or profile.user.username,
-                "worker_location_label": profile.location_label or "",
+                "worker_location_label": barangay_from_location_label(profile.location_label),
                 "worker_approximate_latitude": approximate_coordinate(profile.latitude),
                 "worker_approximate_longitude": approximate_coordinate(profile.longitude),
                 "worker_bio": profile.bio or "",

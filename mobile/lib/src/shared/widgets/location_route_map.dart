@@ -18,6 +18,8 @@ class LocationRouteMap extends StatelessWidget {
     this.embedded = false,
     this.startLocationLabel = '',
     this.endLocationLabel = '',
+    this.approximateStart = false,
+    this.headline,
   });
 
   final LatLng? start;
@@ -36,6 +38,15 @@ class LocationRouteMap extends StatelessWidget {
   /// can say which two places could not be connected.
   final String startLocationLabel;
   final String endLocationLabel;
+
+  /// [start] is the worker's ~1 km grid-snapped area, not their pin (a worker
+  /// who has not applied or been invited). The map says so, shows no digits
+  /// that would pretend to be exact, and draws no route.
+  final bool approximateStart;
+
+  /// Replaces the "km away by road" header, e.g. the rounded distance label
+  /// from the matches.
+  final String? headline;
 
   @override
   Widget build(BuildContext context) {
@@ -84,9 +95,10 @@ class LocationRouteMap extends StatelessWidget {
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    routeAvailable && roadDistanceKm != null
-                        ? '${roadDistanceKm!.toStringAsFixed(2)} km away by road'
-                        : 'Road distance unavailable',
+                    headline ??
+                        (routeAvailable && roadDistanceKm != null
+                            ? '${roadDistanceKm!.toStringAsFixed(2)} km away by road'
+                            : 'Road distance unavailable'),
                     style: const TextStyle(fontWeight: FontWeight.bold),
                   ),
                 ),
@@ -112,17 +124,23 @@ class LocationRouteMap extends StatelessWidget {
                   child: Text(
                     routeAvailable
                         ? 'The line follows the available road route.'
+                        : approximateStart
+                        ? "The worker's pin is their general area (about 1 km). "
+                              'The exact pin shows once they apply to this '
+                              'job or you invite them.'
                         : endpoints.length == 2
                         ? 'Both registered locations are shown. No road route line is available.'
                         : 'Both registered coordinates are required to display the location comparison.',
                   ),
                 ),
                 const SizedBox(height: 8),
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: _coordinateRow(startLabel, start),
-                ),
-                const SizedBox(height: 4),
+                if (!approximateStart) ...[
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: _coordinateRow(startLabel, start),
+                  ),
+                  const SizedBox(height: 4),
+                ],
                 Align(
                   alignment: Alignment.centerLeft,
                   child: _coordinateRow(endLabel, end),

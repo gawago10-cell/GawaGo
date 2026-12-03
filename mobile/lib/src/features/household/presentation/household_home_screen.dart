@@ -6385,7 +6385,7 @@ Future<void> _showWorkerMatchProfile(
   // Request" to a worker the list showed as Not Available, and the server
   // refused it (mobile household audit, 2026-11-23).
   final blocked = _inviteBlockedLabel(job, worker);
-  final unverified = blocked == 'Not Verified Yet';
+  final unverified = blocked == 'Not verified yet';
   return Navigator.of(context).push(
     MaterialPageRoute(
       builder: (_) => _WorkerProfileScreen(
@@ -6406,6 +6406,9 @@ Future<void> _showWorkerMatchProfile(
           distanceKm: worker.distanceKm,
           exactSkillMatch: worker.exactSkillMatch,
         ),
+        // A worker who has not applied or been invited still shows on the
+        // map, as their general area; the exact pin comes with an application.
+        mapPanel: _approximateWorkerMap(job, worker),
         onHire: () {},
         onHireAsync: () async {
           final sent = await _hireRecommendedWorker(
@@ -6420,6 +6423,24 @@ Future<void> _showWorkerMatchProfile(
         },
       ),
     ),
+  );
+}
+
+/// The worker's general area (about 1 km) against the job site, for a worker
+/// the household has not heard from yet. Null without a saved pin.
+Widget? _approximateWorkerMap(HouseholdJob job, RecommendedWorker worker) {
+  final lat = worker.approximateLatitude;
+  final lng = worker.approximateLongitude;
+  if (lat == null || lng == null) return null;
+  return LocationRouteMap(
+    start: LatLng(lat, lng),
+    end: LatLng(job.latitude, job.longitude),
+    startLabel: 'Worker',
+    endLabel: 'Job',
+    approximateStart: true,
+    headline: worker.distanceLabel.isEmpty
+        ? 'Road distance unavailable'
+        : worker.distanceLabel,
   );
 }
 
@@ -9763,11 +9784,11 @@ String? _inviteBlockedLabel(HouseholdJob job, RecommendedWorker worker) {
   final status =
       _applicationForWorker(job, worker)?.status.trim().toLowerCase() ?? '';
   if (status == 'hired' || status == 'completed') return 'Hired';
-  if (status == 'hire_requested') return 'Request Sent';
-  if (status == 'withdrawn') return 'Withdrew';
-  if (status == 'rejected' || status == 'closed') return 'Not Available';
+  if (status == 'hire_requested') return 'Request sent';
+  if (status == 'withdrawn') return 'Withdrew from this job';
+  if (status == 'rejected' || status == 'closed') return 'Not available';
   if (worker.verificationStatus.trim().toLowerCase() != 'verified') {
-    return 'Not Verified Yet';
+    return 'Not verified yet';
   }
   return null;
 }
@@ -10017,6 +10038,10 @@ class _JobMatchesState extends State<_JobMatches> {
   bool _minDurationElapsed = false;
   String _skillFilter = 'All';
   bool _mapView = false;
+
+  /// 'ai' (skill fit and distance) or 'smart' (the rule order), like the
+  /// website's "AI match / Smart Matching" switch.
+  String _rank = 'ai';
   // widget.job is a snapshot from when this screen opened and never
   // refreshes, so a sent request never showed on the card and a second tap
   // could re-POST it (F-10). These track what's actually happened this
@@ -10055,7 +10080,16 @@ class _JobMatchesState extends State<_JobMatches> {
   }
 
   Future<List<RecommendedWorker>> _load() =>
-      widget.repository.getRecommendedWorkers(widget.job.id, rank: 'ai');
+      widget.repository.getRecommendedWorkers(widget.job.id, rank: _rank);
+
+  void _setRank(String rank) {
+    if (rank == _rank) return;
+    setState(() {
+      _rank = rank;
+      _skillFilter = 'All';
+      _future = _load();
+    });
+  }
 
   void _reload() {
     // Block body, not an arrow body -- see the other _reload() fixes above
@@ -10089,7 +10123,22 @@ class _JobMatchesState extends State<_JobMatches> {
                 children: [_FindingWorkersHero(job: widget.job)],
               );
             }
-            final workers = snapshot.data!;
+            // Workers who already applied or were invited are in the job's
+            // applicants, so they are left out here, as on the website; one
+            // who withdrew or was turned away stays, labelled as such.
+            final matched = snapshot.data!;
+            final workers = matched.where((worker) {
+              if (_sentWorkerIds.contains(worker.id)) return true;
+              final status = _applicationForWorker(
+                widget.job,
+                worker,
+              )?.status.trim().toLowerCase();
+              return status == null ||
+                  status == 'withdrawn' ||
+                  status == 'rejected' ||
+                  status == 'closed';
+            }).toList();
+            final applicantCount = matched.length - workers.length;
             // Chips come from the skills these matches actually list, so the
             // row never offers a filter that empties the list.
             final skillOptions = <String>[
@@ -10106,6 +10155,8 @@ class _JobMatchesState extends State<_JobMatches> {
                       .toList();
             final viewToggle = ListMapViewToggle(
               mapView: _mapView,
+              expand: false,
+              semanticsLabel: 'Matched worker view',
               onChanged: (value) => setState(() => _mapView = value),
             );
 
@@ -10154,7 +10205,7 @@ class _JobMatchesState extends State<_JobMatches> {
                         onHire: (worker) => _sendRequest(worker),
                         requestBlockedLabel: (worker) =>
                             _sentWorkerIds.contains(worker.id)
-                            ? 'Request Sent'
+                            ? 'Request sent'
                             : _inviteBlockedLabel(widget.job, worker),
                       ),
                     ),
@@ -10171,22 +10222,40 @@ class _JobMatchesState extends State<_JobMatches> {
                   skillOptions: skillOptions,
                   selected: _skillFilter,
                   onSelect: (value) => setState(() => _skillFilter = value),
+                  smart: _rank == 'smart',
+                  onRankChanged: _setRank,
                 ),
                 const SizedBox(height: 14),
+                const Text(
+                  'Best matches first. Open a profile to compare rates, '
+                  'ratings and experience before you decide.',
+                  style: TextStyle(
+                    color: GawaGoColors.textMuted,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    height: 1.35,
+                  ),
+                ),
+                const SizedBox(height: 10),
                 viewToggle,
                 const SizedBox(height: 14),
                 if (visible.isEmpty)
                   _DashedEmptyBox(
-                    // A job with no radius can't be blamed on distance.
-                    message: workers.isEmpty
-                        ? widget.job.geographicBoundary == 'unlimited'
-                              ? 'No workers matched this job yet. Workers need '
-                                    'a listed skill that fits it.'
-                              : 'No workers matched this job yet. Workers need '
-                                    'listed skills, a saved location, and must '
-                                    "fall inside the job's search radius."
-                        : 'No matched worker lists $_skillFilter yet. Pick another '
-                              'category to see the rest.',
+                    // A job with no radius can't be blamed on distance, and a
+                    // list emptied by applicants isn't an empty match.
+                    message: workers.isNotEmpty
+                        ? 'No matched worker lists $_skillFilter yet. Pick another '
+                              'category to see the rest.'
+                        : applicantCount > 0
+                        ? 'Every worker who fits this job has already applied or '
+                              "been invited ($applicantCount). You'll find them "
+                              'under View Applicants.'
+                        : widget.job.geographicBoundary == 'unlimited'
+                        ? 'No workers matched this job yet. Workers need '
+                              'a listed skill that fits it.'
+                        : 'No workers matched this job yet. Workers need '
+                              'listed skills, a saved location, and must '
+                              "fall inside the job's search radius.",
                   )
                 else
                   ...visible.map(
@@ -10200,6 +10269,8 @@ class _JobMatchesState extends State<_JobMatches> {
                             worker.verificationStatus.toLowerCase() ==
                             'verified',
                         matchScore: worker.aiScore,
+                        // Smart Matching computes no AI score or breakdown.
+                        showScore: _rank == 'ai',
                         ratingLabel: worker.ratingLabel,
                         ratingCount: worker.ratingCount,
                         distanceLabel: worker.distanceLabel,
@@ -10207,13 +10278,16 @@ class _JobMatchesState extends State<_JobMatches> {
                         rateLabel: _shortRate(worker.displayRate),
                         skills: worker.skills,
                         bio: worker.bio,
-                        breakdown: AiMatchBreakdown(
-                          skillContribution: worker.skillContribution,
-                          proximityContribution: worker.proximityContribution,
-                          skillSimilarity: worker.skillSimilarity,
-                          distanceKm: worker.distanceKm,
-                          exactSkillMatch: worker.exactSkillMatch,
-                        ),
+                        breakdown: _rank == 'ai'
+                            ? AiMatchBreakdown(
+                                skillContribution: worker.skillContribution,
+                                proximityContribution:
+                                    worker.proximityContribution,
+                                skillSimilarity: worker.skillSimilarity,
+                                distanceKm: worker.distanceKm,
+                                exactSkillMatch: worker.exactSkillMatch,
+                              )
+                            : null,
                         requestSent:
                             _sentWorkerIds.contains(worker.id) ||
                             _applicationForWorker(
@@ -10239,6 +10313,14 @@ class _JobMatchesState extends State<_JobMatches> {
                     ),
                   ),
                 const SizedBox(height: 4),
+                if (visible.isEmpty && workers.isEmpty && applicantCount > 0)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: OutlinedButton(
+                      onPressed: () => widget.onOpenJob(widget.job.id),
+                      child: const Text('View Applicants'),
+                    ),
+                  ),
                 OutlinedButton(
                   onPressed: () => widget.onOpenJob(widget.job.id),
                   child: const Text('View Job Details'),
@@ -10252,16 +10334,15 @@ class _JobMatchesState extends State<_JobMatches> {
   }
 }
 
-/// "PHP 650.00 / Per Day" -> "PHP 650/day", so the rate still fits the pill
+/// "PHP 650.00 / Per Day" -> "PHP 650.00/day", so the rate still fits the pill
 /// that sits over a match card's photo.
 String _shortRate(String rate) {
   final match = RegExp(r'(\d+(?:\.\d+)?)').firstMatch(rate);
   if (match == null) return rate;
   final amount = double.tryParse(match.group(1)!);
   if (amount == null) return rate;
-  final whole = amount.truncateToDouble() == amount
-      ? amount.toStringAsFixed(0)
-      : amount.toStringAsFixed(2);
+  // Two decimals, as the website's rate pill ("PHP 450.00/day").
+  final whole = amount.toStringAsFixed(2);
   final lower = rate.toLowerCase();
   if (lower.contains('hour')) return 'PHP $whole/hr';
   if (lower.contains('fixed')) return 'PHP $whole fixed';
@@ -10276,6 +10357,8 @@ class _MatchesHeader extends StatelessWidget {
     required this.skillOptions,
     required this.selected,
     required this.onSelect,
+    required this.smart,
+    required this.onRankChanged,
   });
 
   final String jobTitle;
@@ -10283,51 +10366,23 @@ class _MatchesHeader extends StatelessWidget {
   final String selected;
   final ValueChanged<String> onSelect;
 
+  /// Smart Matching (the rule order) instead of the AI score.
+  final bool smart;
+  final ValueChanged<String> onRankChanged;
+
   @override
   Widget build(BuildContext context) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Expanded(
-              child: Text(
-                'AI MATCHED WORKERS',
-                style: TextStyle(
-                  color: GawaGoColors.leafDeep,
-                  fontSize: 11,
-                  fontWeight: FontWeight.w900,
-                  letterSpacing: 1.1,
-                ),
-              ),
-            ),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-              decoration: BoxDecoration(
-                color: GawaGoColors.leafTint,
-                borderRadius: BorderRadius.circular(999),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: const [
-                  CircleAvatar(
-                    radius: 3,
-                    backgroundColor: GawaGoColors.primary,
-                  ),
-                  SizedBox(width: 6),
-                  Text(
-                    'Live matches',
-                    style: TextStyle(
-                      color: GawaGoColors.leafDeep,
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
+        Text(
+          smart ? 'SMART MATCHED WORKERS' : 'AI MATCHED WORKERS',
+          style: const TextStyle(
+            color: GawaGoColors.leafDeep,
+            fontSize: 11,
+            fontWeight: FontWeight.w900,
+            letterSpacing: 1.1,
+          ),
         ),
         const SizedBox(height: 4),
         Text(
@@ -10340,9 +10395,44 @@ class _MatchesHeader extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 4),
-        const Text(
-          'Ranked by skill fit (70%) and travel distance (30%).',
-          style: TextStyle(color: GawaGoColors.textMuted, fontSize: 12.5),
+        Text(
+          smart
+              ? 'Ranked by Smart Matching: matching skill first, then verified '
+                    'workers, then road distance, then rating and rate.'
+              : 'Ranked by skill fit (70%) and travel distance (30%).',
+          style: const TextStyle(color: GawaGoColors.textMuted, fontSize: 12.5),
+        ),
+        const SizedBox(height: 10),
+        ListMapViewToggle(
+          mapView: smart,
+          firstLabel: 'AI match',
+          secondLabel: 'Smart Matching',
+          expand: false,
+          semanticsLabel: 'How matches are ranked',
+          onChanged: (value) => onRankChanged(value ? 'smart' : 'ai'),
+        ),
+        const SizedBox(height: 10),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+          decoration: BoxDecoration(
+            color: GawaGoColors.leafTint,
+            borderRadius: BorderRadius.circular(999),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: const [
+              CircleAvatar(radius: 3, backgroundColor: GawaGoColors.primary),
+              SizedBox(width: 6),
+              Text(
+                'Live matches',
+                style: TextStyle(
+                  color: GawaGoColors.leafDeep,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ],
+          ),
         ),
         const SizedBox(height: 12),
         SizedBox(
