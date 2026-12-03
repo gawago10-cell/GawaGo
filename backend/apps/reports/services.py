@@ -23,7 +23,6 @@ from django.utils import timezone
 
 from apps.accounts.models import UserProfile
 from apps.analytics.services import pending_account_verifications
-from apps.common.barangays import barangay_from_location_label
 from apps.common.skills import canonical_skill_label
 from apps.jobs.models import JobApplication, JobPosting
 from apps.jobs.services import job_days
@@ -397,20 +396,6 @@ def build_platform_report(period):
         else None
     )
 
-    by_service = OrderedDict()
-    by_barangay = OrderedDict()
-    for job in job_list:
-        service = canonical_skill_label(job.required_skill or job.job_type) or "Unspecified"
-        by_service[service] = by_service.get(service, 0) + 1
-        barangay = barangay_from_location_label(job.location_label) or "Unspecified"
-        by_barangay[barangay] = by_barangay.get(barangay, 0) + 1
-
-    monthly = _monthly_counts(period, job_list)
-
-    tier_counts = OrderedDict()
-    for tier, _label in UserProfile._meta.get_field("reputation_tier").choices or []:
-        tier_counts[tier] = workers.filter(reputation_tier=tier).count()
-
     summary = {
         "totalAccounts": profiles.count(),
         "totalWorkers": workers.count(),
@@ -436,32 +421,10 @@ def build_platform_report(period):
         "completedHourlyJobs": sum(1 for value in completed_values if value is None),
     }
 
-    sections = [
-        _section(
-            "Jobs by service type",
-            "Demand across service categories.",
-            ["Service", "Jobs posted"],
-            [[service, count] for service, count in sorted(by_service.items(), key=lambda item: -item[1])],
-        ),
-        _section(
-            "Jobs by barangay",
-            "Geographic distribution of job demand.",
-            ["Barangay", "Jobs posted"],
-            [[barangay, count] for barangay, count in sorted(by_barangay.items(), key=lambda item: -item[1])],
-        ),
-        _section(
-            "Monthly job postings",
-            "Posting volume each month in this period.",
-            ["Month", "Jobs posted"],
-            [[month, count] for month, count in monthly.items()],
-        ),
-        _section(
-            "Worker reputation tiers",
-            "How the worker base is distributed across reputation tiers.",
-            ["Tier", "Workers"],
-            [[tier.title(), count] for tier, count in tier_counts.items()],
-        ),
-    ]
+    # The platform report is its totals only. Its breakdowns by service type,
+    # barangay, month and reputation tier were dropped on 2026-12-03 at the
+    # owner's request; the dashboard keeps its own charts (AGENTS.md IV.A).
+    sections = []
 
     return {
         "scope": SCOPE_PLATFORM,

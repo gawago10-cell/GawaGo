@@ -42,7 +42,7 @@ import {
 import { householdJobFormErrors, MAX_WORKERS_NEEDED } from "../utils/jobFormValidation";
 import { isConfirmedJobPin } from "../hooks/useHouseholdJobLocation";
 import { deleteBackendNotification, fetchRecommendedJobs } from "../services/backendDataService";
-import { AI_SKILL_WEIGHT, EMPTY_HOUSEHOLD_REVIEW_FORM, GOVERNMENT_ID_TYPES, MAX_WORKER_SKILLS, OTHER_SKILL } from "../constants/appConstants";
+import { AI_SKILL_WEIGHT, EMPTY_HOUSEHOLD_REVIEW_FORM, GOVERNMENT_ID_TYPES, MAX_WORKER_SKILLS, OTHER_SKILL, SIGNUP_SKILLS } from "../constants/appConstants";
 import { isInsideTayabasCity } from "../utils/tayabasMapFrame";
 import { describeJobSpan, formatExperience, formatJobDate, formatTimeAgo, formatTimestamp, formatWorkerRate, getWorkerPhoto, parseRatingValue } from "../utils/formatters";
 import { getVerificationNavLabel, getVerificationStageLabel } from "../utils/normalizers";
@@ -2067,7 +2067,7 @@ export default function AppViews({
                           aria-label="Skills"
                           aria-describedby={registerErrors?.skills ? "register-error-skills" : undefined}
                         >
-                          {SKILLS.map((skill, index) => (
+                          {SIGNUP_SKILLS.map((skill, index) => (
                             <label key={skill} className="form-check">
                               <input
                                 type="checkbox"
@@ -2080,6 +2080,10 @@ export default function AppViews({
                             </label>
                           ))}
                         </div>
+                        <p className="form-text mb-0">
+                          More skills, like Childcare, Driving or Plumbing, can be added on My Profile after you sign up.
+                          Or tick Other and type yours.
+                        </p>
                         {registerErrors?.skills && (
                           <div className="invalid-feedback d-block" id="register-error-skills">{registerErrors.skills}</div>
                         )}

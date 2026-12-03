@@ -226,21 +226,6 @@ export default function HomeView({
                     <p className="hero-snapshot-label mb-1">Open Jobs</p>
                     <p className="hero-snapshot-value mb-2">{homeMetrics.openJobs}</p>
                     <p className="hero-snapshot-note mb-0">Jobs waiting for workers to apply</p>
-                    <hr className="hero-snapshot-divider" />
-                    <div className="hero-snapshot-mini-grid">
-                      <div>
-                        <strong>{homeMetrics.verifiedWorkers}</strong>
-                        <span>Verified Workers</span>
-                      </div>
-                      <div>
-                        <strong>{homeMetrics.completedJobs}</strong>
-                        <span>Completed Services</span>
-                      </div>
-                      <div>
-                        <strong>{homeMetrics.totalAccounts}</strong>
-                        <span>Registered Accounts</span>
-                      </div>
-                    </div>
                   </div>
                 </div>
               </div>

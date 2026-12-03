@@ -1,4 +1,4 @@
-import { MAX_WORKER_SKILLS, OTHER_SKILL } from "../constants/appConstants";
+import { MAX_WORKER_SKILLS, OTHER_SKILL, SKILLS } from "../constants/appConstants";
 
 function cleanSkillName(value) {
   return String(value || "").replace(/\s+/g, " ").trim();
@@ -26,7 +26,12 @@ export function resolveWorkerSkills(selected, customSkill) {
   };
   const chosen = Array.isArray(selected) ? selected : [];
   chosen.forEach(add);
-  if (chosen.some(isOtherChoice)) add(customSkill);
+  // Sign-up lists three skills, so a worker often types a catalog one
+  // ("plumbing") under Other: save it with the catalog's spelling.
+  if (chosen.some(isOtherChoice)) {
+    const typed = cleanSkillName(customSkill);
+    add(SKILLS.find((skill) => !isOtherChoice(skill) && skill.toLowerCase() === typed.toLowerCase()) || typed);
+  }
   return names;
 }
 

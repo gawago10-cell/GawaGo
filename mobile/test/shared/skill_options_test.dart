@@ -27,6 +27,22 @@ void main() {
     ]);
   });
 
+  test('sign-up offers the first three skills and Other', () {
+    expect(gawagoSignupSkills, [
+      'House Cleaning',
+      'Laundry',
+      'Cooking',
+      gawagoOtherSkill,
+    ]);
+  });
+
+  test('a typed catalog skill is saved with the catalog spelling', () {
+    expect(resolveWorkerSkills(['Cooking', 'Other'], '  plumbing '), [
+      'Cooking',
+      'Plumbing',
+    ]);
+  });
+
   test('a skill choice needs one real skill, at most three', () {
     expect(workerSkillsProblem([], ''), 'Choose at least one skill.');
     expect(workerSkillsProblem(['Other'], ''), contains('Type the name'));

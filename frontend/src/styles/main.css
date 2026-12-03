@@ -15836,9 +15836,16 @@ a,
 
 .admin-platform-report-summary {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
   gap: 0.75rem;
   margin-bottom: 1rem;
+}
+
+/* The stat card's 200px minimum (and its flex basis) is for the sideways
+   strip under "Reports". In this grid a column could be narrower, so each
+   card ran into the next one; the grid sizes them instead. */
+.admin-platform-report .admin-report-stat-card {
+  min-width: 0;
 }
 
 .admin-platform-report-section-head {

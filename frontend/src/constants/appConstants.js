@@ -35,6 +35,9 @@ export const SKILLS = [
   "Welding",
   OTHER_SKILL,
 ];
+// Sign-up offers only the first three skills plus Other (type any skill);
+// the rest of the catalog is picked on My Profile afterwards (2026-12-03).
+export const SIGNUP_SKILLS = [...SKILLS.slice(0, 3), OTHER_SKILL];
 // All 66 barangays of Tayabas City. Must match backend/apps/common/barangays.py
 // (checked by backend/apps/common/test_reference_data.py).
 export const BARANGAYS = [

@@ -27,6 +27,14 @@ const List<String> gawagoSkills = [
   gawagoOtherSkill,
 ];
 
+/// Sign-up offers only the first three skills plus [gawagoOtherSkill] (type
+/// any skill); the rest of the catalog is picked on My Profile afterwards
+/// (2026-12-03). Mirrors the website's SIGNUP_SKILLS.
+final List<String> gawagoSignupSkills = [
+  ...gawagoSkills.take(3),
+  gawagoOtherSkill,
+];
+
 /// All 66 barangays of Tayabas City. Must match backend/apps/common/barangays.py
 /// (checked by backend/apps/common/test_reference_data.py).
 const List<String> gawagoBarangays = [
@@ -146,7 +154,19 @@ List<String> resolveWorkerSkills(
 
   final chosen = selected.toList();
   chosen.forEach(add);
-  if (chosen.any(isOtherSkillChoice)) add(customSkill);
+  // Sign-up lists three skills, so a worker often types a catalog one
+  // ("plumbing") under Other: save it with the catalog's spelling.
+  if (chosen.any(isOtherSkillChoice)) {
+    final typed = _cleanSkillName(customSkill);
+    add(
+      gawagoSkills.firstWhere(
+        (skill) =>
+            !isOtherSkillChoice(skill) &&
+            skill.toLowerCase() == typed.toLowerCase(),
+        orElse: () => typed,
+      ),
+    );
+  }
   return names;
 }
 

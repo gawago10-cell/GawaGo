@@ -1971,7 +1971,7 @@ class _SkillsBoxState extends State<_SkillsBox> {
           child: Wrap(
             spacing: 10,
             runSpacing: 2,
-            children: gawagoSkills
+            children: gawagoSignupSkills
                 .map(
                   (skill) => SizedBox(
                     width: 136,
@@ -2008,7 +2008,9 @@ class _SkillsBoxState extends State<_SkillsBox> {
                         checkColor: Colors.white,
                         activeColor: GawaGoColors.primary,
                         title: Text(
-                          skill,
+                          skill == gawagoOtherSkill
+                              ? 'Other (type it below)'
+                              : skill,
                           style: const TextStyle(
                             color: Colors.white,
                             fontSize: 10,
@@ -2023,6 +2025,16 @@ class _SkillsBoxState extends State<_SkillsBox> {
           ),
         ),
         if (widget.error != null) _FieldError(widget.error!),
+        const SizedBox(height: 8),
+        const Text(
+          'More skills, like Childcare, Driving or Plumbing, can be added on '
+          'My Profile after you sign up. Or tick Other and type yours.',
+          style: TextStyle(
+            color: GawaGoColors.mutedText,
+            fontSize: 11.5,
+            height: 1.35,
+          ),
+        ),
         if (widget.selectedSkills.contains(gawagoOtherSkill)) ...[
           const SizedBox(height: 12),
           // Same label and field as the rest of the form.
@@ -3083,22 +3095,6 @@ class _StatsCardState extends State<_StatsCard> {
                   letterSpacing: 0,
                 ),
               ),
-              const SizedBox(height: 26),
-              Container(height: 1, color: Colors.white.withValues(alpha: 0.04)),
-              const SizedBox(height: 24),
-              const Row(
-                children: [
-                  Expanded(
-                    child: _Metric(value: '0', label: 'Verified Workers'),
-                  ),
-                  Expanded(
-                    child: _Metric(value: '0', label: 'Completed Services'),
-                  ),
-                  Expanded(
-                    child: _Metric(value: '0', label: 'Registered Accounts'),
-                  ),
-                ],
-              ),
             ],
           ),
         );
@@ -3135,50 +3131,6 @@ class _LivePill extends StatelessWidget {
           ),
         ],
       ),
-    );
-  }
-}
-
-class _Metric extends StatelessWidget {
-  const _Metric({required this.value, required this.label});
-
-  final String value;
-  final String label;
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.center,
-      children: [
-        Text(
-          value,
-          style: const TextStyle(
-            color: Colors.white,
-            fontSize: 25,
-            fontWeight: FontWeight.w900,
-            letterSpacing: 0,
-          ),
-        ),
-        const SizedBox(height: 7),
-        SizedBox(
-          width: double.infinity,
-          height: 30,
-          child: FittedBox(
-            fit: BoxFit.scaleDown,
-            alignment: Alignment.topCenter,
-            child: Text(
-              label,
-              textAlign: TextAlign.center,
-              style: const TextStyle(
-                color: GawaGoColors.mutedText,
-                fontSize: 12,
-                fontWeight: FontWeight.w700,
-                letterSpacing: 0,
-              ),
-            ),
-          ),
-        ),
-      ],
     );
   }
 }

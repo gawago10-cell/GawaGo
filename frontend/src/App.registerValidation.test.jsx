@@ -4,6 +4,7 @@ import { fireEvent, render, waitFor } from "@testing-library/react";
 import App from "./App";
 import { validateRegistration, validateWorkerRegistration } from "./utils/registrationValidation";
 import { resolveWorkerSkills } from "./utils/skillUtils";
+import { SIGNUP_SKILLS } from "./constants/appConstants";
 
 function jsonResponse(body, status = 200) {
   return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
@@ -93,6 +94,17 @@ describe("resolveWorkerSkills", () => {
   it("ignores a typed skill when Other is not ticked, and merges case duplicates", () => {
     expect(resolveWorkerSkills(["Plumbing"], "Masonry")).toEqual(["Plumbing"]);
     expect(resolveWorkerSkills(["Plumbing", "Other"], "plumbing")).toEqual(["Plumbing"]);
+  });
+
+  it("saves a typed catalog skill with the catalog's spelling", () => {
+    // Sign-up lists only three skills, so "plumbing" typed under Other is common.
+    expect(resolveWorkerSkills(["Cooking", "Other"], "  plumbing ")).toEqual(["Cooking", "Plumbing"]);
+  });
+});
+
+describe("sign-up skill choices", () => {
+  it("offers the first three skills and Other", () => {
+    expect(SIGNUP_SKILLS).toEqual(["House Cleaning", "Laundry", "Cooking", "Other"]);
   });
 });
 

@@ -195,6 +195,8 @@ class PlatformReportTests(TestCase):
         # The admin's own profile is not a platform member.
         self.assertEqual(response.data["summary"]["totalAccounts"], 1)
         self.assertEqual(response.data["summary"]["totalWorkers"], 1)
+        # Totals only: the service, barangay, month and tier tables are gone.
+        self.assertEqual(response.data["sections"], [])
 
     def test_average_worker_rating_is_weighted_by_review_count(self):
         # A plain Avg("average_rating") would give self.member (0 reviews,
