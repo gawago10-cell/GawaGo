@@ -832,9 +832,29 @@ void main() {
     expect(find.text('Save Changes'), findsNothing);
     final emailField = find.widgetWithText(TextField, 'juan@example.com');
     expect(tester.widget<TextField>(emailField).enabled, isFalse);
+    // The photo box is named for screen readers and opens only once editing.
+    final semantics = tester.ensureSemantics();
+    final photoBox = find.semantics.byLabel(
+      RegExp(r'^Profile Photo, Choose File, '),
+    );
+    expect(photoBox, findsOne);
+    expect(
+      photoBox.evaluate().single,
+      isSemantics(
+        isButton: true,
+        hasEnabledState: true,
+        isEnabled: false,
+        hasTapAction: false,
+      ),
+    );
     await tester.ensureVisible(find.text('Edit Profile'));
     await tester.tap(find.text('Edit Profile'));
     await tester.pump();
+    expect(
+      photoBox.evaluate().single,
+      isSemantics(isButton: true, isEnabled: true, hasTapAction: true),
+    );
+    semantics.dispose();
     expect(find.text('Save Changes'), findsOneWidget);
     expect(find.text('Cancel'), findsOneWidget);
     expect(find.text('Needed to change your email.'), findsNothing);
@@ -1255,6 +1275,17 @@ void main() {
       findsOneWidget,
     );
     expect(find.text('---Select ID Type---'), findsOneWidget);
+    // Both file boxes can be opened with a screen reader.
+    final semantics = tester.ensureSemantics();
+    for (final label in ['Primary ID Document', 'Supporting Document']) {
+      final box = find.semantics.byLabel('$label, Choose File, No file chosen');
+      expect(box, findsOne);
+      expect(
+        box.evaluate().single,
+        isSemantics(isButton: true, hasTapAction: true),
+      );
+    }
+    semantics.dispose();
     await tester.tap(find.widgetWithText(OutlinedButton, 'Cancel'));
     await tester.pumpAndSettle();
     expect(find.textContaining('Welcome'), findsOneWidget);
@@ -1644,6 +1675,19 @@ void main() {
     expect(find.text('Filter Date'), findsOneWidget);
     expect(find.text('mm/dd/yyyy'), findsOneWidget);
     expect(find.text('No notifications found'), findsOneWidget);
+    final semantics = tester.ensureSemantics();
+    final dateBox = find.semantics.byLabel('Filter Date, no date chosen');
+    expect(dateBox, findsOne);
+    expect(
+      dateBox.evaluate().single,
+      isSemantics(isButton: true, hasTapAction: true),
+    );
+    tester.semantics.tap(dateBox);
+    await tester.pumpAndSettle();
+    expect(find.byType(DatePickerDialog), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    semantics.dispose();
     expect(
       find.text(
         'There are no applications or updates for this household account '

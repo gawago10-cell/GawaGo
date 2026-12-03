@@ -2463,6 +2463,7 @@ class _WpFileBox extends StatelessWidget {
     final ink = locked ? GawaGoColors.inkMuted : GawaGoColors.ink;
     // excludeSemantics drops the InkWell's action too, so it is given here.
     return Semantics(
+      container: true,
       button: true,
       enabled: !locked,
       label: '$label, Choose File, $filename',
@@ -2524,6 +2525,7 @@ class _WpDateBox extends StatelessWidget {
         : '${value!.month.toString().padLeft(2, '0')}/'
               '${value!.day.toString().padLeft(2, '0')}/${value!.year}';
     return Semantics(
+      container: true,
       button: true,
       label: '$label, $text',
       onTap: onTap,
@@ -2950,6 +2952,7 @@ class _WpCheckRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Semantics(
+      container: true,
       checked: checked,
       label: label,
       onTap: onTap,
@@ -3703,6 +3706,7 @@ class _WpSamplePhoto extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Semantics(
+      container: true,
       button: true,
       label: semanticLabel,
       onTap: onTap,

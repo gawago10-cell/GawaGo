@@ -7758,9 +7758,13 @@ class _ProfileFileBox extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Semantics(
+      // Its own node, or the label merges into the panel around it.
+      container: true,
       button: true,
       enabled: !locked,
       label: 'Profile Photo, Choose File, $filename',
+      // excludeSemantics drops the InkWell's action too, so it is given here.
+      onTap: locked ? null : onChoose,
       excludeSemantics: true,
       child: _ProfileBoxFrame(
         locked: locked,
@@ -8951,8 +8955,12 @@ class _VerificationFileBox extends StatelessWidget {
   Widget build(BuildContext context) {
     final name = path == null ? 'No file chosen' : _fileName(path!);
     return Semantics(
+      // Its own node, or the label merges into the panel around it.
+      container: true,
       button: true,
       label: '$label, Choose File, $name',
+      // excludeSemantics drops the InkWell's action too, so it is given here.
+      onTap: onPick,
       excludeSemantics: true,
       child: Material(
         color: GawaGoColors.input,
@@ -9336,10 +9344,14 @@ class _NotificationDateFilter extends StatelessWidget {
           ),
           const SizedBox(height: 10),
           Semantics(
+            // Its own node, or the label merges into the panel around it.
+            container: true,
             button: true,
             label: value == null
                 ? 'Filter Date, no date chosen'
                 : 'Filter Date, $text',
+            // excludeSemantics drops the InkWell's action too.
+            onTap: onChoose,
             excludeSemantics: true,
             child: Material(
               color: GawaGoColors.input,
