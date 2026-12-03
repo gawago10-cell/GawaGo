@@ -6,6 +6,7 @@ import '../../features/complaints/data/complaint_repository.dart';
 import '../utils/display_formatters.dart';
 import 'authenticated_image.dart';
 import 'authenticated_shell.dart';
+import 'feather_icon.dart';
 
 /// "My Complaints" -- issues the signed-in user has filed. Reports about the
 /// user are never shown: a report stays confidential from the person it
@@ -270,9 +271,9 @@ class _Header extends StatelessWidget {
               color: const Color(0x2E9EBF5E),
               borderRadius: BorderRadius.circular(12),
             ),
-            child: const Icon(
-              Icons.flag_outlined,
-              size: 21,
+            child: const FeatherIcon(
+              FeatherIcons.flag,
+              size: 19,
               color: GawaGoColors.leafDeep,
             ),
           ),
@@ -360,13 +361,14 @@ class _ComplaintCard extends StatelessWidget {
   static String _day(String value) =>
       formatJobDate(value.length >= 10 ? value.substring(0, 10) : value);
 
-  static IconData _icon(String type) => switch (type) {
-    'payment_issue' => Icons.credit_card,
-    'quality_of_work' => Icons.star_border,
-    'no_show' => Icons.access_time,
-    'safety_concern' => Icons.warning_amber_rounded,
-    'behavior' => Icons.chat_bubble_outline,
-    _ => Icons.flag_outlined,
+  /// The web's icon for each complaint type.
+  static List<String> _icon(String type) => switch (type) {
+    'payment_issue' => FeatherIcons.creditCard,
+    'quality_of_work' => FeatherIcons.star,
+    'no_show' => FeatherIcons.clock,
+    'safety_concern' => FeatherIcons.alertTriangle,
+    'behavior' => FeatherIcons.messageCircle,
+    _ => FeatherIcons.flag,
   };
 
   @override
@@ -398,7 +400,7 @@ class _ComplaintCard extends StatelessWidget {
                   color: GawaGoColors.leafTint,
                   borderRadius: BorderRadius.circular(10),
                 ),
-                child: Icon(
+                child: FeatherIcon(
                   _icon(complaint.complaintType),
                   size: 19,
                   color: _leafStrong,
@@ -415,7 +417,7 @@ class _ComplaintCard extends StatelessWidget {
                       style: _text(15.68, weight: FontWeight.w700),
                     ),
                     if (about.isNotEmpty) ...[
-                      const SizedBox(height: 4),
+                      const SizedBox(height: 4.8),
                       Container(
                         padding: const EdgeInsets.symmetric(
                           horizontal: 8.8,
@@ -457,13 +459,30 @@ class _ComplaintCard extends StatelessWidget {
                   WidgetSpan(
                     alignment: PlaceholderAlignment.baseline,
                     baseline: TextBaseline.alphabetic,
-                    child: GestureDetector(
+                    // The web's btn-link: 14 px bold, underlined, and its 1 px
+                    // border makes that line a little taller.
+                    // Its own button node, or it merges into the line.
+                    child: Semantics(
+                      container: true,
+                      button: true,
                       onTap: () => onOpenJob!(complaint.jobId!),
-                      child: Text(
-                        'View job',
-                        style: metaStyle.copyWith(
-                          color: GawaGoColors.leafDeep,
-                          fontWeight: FontWeight.w700,
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: () => onOpenJob!(complaint.jobId!),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 1),
+                          child: Text(
+                            'View job',
+                            style:
+                                _text(
+                                  14,
+                                  weight: FontWeight.w700,
+                                  color: GawaGoColors.leafDeep,
+                                ).copyWith(
+                                  decoration: TextDecoration.underline,
+                                  decorationColor: GawaGoColors.leafDeep,
+                                ),
+                          ),
                         ),
                       ),
                     ),
@@ -487,8 +506,8 @@ class _ComplaintCard extends StatelessWidget {
                 Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    const Icon(
-                      Icons.photo_camera_outlined,
+                    const FeatherIcon(
+                      FeatherIcons.camera,
                       size: 14,
                       color: GawaGoColors.inkMuted,
                     ),
@@ -537,8 +556,8 @@ class _ComplaintCard extends StatelessWidget {
                 children: [
                   const Padding(
                     padding: EdgeInsets.only(top: 1.6),
-                    child: Icon(
-                      Icons.check_circle_outline,
+                    child: FeatherIcon(
+                      FeatherIcons.checkCircle,
                       size: 18,
                       color: _leafStrong,
                     ),
