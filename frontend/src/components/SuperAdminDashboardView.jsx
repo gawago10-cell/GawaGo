@@ -377,6 +377,10 @@ export default function SuperAdminDashboardView({
           verificationModalWorker?.yearsExperience ?? verificationModalRequest.workerYearsExperience ?? 0,
       }
     : null;
+  // Households list no skills, rate or experience: their request shows only
+  // what a household account has.
+  const verificationModalIsHousehold = verificationModalRequest?.accountRole === "household";
+  const verificationModalRoleLabel = verificationModalIsHousehold ? "Household" : "Worker";
   const openVerificationModal = (request) => {
     openVerificationRequest(request.id);
     setVerificationModalRequestId(request.id);
@@ -690,16 +694,16 @@ export default function SuperAdminDashboardView({
                         <header className="superadmin-verification-modal-header">
                           <div className="superadmin-verification-identity">
                             <div className="superadmin-verification-avatar">
-                              {String(verificationModalRequest.workerName || verificationModalRequest.workerUsername || "W")
+                              {String(verificationModalRequest.workerName || verificationModalRequest.workerUsername || verificationModalRoleLabel)
                                 .slice(0, 2)
                                 .toUpperCase()}
                             </div>
                             <div>
                               <div className="superadmin-verification-profile-name">
-                                <h3>{verificationModalRequest.workerName || "Worker"}</h3>
+                                <h3>{verificationModalRequest.workerName || verificationModalRoleLabel}</h3>
                                 {renderStatusBadge(verificationModalRequest.status)}
                               </div>
-                              <p>@{verificationModalRequest.workerUsername || "worker"}</p>
+                              <p>@{verificationModalRequest.workerUsername || verificationModalRoleLabel.toLowerCase()}</p>
                             </div>
                           </div>
                           <p className="superadmin-verification-submitted">
@@ -709,7 +713,7 @@ export default function SuperAdminDashboardView({
                         <div className="superadmin-verification-modal-body">
                           <div className="superadmin-verification-worker-profile">
                             <VerificationBanFlag request={verificationModalRequest} />
-                            <h4>Worker Details</h4>
+                            <h4>{verificationModalRoleLabel} Details</h4>
                             <div className="superadmin-verification-profile-facts">
                               <div>
                                 <strong>Full Name</strong>
@@ -733,25 +737,27 @@ export default function SuperAdminDashboardView({
                                 <strong>Address</strong>
                                 <span>{verificationModalWorkerDetails?.streetAddress || "Not set"}</span>
                               </div>
-                              <div>
-                                <strong>Skills</strong>
-                                <span>{(verificationModalWorkerDetails?.skills || []).join(", ") || "No skills listed"}</span>
-                              </div>
-                              <div>
-                                <strong>Rate</strong>
-                                <span>
-                                  {formatWorkerRate(verificationModalWorkerDetails?.dailyRate, "/day")}
-                                </span>
-                              </div>
-                              <div>
-                                <strong>Experience</strong>
-                                        <span>
-                                          {Number(verificationModalWorkerDetails?.yearsExperience || 0)}{" "}
-                                          {Number(verificationModalWorkerDetails?.yearsExperience || 0) === 1
-                                            ? "year"
-                                            : "years"}
-                                        </span>
-                              </div>
+                              {!verificationModalIsHousehold && (
+                                <>
+                                  <div>
+                                    <strong>Skills</strong>
+                                    <span>
+                                      {(verificationModalWorkerDetails?.skills || []).join(", ") || "No skills listed"}
+                                    </span>
+                                  </div>
+                                  <div>
+                                    <strong>Rate</strong>
+                                    <span>{formatWorkerRate(verificationModalWorkerDetails?.dailyRate, "/day")}</span>
+                                  </div>
+                                  <div>
+                                    <strong>Experience</strong>
+                                    <span>
+                                      {Number(verificationModalWorkerDetails?.yearsExperience || 0)}{" "}
+                                      {Number(verificationModalWorkerDetails?.yearsExperience || 0) === 1 ? "year" : "years"}
+                                    </span>
+                                  </div>
+                                </>
+                              )}
                               <div>
                                 <strong>ID Number</strong>
                                 <span>
@@ -761,7 +767,7 @@ export default function SuperAdminDashboardView({
                                 </span>
                               </div>
                               <div>
-                                <strong>Worker Notes</strong>
+                                <strong>{verificationModalRoleLabel} Notes</strong>
                                 <span>{verificationModalRequest.notes || "No notes submitted."}</span>
                               </div>
                               <div>
