@@ -185,4 +185,37 @@ void main() {
     expect(automatic.isAutomatic, isTrue);
     expect(chosen.isAutomatic, isFalse);
   });
+
+  test('recommended jobs carry the backend reason when the list is empty', () {
+    final empty = RecommendedJobs.fromJson({
+      'results': [],
+      'empty_reason': 'already_applied',
+      'empty_message': ' You have already applied. ',
+    });
+    expect(empty.jobs, isEmpty);
+    expect(empty.emptyMessage, 'You have already applied.');
+
+    // An older backend sends no reason: the screen keeps its own text.
+    final older = RecommendedJobs.fromJson({'results': []});
+    expect(older.emptyMessage, '');
+
+    final ranked = RecommendedJobs.fromJson({
+      'results': [
+        {
+          'job': {'id': 7, 'title': 'Childcare', 'required_skill': 'Childcare'},
+          'ai_score': 0.75,
+          'skill_similarity': 1.0,
+          'distance_km': 4.6,
+          'skill_contribution': 0.7,
+          'proximity_contribution': 0.05,
+          'exact_skill_match': true,
+        },
+      ],
+      'empty_reason': '',
+      'empty_message': '',
+    });
+    expect(ranked.jobs.single.job.id, 7);
+    expect(ranked.jobs.single.matchPercent, 75);
+    expect(ranked.emptyMessage, '');
+  });
 }

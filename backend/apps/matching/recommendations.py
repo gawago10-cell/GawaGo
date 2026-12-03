@@ -170,11 +170,19 @@ def score_pair_with_distance(job, profile, distance_km):
     if not worker_documents:
         return None
 
-    # Each skill is compared with the job on its own and the best fit kept.
-    # Comparing the whole skill list as one document diluted an exact match
-    # with every other skill listed, so a plumber who also listed Carpentry
-    # and Painting scored 45% skill fit on a Plumbing job, against 100% for
-    # one who listed only Plumbing (fourth scan, 2026-11-01).
+    return _build_score_result(job, profile, _skill_similarity(worker_documents, job), distance_km)
+
+
+def _skill_similarity(worker_documents, job):
+    """The best TF-IDF cosine similarity between one of the worker's skills
+    and the job's required skill.
+
+    Each skill is compared with the job on its own and the best fit kept.
+    Comparing the whole skill list as one document diluted an exact match
+    with every other skill listed, so a plumber who also listed Carpentry
+    and Painting scored 45% skill fit on a Plumbing job, against 100% for
+    one who listed only Plumbing (fourth scan, 2026-11-01).
+    """
     TfidfVectorizer, cosine_similarity = _tfidf()
     job_document = _job_skill_document(job)
     skill_similarity = 0.0
@@ -182,8 +190,7 @@ def score_pair_with_distance(job, profile, distance_km):
         tfidf_matrix = TfidfVectorizer().fit_transform([worker_document, job_document])
         similarity = float(cosine_similarity(tfidf_matrix[0:1], tfidf_matrix[1:2])[0][0])
         skill_similarity = max(skill_similarity, similarity)
-
-    return _build_score_result(job, profile, skill_similarity, distance_km)
+    return skill_similarity
 
 
 def _build_score_result(job, profile, skill_similarity, distance_km):
@@ -265,18 +272,12 @@ def get_recommended_jobs(worker: User, limit: int = 20):
     # openings left, minus a suspended household's jobs, which can't be
     # applied to.
     open_jobs = list(
-        jobs_accepting_applications(JobPosting.objects.all())
-        .exclude(household_id=worker.id)
+        _worker_job_market(worker)
         # Leave out jobs the worker already applied to, was hired on (a
         # multi-worker job stays open after a hire; second scan, 2026-11-01)
         # or was turned down for. A withdrawn or closed application can
         # apply again (JobApplicationView), so those jobs stay.
-        .exclude(
-            pk__in=JobApplication.objects.filter(worker=worker)
-            .exclude(status__in=[JobApplication.STATUS_WITHDRAWN, JobApplication.STATUS_CLOSED])
-            .values("job_id")
-        )
-        .exclude(currently_suspended_q("household__profile__"))
+        .exclude(pk__in=_jobs_already_taken_up(worker).values("job_id"))
         .select_related("household")
     )
     if not open_jobs:
@@ -302,6 +303,84 @@ def get_recommended_jobs(worker: User, limit: int = 20):
 
     results.sort(key=lambda r: r["ai_score"], reverse=True)
     return results[:limit]
+
+
+def _worker_job_market(worker):
+    """The jobs the worker's job list offers: open jobs and multi-worker
+    jobs with openings left, minus their own and a suspended household's,
+    which can't be applied to."""
+    return (
+        jobs_accepting_applications(JobPosting.objects.all())
+        .exclude(household_id=worker.id)
+        .exclude(currently_suspended_q("household__profile__"))
+    )
+
+
+def _jobs_already_taken_up(worker):
+    """The worker's applications that keep a job out of their
+    recommendations: pending, invited, hired or turned down. Withdrawn and
+    closed ones don't, since the worker can apply again."""
+    return JobApplication.objects.filter(worker=worker).exclude(
+        status__in=[JobApplication.STATUS_WITHDRAWN, JobApplication.STATUS_CLOSED]
+    )
+
+
+# Why "Find Jobs for Me" came back empty. The list used to always blame the
+# households' search radius, even for a worker who had already applied to
+# (or been invited to) every job that fits, on a job with no radius at all.
+EMPTY_NO_LOCATION = "no_location"
+EMPTY_NO_SKILLS = "no_skills"
+EMPTY_NO_OPEN_JOBS = "no_open_jobs"
+EMPTY_NO_SKILL_FIT = "no_skill_fit"
+EMPTY_ALREADY_APPLIED = "already_applied"
+EMPTY_OUT_OF_RANGE = "out_of_range"
+
+EMPTY_MESSAGES = {
+    EMPTY_NO_LOCATION: "Pin your location on My Profile so jobs can be matched to you.",
+    EMPTY_NO_SKILLS: "Add at least one skill on My Profile so jobs can be matched to you.",
+    EMPTY_NO_OPEN_JOBS: "There are no open jobs right now. Check back later.",
+    EMPTY_NO_SKILL_FIT: (
+        "No open job needs your skills right now. Go back to browsing to see every open job; "
+        "you can still apply to any of them."
+    ),
+    EMPTY_ALREADY_APPLIED: (
+        "You've already applied to, or been invited to, every open job that fits your skills. "
+        "See My Applications for where each one stands."
+    ),
+    EMPTY_OUT_OF_RANGE: (
+        "No job that fits your skills is within the distance its household set. Each household "
+        "chooses how far away its workers can be. Jobs farther off still show when you go back "
+        "to browsing, and you can apply to them there."
+    ),
+}
+
+
+def recommended_jobs_empty_reason(worker):
+    """Why get_recommended_jobs() found nothing for ``worker``: one of the
+    EMPTY_* codes. Only called when the list is empty, so a normal visit
+    pays nothing for it, and it never asks the routing service for a
+    distance.
+
+    The checks follow the order the recommender drops jobs in: no profile
+    data to score with, no market, no skill fit, then the worker's own
+    applications. Whatever is left out after that was out of range.
+    """
+    profile = getattr(worker, "profile", None)
+    if profile is None or not profile.has_location:
+        return EMPTY_NO_LOCATION
+    worker_documents = _worker_skill_documents(profile)
+    if not worker_documents:
+        return EMPTY_NO_SKILLS
+    market = list(_worker_job_market(worker))
+    if not market:
+        return EMPTY_NO_OPEN_JOBS
+    fitting = [job for job in market if _skill_similarity(worker_documents, job) > 0]
+    if not fitting:
+        return EMPTY_NO_SKILL_FIT
+    taken = set(_jobs_already_taken_up(worker).filter(job__in=fitting).values_list("job_id", flat=True))
+    if all(job.id in taken for job in fitting):
+        return EMPTY_ALREADY_APPLIED
+    return EMPTY_OUT_OF_RANGE
 
 
 def get_recommended_workers(job, worker_profiles, limit: int = 20):

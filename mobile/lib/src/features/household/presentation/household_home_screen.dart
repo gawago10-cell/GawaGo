@@ -10177,10 +10177,14 @@ class _JobMatchesState extends State<_JobMatches> {
                 const SizedBox(height: 14),
                 if (visible.isEmpty)
                   _DashedEmptyBox(
+                    // A job with no radius can't be blamed on distance.
                     message: workers.isEmpty
-                        ? 'No workers matched this job yet. Workers need listed '
-                              'skills, a saved location, and must fall inside the '
-                              "job's search radius."
+                        ? widget.job.geographicBoundary == 'unlimited'
+                              ? 'No workers matched this job yet. Workers need '
+                                    'a listed skill that fits it.'
+                              : 'No workers matched this job yet. Workers need '
+                                    'listed skills, a saved location, and must '
+                                    "fall inside the job's search radius."
                         : 'No matched worker lists $_skillFilter yet. Pick another '
                               'category to see the rest.',
                   )

@@ -1156,6 +1156,9 @@ class _WorkerJobsState extends State<_WorkerJobs> {
   String? _aiError;
   List<RecommendedJob> _aiJobs = const [];
 
+  /// Why the AI list is empty, worded by the backend.
+  String _aiEmptyMessage = '';
+
   Future<(List<WorkerJob>, WorkerProfile)> _load() async {
     // Every listed job once; the type and barangay filters then work on it
     // as the worker types, as on the web. The server's job_type filter
@@ -1215,7 +1218,8 @@ class _WorkerJobsState extends State<_WorkerJobs> {
       await minimum;
       if (!mounted) return;
       setState(() {
-        _aiJobs = matches;
+        _aiJobs = matches.jobs;
+        _aiEmptyMessage = matches.emptyMessage;
         _aiLoading = false;
       });
     } catch (error) {
@@ -1223,6 +1227,7 @@ class _WorkerJobsState extends State<_WorkerJobs> {
       if (!mounted) return;
       setState(() {
         _aiJobs = const [];
+        _aiEmptyMessage = '';
         _aiError = friendlyApiError(error);
         _aiLoading = false;
       });
@@ -1233,6 +1238,7 @@ class _WorkerJobsState extends State<_WorkerJobs> {
     setState(() {
       _aiMode = false;
       _aiJobs = const [];
+      _aiEmptyMessage = '';
       _aiError = null;
     });
   }
@@ -1463,14 +1469,17 @@ class _WorkerJobsState extends State<_WorkerJobs> {
                       ),
                     ),
                   ),
-                if (_aiJobs.isEmpty)
-                  const _FindJobsEmptyCard(
-                    message:
-                        'No job that fits your skills is within the distance '
-                        'its household set. Each household chooses how far '
-                        'away its workers can be. Jobs farther off still show '
-                        'when you go back to browsing, and you can apply to '
-                        'them there.',
+                // A failed load shows only its warning: an empty card under
+                // it blamed the households' radius for an error.
+                if (_aiJobs.isEmpty && _aiError == null)
+                  _FindJobsEmptyCard(
+                    message: _aiEmptyMessage.isNotEmpty
+                        ? _aiEmptyMessage
+                        : 'No job that fits your skills is within the distance '
+                              'its household set. Each household chooses how far '
+                              'away its workers can be. Jobs farther off still '
+                              'show when you go back to browsing, and you can '
+                              'apply to them there.',
                   )
                 else
                   for (final (index, match) in _aiJobs.indexed) ...[

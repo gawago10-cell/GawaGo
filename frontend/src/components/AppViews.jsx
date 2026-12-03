@@ -283,6 +283,8 @@ export default function AppViews({
   const [householdMatchesView, setHouseholdMatchesView] = useState("list");
   const [aiModeActive, setAiModeActive] = useState(false);
   const [aiRecommendedJobs, setAiRecommendedJobs] = useState(null);
+  // Why the AI list is empty, worded by the backend.
+  const [aiEmptyMessage, setAiEmptyMessage] = useState("");
   const [aiRecommendationsLoading, setAiRecommendationsLoading] = useState(false);
   const [aiRecommendationsError, setAiRecommendationsError] = useState("");
   const [scatterTags, setScatterTags] = useState([]);
@@ -583,6 +585,11 @@ export default function AppViews({
       !selectedJobApplicantKeys.has(String(worker.workerId)) &&
       !selectedJobApplicantKeys.has(String(worker.username)),
   );
+  // Matched workers left out above because they already applied or were
+  // invited: they are in the job's applicants, so an empty list here doesn't
+  // mean nobody fits.
+  const selectedMatchedApplicantCount = selectedMatchedWorkers.length - selectedSuggestedWorkers.length;
+  const selectedJobHasNoRadius = selectedJob?.geographicBoundary === "unlimited";
   // Sorted here rather than trusting the response order: background polling
   // re-fetches this list in Smart Matching order, which would otherwise
   // silently reshuffle the AI ranking under the user.
@@ -905,12 +912,15 @@ export default function AppViews({
       if (results === null) {
         setAiRecommendationsError("Unable to load AI recommendations right now. Try again in a moment.");
         setAiRecommendedJobs([]);
+        setAiEmptyMessage("");
       } else {
-        setAiRecommendedJobs(results);
+        setAiRecommendedJobs(results.jobs);
+        setAiEmptyMessage(results.emptyMessage);
       }
     } catch (error) {
       setAiRecommendationsError(error?.message || "Unable to load AI recommendations right now.");
       setAiRecommendedJobs([]);
+      setAiEmptyMessage("");
     } finally {
       stopAiScanAnimation();
       setAiRecommendationsLoading(false);
@@ -2831,13 +2841,16 @@ export default function AppViews({
                         </article>
                       </div>
                     ))
-                  ) : (
+                  ) : aiModeActive && aiRecommendationsError ? null : (
+                    // A failed load already shows its warning above; an empty
+                    // card under it would blame the radius for an error.
                     <div className="col-12">
                       <div className="profile-card">
                         <div className="p-4 text-center text-muted">
                           {" "}
                           {aiModeActive
-                            ? "No job that fits your skills is within the distance its household set. Each household chooses how far away its workers can be. Jobs farther off still show when you go back to browsing, and you can apply to them there."
+                            ? aiEmptyMessage ||
+                              "No job that fits your skills is within the distance its household set. Each household chooses how far away its workers can be. Jobs farther off still show when you go back to browsing, and you can apply to them there."
                             : workerJobTypeFilter === "All Types" && !workerBarangayFilter.trim()
                               ? "There are no household job posts available right now."
                               : "No jobs match these filters. Try another job type or barangay."}{" "}
@@ -6980,8 +6993,26 @@ export default function AppViews({
                     <div className="household-applicant-empty">
                       {aiMatchedWorkersForSelectedJob.length > 0
                         ? `No matched worker lists ${matchedSkillFilter} yet. Pick another category to see the rest.`
-                        : "No workers matched this job yet. Workers need listed skills, a saved location, and must fall inside the job's search radius."}
-                      {aiMatchedWorkersForSelectedJob.length === 0 && selectedJob?.status === "Open" && (
+                        : selectedMatchedApplicantCount > 0
+                          ? `Every worker who fits this job has already applied or been invited (${selectedMatchedApplicantCount}). You'll find them under View Applicants.`
+                          : selectedJobHasNoRadius
+                            ? "No workers matched this job yet. Workers need a listed skill that fits it."
+                            : "No workers matched this job yet. Workers need listed skills, a saved location, and must fall inside the job's search radius."}
+                      {aiMatchedWorkersForSelectedJob.length === 0 && selectedMatchedApplicantCount > 0 && (
+                        <div className="mt-2">
+                          <button
+                            type="button"
+                            className="btn btn-outline-secondary btn-sm"
+                            onClick={() => openDashboardApplicantsModal(selectedJob)}
+                          >
+                            View Applicants
+                          </button>
+                        </div>
+                      )}
+                      {aiMatchedWorkersForSelectedJob.length === 0 &&
+                        selectedMatchedApplicantCount === 0 &&
+                        !selectedJobHasNoRadius &&
+                        selectedJob?.status === "Open" && (
                         <div className="mt-2">
                           <button type="button" className="btn btn-outline-secondary btn-sm" onClick={() => setEditingJob(selectedJob)}>
                             Edit job to widen its search radius

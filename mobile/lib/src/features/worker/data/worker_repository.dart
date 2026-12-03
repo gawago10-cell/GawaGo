@@ -48,12 +48,13 @@ class WorkerRepository {
 
   /// Open jobs ranked for this worker by the content-based AI recommender,
   /// each carrying the skill-vs-proximity explainability breakdown.
-  Future<List<RecommendedJob>> getRecommendedJobs() async {
-    final data = await GawaGoApi.getList(
+  Future<RecommendedJobs> getRecommendedJobs() async {
+    // One unpaginated ranked list, plus the reason when it is empty.
+    final data = await GawaGoApi.get(
       '/matching/recommended-jobs/',
       timeout: ApiConfig.matchingTimeout,
     );
-    return data.map((item) => RecommendedJob.fromJson(item)).toList();
+    return RecommendedJobs.fromJson(data);
   }
 
   Future<void> apply(int jobId, String note) async {

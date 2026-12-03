@@ -383,6 +383,29 @@ class JobSkillRating {
       .toList();
 }
 
+/// GET /matching/recommended-jobs/: the ranked jobs, and when there are none,
+/// the backend's reason (already applied, no skill fit, out of range...).
+class RecommendedJobs {
+  const RecommendedJobs({required this.jobs, this.emptyMessage = ''});
+
+  factory RecommendedJobs.fromJson(Map<String, dynamic> json) {
+    final results = json['results'];
+    final message = json['empty_message'];
+    return RecommendedJobs(
+      jobs: results is List
+          ? [
+              for (final item in results)
+                if (item is Map<String, dynamic>) RecommendedJob.fromJson(item),
+            ]
+          : const [],
+      emptyMessage: message is String ? message.trim() : '',
+    );
+  }
+
+  final List<RecommendedJob> jobs;
+  final String emptyMessage;
+}
+
 /// One AI-ranked job from GET /matching/recommended-jobs/ -- the worker-side
 /// mirror of the household's RecommendedWorker, scored by the same engine.
 class RecommendedJob {

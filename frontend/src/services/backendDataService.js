@@ -405,7 +405,9 @@ export async function fetchRecommendedJobs() {
   }
   const data = await readResponseData(response);
   const results = Array.isArray(data?.results) ? data.results : [];
-  return results
+  // An empty list comes with the backend's reason (already applied, no skill
+  // fit, out of range...), so the page never guesses at it.
+  const jobs = results
     .map((entry) => {
       const job = normalizeBackendJob(entry.job);
       if (!job) {
@@ -422,6 +424,7 @@ export async function fetchRecommendedJobs() {
       };
     })
     .filter(Boolean);
+  return { jobs, emptyMessage: typeof data?.empty_message === "string" ? data.empty_message : "" };
 }
 
 export async function fetchNotifications(username) {

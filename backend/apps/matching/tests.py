@@ -1087,3 +1087,77 @@ class RecommendedJobsLeaveOutTests(TestCase):
         for status in [JobApplication.STATUS_WITHDRAWN, JobApplication.STATUS_CLOSED]:
             JobApplication.objects.filter(pk=application.pk).update(status=status)
             self.assertIn(self.job.id, self.recommended_ids(), status)
+
+
+class RecommendedJobsEmptyReasonTests(TestCase):
+    """An empty "Find Jobs for Me" says why. It always blamed the households'
+    search radius, even for a worker who had already applied to the only job
+    that fits, posted with no radius at all (2026-12-03)."""
+
+    def setUp(self):
+        RecommendedWorkersRankingTests.setUp(self)
+        JobPosting.objects.filter(pk=self.job.pk).update(geographic_boundary="unlimited", max_distance_km=999999.0)
+        self.profile = RecommendedWorkersRankingTests.create_worker_profile(
+            self, "reason-worker", ["House Cleaning"], daily_rate="500.00"
+        )
+        self.worker = self.profile.user
+        self.client.defaults["HTTP_AUTHORIZATION"] = f"Bearer {create_jwt_token({'user_id': self.worker.id})}"
+        self.route = {"distance_km": 4.0, "route_points": []}
+
+    def fetch(self):
+        with patch("apps.matching.recommendations.get_road_route_for_match", return_value=self.route):
+            response = self.client.get(reverse("recommended-jobs"))
+        self.assertEqual(response.status_code, 200)
+        return response.json()
+
+    def assert_reason(self, reason):
+        from apps.matching.recommendations import EMPTY_MESSAGES
+
+        data = self.fetch()
+        self.assertEqual(data["results"], [])
+        self.assertEqual(data["empty_reason"], reason)
+        self.assertEqual(data["empty_message"], EMPTY_MESSAGES[reason])
+
+    def test_a_list_with_results_carries_no_reason(self):
+        data = self.fetch()
+        self.assertEqual([row["job"]["id"] for row in data["results"]], [self.job.id])
+        self.assertEqual(data["empty_reason"], "")
+        self.assertEqual(data["empty_message"], "")
+
+    def test_already_applied_or_invited_is_named_not_the_radius(self):
+        application = JobApplication.objects.create(job=self.job, worker=self.worker)
+        for status in [
+            JobApplication.STATUS_PENDING,
+            JobApplication.STATUS_HIRE_REQUESTED,
+            JobApplication.STATUS_REJECTED,
+        ]:
+            JobApplication.objects.filter(pk=application.pk).update(status=status)
+            self.assert_reason("already_applied")
+
+    def test_out_of_range_when_a_fitting_job_is_beyond_its_radius(self):
+        JobPosting.objects.filter(pk=self.job.pk).update(geographic_boundary="1km", max_distance_km=1.0)
+        self.assert_reason("out_of_range")
+
+    def test_out_of_range_wins_when_only_some_fitting_jobs_were_applied_to(self):
+        JobPosting.objects.filter(pk=self.job.pk).update(geographic_boundary="1km", max_distance_km=1.0)
+        applied = JobPosting.objects.create(
+            household=self.household, title="Second", job_type="House Cleaning", required_skill="House Cleaning",
+            schedule="Flexible schedule", location_label="Isabang, Tayabas", latitude="13.9622745",
+            longitude="121.5632841", service_rate="500.00", geographic_boundary="unlimited", max_distance_km=999999.0,
+        )
+        JobApplication.objects.create(job=applied, worker=self.worker)
+        self.assert_reason("out_of_range")
+
+    def test_no_skill_fit(self):
+        JobPosting.objects.filter(pk=self.job.pk).update(required_skill="Welding", job_type="Welding")
+        self.assert_reason("no_skill_fit")
+
+    def test_no_open_jobs(self):
+        JobPosting.objects.filter(pk=self.job.pk).update(status=JobPosting.STATUS_CANCELLED)
+        self.assert_reason("no_open_jobs")
+
+    def test_own_profile_gaps(self):
+        UserProfile.objects.filter(pk=self.profile.pk).update(skills=[])
+        self.assert_reason("no_skills")
+        UserProfile.objects.filter(pk=self.profile.pk).update(skills=["House Cleaning"], latitude=None, longitude=None)
+        self.assert_reason("no_location")

@@ -6,7 +6,12 @@ from rest_framework.views import APIView
 from apps.accounts.models import UserProfile
 from apps.jobs.models import JobPosting
 from apps.jobs.services import workers_held_from
-from apps.matching.recommendations import get_recommended_jobs, get_recommended_workers
+from apps.matching.recommendations import (
+    EMPTY_MESSAGES,
+    get_recommended_jobs,
+    get_recommended_workers,
+    recommended_jobs_empty_reason,
+)
 from apps.matching.serializers import (
     MatchRequestSerializer,
     MatchResultSerializer,
@@ -45,7 +50,15 @@ class RecommendedJobsView(APIView):
         serializer = RecommendedJobSerializer(
             recommendations, many=True, context={"request": request}
         )
-        return Response({"results": serializer.data})
+        # An empty list says why, worded here so web and mobile agree.
+        empty_reason = "" if recommendations else recommended_jobs_empty_reason(request.user)
+        return Response(
+            {
+                "results": serializer.data,
+                "empty_reason": empty_reason,
+                "empty_message": EMPTY_MESSAGES.get(empty_reason, ""),
+            }
+        )
 
 
 class RecommendedWorkersView(APIView):
