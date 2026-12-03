@@ -326,10 +326,23 @@ function App() {
   // A sign-out forgets the selection so the next account in this tab starts
   // fresh. Only a signed-in -> signed-out change counts: currentUser is also
   // null at mount, before the session is restored.
+  //
+  // It also forgets the accounts this one was allowed to see. The profile
+  // refresh merges over what is already held, so a household signing in
+  // after a worker or an admin in the same tab kept their copies: another
+  // worker's verification request (ID type, documents, notes), email, phone
+  // and exact pin showed on the household's worker profile (2026-12-03). The
+  // next sign-in fetches these again, as a fresh page load does.
   const previousUserRef = useRef(currentUser);
   useEffect(() => {
     if (previousUserRef.current && !currentUser) {
       setSelectedJobId(null);
+      if (!IS_DEMO_MODE) {
+        setRegisteredWorkers([]);
+        setRegisteredHouseholds([]);
+        setVerificationRequests([]);
+        setMatchedWorkersByJob({});
+      }
     }
     previousUserRef.current = currentUser;
   }, [currentUser]);

@@ -631,13 +631,6 @@ export default function AppViews({
     Boolean(selectedWorker) &&
     !selectedWorkerHireButtonDisabled &&
     String(selectedWorker.verification || "").toLowerCase() !== "verified";
-  const selectedWorkerVerificationRequest =
-    selectedWorker
-      ? verificationRequests.find((item) => item.id === selectedWorker.verificationRequestId) ||
-        verificationRequests.find((item) => item.workerId === selectedWorker.id) ||
-        selectedWorker.verificationSubmission ||
-        null
-      : null;
   const householdWorkerFeedback = currentHousehold?.receivedFeedback || [];
   const householdSubmittedReviews = currentHousehold?.givenFeedback || [];
   // What the household actually wrote, newest first. The automatic 3.5 for
@@ -7630,54 +7623,9 @@ export default function AppViews({
                         )}
                       </div>
                     </div>
-                    {selectedWorkerVerificationRequest && (
-                      <div className="profile-card mb-3">
-                        <div className="profile-card-head">Verification Details</div>
-                        <div className="p-3">
-                          <div className="d-grid gap-2">
-                            {[
-                              ["Status", selectedWorkerVerificationRequest.status || selectedWorker.verification || "Pending"],
-                              ["Primary ID", selectedWorkerVerificationRequest.primaryIdName],
-                              ["Secondary Document", selectedWorkerVerificationRequest.secondaryDocName],
-                              ["Submitted", formatTimestamp(selectedWorkerVerificationRequest.submittedAt)],
-                              ["Reviewed", formatTimestamp(selectedWorkerVerificationRequest.reviewedAt)],
-                              ["Worker Notes", selectedWorkerVerificationRequest.notes],
-                              ["Admin Note", selectedWorkerVerificationRequest.reviewNote],
-                            ]
-                              .filter(([, value]) => value)
-                              .map(([label, value]) => (
-                                <p className="mb-0 small d-flex justify-content-between gap-3" key={label}>
-                                  <span className="text-muted">{label}</span>
-                                  <strong className="text-end">{value || "Not provided"}</strong>
-                                </p>
-                              ))}
-                          </div>
-                          {(selectedWorkerVerificationRequest.primaryIdPreview ||
-                            selectedWorkerVerificationRequest.secondaryDocPreview) && (
-                            <div className="d-flex flex-wrap gap-2 mt-3">
-                              {selectedWorkerVerificationRequest.primaryIdPreview && (
-                                <button
-                                  className="btn btn-outline-secondary btn-sm"
-                                  type="button"
-                                  onClick={() => openFilePreview(selectedWorkerVerificationRequest.primaryIdPreview)}
-                                >
-                                  View Primary ID
-                                </button>
-                              )}
-                              {selectedWorkerVerificationRequest.secondaryDocPreview && (
-                                <button
-                                  className="btn btn-outline-secondary btn-sm"
-                                  type="button"
-                                  onClick={() => openFilePreview(selectedWorkerVerificationRequest.secondaryDocPreview)}
-                                >
-                                  View Secondary Document
-                                </button>
-                              )}
-                            </div>
-                          )}
-                        </div>
-                      </div>
-                    )}
+                    {/* No verification details here: a worker's ID type, documents and notes
+                        are for the worker and the admins only. The Verified badge is what a
+                        household needs (2026-12-03). */}
                   </div>
                 </div>
                 <div className="row g-3">
