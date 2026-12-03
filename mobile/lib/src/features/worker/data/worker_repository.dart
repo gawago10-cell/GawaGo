@@ -216,6 +216,24 @@ class WorkerRepository {
     await GawaGoApi.delete('/accounts/me/portfolio/skills/$skillId/');
   }
 
+  /// Sets one listed skill's level, or clears it with '' (the web's
+  /// "Level not set").
+  Future<void> updatePortfolioSkill(int skillId, String proficiency) async {
+    await GawaGoApi.patch(
+      '/accounts/me/portfolio/skills/$skillId/',
+      body: {'proficiency': proficiency},
+    );
+  }
+
+  /// Replaces the skills matching reads, as the web's Your Skills dialog
+  /// does. The portfolio follows: a dropped skill leaves it, and the server
+  /// keeps its level and ratings for when it is added back.
+  Future<WorkerProfile> saveSkills(List<String> skills) async {
+    return WorkerProfile.fromJson(
+      await GawaGoApi.patch('/accounts/me/', body: {'skills': skills}),
+    );
+  }
+
   Future<void> addCertification({
     required String certificateName,
     required String certificateType,
@@ -240,6 +258,36 @@ class WorkerRepository {
     }
     await GawaGoApi.multipartPost(
       '/accounts/me/portfolio/certifications/',
+      fields: fields,
+      files: {'certificate_file': filePath},
+    );
+  }
+
+  /// Changes a certificate's details, and its file when [filePath] is given.
+  /// A reviewed certificate whose details change goes back for review.
+  Future<void> updateCertification(
+    int certificationId, {
+    required String certificateName,
+    required String certificateType,
+    String issuer = '',
+    String issueDate = '',
+    String expiryDate = '',
+    String? filePath,
+  }) async {
+    final path = '/accounts/me/portfolio/certifications/$certificationId/';
+    final fields = {
+      'certificate_name': certificateName,
+      'certificate_type': certificateType,
+      'issuer': issuer,
+      if (issueDate.isNotEmpty) 'issue_date': issueDate,
+      if (expiryDate.isNotEmpty) 'expiry_date': expiryDate,
+    };
+    if (filePath == null) {
+      await GawaGoApi.patch(path, body: fields);
+      return;
+    }
+    await GawaGoApi.multipartPatch(
+      path,
       fields: fields,
       files: {'certificate_file': filePath},
     );
@@ -271,15 +319,15 @@ class WorkerRepository {
   }
 
   /// Photos are optional on an edit: leaving both out renames the sample
-  /// without re-uploading anything.
+  /// without re-uploading anything. A null [description] keeps the saved one.
   Future<void> updateWorkSample(
     int itemId, {
     required String title,
-    required String description,
+    String? description,
     String? beforePath,
     String? afterPath,
   }) async {
-    final fields = {'title': title, 'description': description};
+    final fields = {'title': title, 'description': ?description};
     final files = <String, String>{
       if (beforePath != null) ...{
         'image': beforePath,
