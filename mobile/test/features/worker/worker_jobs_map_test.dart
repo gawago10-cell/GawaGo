@@ -59,6 +59,23 @@ void main() {
     expect(grouped.unmapped.single.title, 'No pin yet');
   });
 
+  test('a job is pinned where it is, not at the ~1 km grid', () {
+    final exact = WorkerJob.fromJson({
+      'id': 9,
+      'title': 'Cleaner',
+      'household_name': 'Ramon Villanueva',
+      'status': 'open',
+      'latitude': 14.0239424,
+      'longitude': 121.589092,
+      'approximate_latitude': 14.02,
+      'approximate_longitude': 121.59,
+    });
+    final grouped = groupJobsByMapArea([exact]);
+
+    expect(grouped.areas.single.point.latitude, 14.0239424);
+    expect(grouped.areas.single.point.longitude, 121.589092);
+  });
+
   testWidgets('tapping a far, non-matching pin still opens its jobs', (
     tester,
   ) async {

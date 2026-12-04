@@ -21,13 +21,15 @@ function toPoint(latitude, longitude) {
   return [lat, lng];
 }
 
-// Jobs arrive snapped to a ~1 km grid, so several often share one spot.
-// One pin per spot, listing every job there, keeps them all reachable.
+// A job is pinned where its household put it. Jobs at the same spot (one
+// household's several jobs) share a pin that lists every job there. The
+// grid-snapped point is only a fallback for a job that arrives without an
+// exact one.
 function groupJobsByArea(jobs) {
   const groups = new Map();
   const unmapped = [];
   jobs.forEach((job) => {
-    const point = toPoint(job.approximateLatitude, job.approximateLongitude);
+    const point = toPoint(job.latitude, job.longitude) || toPoint(job.approximateLatitude, job.approximateLongitude);
     if (!point) {
       unmapped.push(job);
       return;
@@ -96,6 +98,8 @@ export default function WorkerJobsMap({ jobs, worker, getDistanceLabel, onViewDe
     .map((job) =>
       [
         job.id,
+        job.latitude,
+        job.longitude,
         job.approximateLatitude,
         job.approximateLongitude,
         job.jobTitle,
@@ -328,8 +332,7 @@ export default function WorkerJobsMap({ jobs, worker, getDistanceLabel, onViewDe
           </span>
         )}
         <span className="worker-jobs-map-note">
-          Pins mark the general area (about 1 km) to keep the map readable. Open a job to see its exact location and
-          the route from your place.
+          Pins mark where each job is. Open a job to see the route from your place.
         </span>
         {unmapped.length > 0 && (
           <span className="worker-jobs-map-note">

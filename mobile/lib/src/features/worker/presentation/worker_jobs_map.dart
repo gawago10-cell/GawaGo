@@ -27,16 +27,17 @@ class JobMapArea {
   String get key => '${point.latitude},${point.longitude}';
 }
 
-/// Groups [jobs] by their approximate coordinates. Jobs without any go to
-/// [unmapped] so the screen can say they only appear in the list.
+/// Groups [jobs] by where they are: the job's own pin, or the grid-snapped
+/// point when it has no exact one. Jobs without either go to [unmapped] so
+/// the screen can say they only appear in the list.
 ({List<JobMapArea> areas, List<WorkerJob> unmapped}) groupJobsByMapArea(
   List<WorkerJob> jobs,
 ) {
   final areas = <String, JobMapArea>{};
   final unmapped = <WorkerJob>[];
   for (final job in jobs) {
-    final lat = job.approximateLatitude;
-    final lng = job.approximateLongitude;
+    final lat = job.latitude ?? job.approximateLatitude;
+    final lng = job.longitude ?? job.approximateLongitude;
     if (lat == null || lng == null) {
       unmapped.add(job);
       continue;
@@ -64,7 +65,7 @@ String _initials(String name) {
   return '${parts[0][0]}${parts[1][0]}'.toUpperCase();
 }
 
-/// Find Jobs "Map View": every open job pinned at its approximate area, near
+/// Find Jobs "Map View": every open job pinned where it is, near
 /// or far, matching the worker's skills or not. Tapping a pin lists the jobs
 /// posted there with the same View Details / Apply actions as the list.
 class WorkerJobsMap extends StatefulWidget {
@@ -670,9 +671,8 @@ class _MapLegend extends StatelessWidget {
           ),
           const SizedBox(height: 4),
           const Text(
-            'Pins mark the general area (about 1 km) to keep the map '
-            'readable. Open a job to see its exact location and the route '
-            'from your place.',
+            'Pins mark where each job is. Open a job to see the route from '
+            'your place.',
             style: TextStyle(fontWeight: FontWeight.w500),
           ),
           if (unmappedCount > 0)
