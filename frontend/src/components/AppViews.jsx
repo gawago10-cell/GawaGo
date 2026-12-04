@@ -4,7 +4,6 @@ import { buildAdminNavItems } from "../utils/roles";
 import HomeView from "./HomeView";
 import ComplaintModal from "./ComplaintModal";
 import AdminCredentialsQueue from "./AdminCredentialsQueue";
-import SkillRatingForm from "./SkillRatingForm";
 import { CertificateThumb } from "./CertificatePreview";
 import HouseholdJobMapPanel from "./HouseholdJobMapPanel";
 import JobImageUpload from "./JobImageUpload";
@@ -260,7 +259,6 @@ export default function AppViews({
   }, [view]);
   // Offered right after a household's review, as on mobile: per-skill
   // ratings (AGENTS.md II.A) roll up into the worker's portfolio skills.
-  const [skillRatingTarget, setSkillRatingTarget] = useState(null);
   const [householdFeedbackDateFilter, setHouseholdFeedbackDateFilter] = useState("");
   const [householdNotificationDateFilter, setHouseholdNotificationDateFilter] = useState("");
   const [householdReviewDateFilter, setHouseholdReviewDateFilter] = useState("");
@@ -1523,6 +1521,53 @@ export default function AppViews({
   function getWorkerToReviewForJob(job) {
     return getAssignedWorkerForJob(job, (application) => application.householdCanReview);
   }
+  // The worker a hire stands for. The worker list leaves suspended accounts
+  // out, but their hire still stands: the dashboard said "No worker hired
+  // yet" for it (household dashboard audit, 2026-11-13), so name them from
+  // the hire itself.
+  function getWorkerForApplication(application) {
+    const matchedWorker = registeredWorkers.find((worker) => isSameWorker(worker, application));
+    if (matchedWorker) {
+      return matchedWorker;
+    }
+    return {
+      id: application.workerId,
+      username: application.workerUsername,
+      firstName: application.workerName,
+      lastName: "",
+      verification: application.workerVerification,
+      unavailable: application.workerAvailable === false,
+      fromHireOnly: true,
+    };
+  }
+  // Every worker hired on a job, each with this household's rating of them
+  // and whether one is still owed. A job can hire several workers, and the
+  // Completed cards showed only the first.
+  function getHiredWorkersForJob(job) {
+    if (!job) {
+      return [];
+    }
+    const hired = (job.applications || []).filter((application) =>
+      ["Completed", "Hired"].includes(application.status),
+    );
+    if (hired.length === 0) {
+      const worker = getAssignedWorkerForJob(job);
+      return worker
+        ? [{ key: String(worker.id), worker, review: getHouseholdReviewForJobWorker(job, worker), canReview: Boolean(job.canReview) }]
+        : [];
+    }
+    return hired.map((application) => {
+      const worker = getWorkerForApplication(application);
+      return {
+        key: String(application.id ?? application.workerId),
+        worker,
+        review: getHouseholdReviewForJobWorker(job, worker),
+        // With several hires each carries its own flag; a single hire is
+        // the job's own.
+        canReview: hired.length > 1 ? Boolean(application.householdCanReview) : Boolean(job.canReview),
+      };
+    });
+  }
   function getAssignedWorkerForJob(job, preferApplication = null) {
     if (!job) {
       return null;
@@ -1532,25 +1577,8 @@ export default function AppViews({
       (preferApplication && applications.find(preferApplication)) ||
       applications.find((application) => ["Completed", "Hired"].includes(application.status)) ||
       null;
-    const matchedWorker =
-      acceptedApplication &&
-      registeredWorkers.find((worker) => isSameWorker(worker, acceptedApplication));
-    if (matchedWorker) {
-      return matchedWorker;
-    }
-    // The worker list leaves suspended accounts out, but their hire still
-    // stands: the dashboard said "No worker hired yet" for it (household
-    // dashboard audit, 2026-11-13). Name them from the hire itself.
     if (acceptedApplication) {
-      return {
-        id: acceptedApplication.workerId,
-        username: acceptedApplication.workerUsername,
-        firstName: acceptedApplication.workerName,
-        lastName: "",
-        verification: acceptedApplication.workerVerification,
-        unavailable: acceptedApplication.workerAvailable === false,
-        fromHireOnly: true,
-      };
+      return getWorkerForApplication(acceptedApplication);
     }
     const matchedWorkerId = (job.matchedWorkerIds || [])[0];
     return registeredWorkers.find((worker) => String(worker.id) === String(matchedWorkerId)) || null;
@@ -1702,6 +1730,49 @@ export default function AppViews({
     setSelectedJobId(job.id);
     setSelectedWorkerId(null);
     setDashboardModal({ type: "applicants", jobId: job.id });
+  };
+  // The workers hired on a finished job, one clickable row each: a row opens
+  // that worker's rating, and one already rated shows its score instead.
+  const renderHiredWorkerPicks = (job) => {
+    const entries = getHiredWorkersForJob(job);
+    if (entries.length === 0) {
+      return (
+        <div className="household-process-worker-row empty">
+          <div className="household-process-mini-avatar">?</div>
+          <div>
+            <span>Worker record unavailable</span>
+          </div>
+        </div>
+      );
+    }
+    return (
+      <ul className="household-process-worker-list">
+        {entries.map((entry) => {
+          const name = getDisplayName(entry.worker.firstName, entry.worker.lastName, entry.worker.username);
+          const score = entry.review ? reviewScore(entry.review) : null;
+          return (
+            <li key={entry.key}>
+              <button
+                type="button"
+                className={`household-process-worker-pick ${entry.canReview ? "" : "rated"}`}
+                disabled={!entry.canReview}
+                aria-label={entry.canReview ? `Rate ${name}` : `${name}, already rated`}
+                onClick={() => openDashboardRateModal(job, entry.worker)}
+              >
+                <span className="household-process-mini-avatar">{String(name).slice(0, 2).toUpperCase()}</span>
+                <span className="household-process-worker-pick-text">
+                  <strong>{name}</strong>
+                  <small>{entry.worker.verification || "Verified"}</small>
+                </span>
+                <span className="household-process-worker-pick-state">
+                  {entry.canReview ? "Rate" : score != null ? `★ ${score.toFixed(1)} · Rated` : "Rated"}
+                </span>
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    );
   };
   const openDashboardRateModal = (job, worker) => {
     setSelectedJobId(job.id);
@@ -6337,14 +6408,17 @@ export default function AppViews({
                         <span>Waiting for your rating</span>
                       </header>
                       <div className="p-3 d-grid gap-2">
-                        {pendingHouseholdReviewJobs.map((job) => {
-                          const worker = getWorkerToReviewForJob(job);
+                        {pendingHouseholdReviewJobs.flatMap((job) => {
+                          // One line per hired worker still owed a rating.
+                          const owed = getHiredWorkersForJob(job).filter((entry) => entry.canReview);
+                          return (owed.length > 0 ? owed : [{ key: "unavailable", worker: null, review: null }]).map((entry) => {
+                          const worker = entry.worker;
                           const workerName = worker
                             ? getDisplayName(worker.firstName, worker.lastName, worker.username)
                             : "Your worker";
-                          const standIn = getHouseholdReviewForJobWorker(job, worker);
+                          const standIn = entry.review;
                           return (
-                            <div className="review-item household-rating-waiting-item" key={job.id}>
+                            <div className="review-item household-rating-waiting-item" key={`${job.id}-${entry.key}`}>
                               <div>
                                 <p className="mb-1 fw-semibold">{workerName}</p>
                                 <p className="mb-1 small text-muted">{job.jobTitle || job.serviceType}</p>
@@ -6364,6 +6438,7 @@ export default function AppViews({
                               </button>
                             </div>
                           );
+                          });
                         })}
                       </div>
                     </article>
@@ -7155,13 +7230,10 @@ export default function AppViews({
                           ? historyCancelledJobs
                           : historyHouseholdJobs
                       ).map((job) => {
-                        const worker = getWorkerToReviewForJob(job);
-                        const workerName = worker
-                          ? getDisplayName(worker.firstName, worker.lastName, worker.username)
-                          : null;
-                        const review = getHouseholdReviewForJobWorker(job, worker);
                         const isCancelled = job.status === "Cancelled";
-                        const starRating = Math.round((review && reviewScore(review)) || 0);
+                        // Every worker hired on the job gets their own block, so
+                        // each can be rated (and their rating read) from here.
+                        const hiredEntries = isCancelled ? [] : getHiredWorkersForJob(job);
                         return (
                           <article key={job.id} className={`household-history-card ${isCancelled ? "cancelled" : ""}`}>
                             <div className="household-history-top">
@@ -7222,7 +7294,18 @@ export default function AppViews({
                                 </div>
                               </div>
                             ) : (
-                              <div className="household-history-body">
+                              (hiredEntries.length > 0
+                                ? hiredEntries
+                                : [{ key: "unavailable", worker: null, review: null, canReview: false }]
+                              ).map((entry) => {
+                              const worker = entry.worker;
+                              const workerName = worker
+                                ? getDisplayName(worker.firstName, worker.lastName, worker.username)
+                                : null;
+                              const review = entry.review;
+                              const starRating = Math.round((review && reviewScore(review)) || 0);
+                              return (
+                              <div className="household-history-body" key={entry.key}>
                                 <div className="household-history-worker">
                                   <div className="household-history-worker-avatar">
                                     {worker ? String(workerName).slice(0, 2).toUpperCase() : "?"}
@@ -7285,7 +7368,7 @@ export default function AppViews({
                                       )}
                                       {/* The automatic 3.5 hid the Rate button,
                                           though a real rating still replaces it. */}
-                                      {review.isAutomatic && job.canReview && (
+                                      {review.isAutomatic && entry.canReview && (
                                         <button
                                           type="button"
                                           className="household-history-rate-btn mt-2"
@@ -7338,6 +7421,8 @@ export default function AppViews({
                                   )}
                                 </div>
                               </div>
+                              );
+                              })
                             )}
                           </article>
                         );
@@ -8129,9 +8214,8 @@ export default function AppViews({
                     <div className="household-process-grid">
                       {pendingHouseholdReviewJobs.map((job) => {
                         const worker = getWorkerToReviewForJob(job);
-                        const workerName = worker
-                          ? getDisplayName(worker.firstName, worker.lastName, worker.username)
-                          : null;
+                        const hiredEntries = getHiredWorkersForJob(job);
+                        const ratedCount = hiredEntries.filter((entry) => !entry.canReview).length;
                         return (
                           <article key={job.id} className="household-process-card">
                             <div className="household-process-card-top">
@@ -8144,19 +8228,13 @@ export default function AppViews({
                                 <h3>{job.jobTitle || job.serviceType}</h3>
                                 <span className="household-process-status-line review">
                                   <i aria-hidden="true" />
-                                  Completed &middot; Rate your worker
+                                  {hiredEntries.length > 1
+                                    ? `Completed · ${ratedCount} of ${hiredEntries.length} rated`
+                                    : "Completed · Rate your worker"}
                                 </span>
                               </div>
                             </div>
-                            <div className={`household-process-worker-row ${worker ? "" : "empty"}`}>
-                              <div className="household-process-mini-avatar">
-                                {worker ? String(workerName).slice(0, 2).toUpperCase() : "?"}
-                              </div>
-                              <div>
-                                <span>{worker ? workerName : "Worker record unavailable"}</span>
-                                {worker && <small>{worker.verification || "Verified"}</small>}
-                              </div>
-                            </div>
+                            {renderHiredWorkerPicks(job)}
                             <p className="household-process-meta">
                               {formatRate(job.offeredRate, job.rateType)} &middot; {job.barangay || "Location not set"}
                             </p>
@@ -8439,20 +8517,9 @@ export default function AppViews({
                 <form
                   className="gg-rate-form"
                   onSubmit={async (event) => {
-                    const ratedJob = selectedJob;
-                    const ratedWorker = selectedWorker;
                     const submitted = await handleHouseholdReviewSubmit(event);
                     if (submitted) {
                       closeDashboardModal();
-                      if (ratedJob && ratedWorker?.id) {
-                        setSkillRatingTarget({
-                          jobId: ratedJob.id,
-                          workerId: ratedWorker.id,
-                          workerName: getDisplayName(ratedWorker.firstName, ratedWorker.lastName, ratedWorker.username),
-                          jobTitle: ratedJob.jobTitle || ratedJob.serviceType,
-                          jobSkill: ratedJob.requiredSkill || ratedJob.serviceType,
-                        });
-                      }
                     }
                   }}
                 >
@@ -8489,26 +8556,6 @@ export default function AppViews({
                   </div>
                 </form>
               </div>
-            </div>
-          </div>
-        )}
-
-        {skillRatingTarget && (
-          <div className="gg-modal-backdrop" role="dialog" aria-modal="true" aria-label="Rate skills">
-            <div className="gg-skill-rating-panel" onClick={(event) => event.stopPropagation()}>
-              <SkillRatingForm
-                key={`${skillRatingTarget.jobId}-${skillRatingTarget.workerId}`}
-                jobId={skillRatingTarget.jobId}
-                workerId={skillRatingTarget.workerId}
-                workerName={skillRatingTarget.workerName}
-                jobTitle={skillRatingTarget.jobTitle}
-                jobSkill={skillRatingTarget.jobSkill}
-                onSubmitSuccess={() => {
-                  setSkillRatingTarget(null);
-                  addToast("Skill ratings saved.", "success");
-                }}
-                onCancel={() => setSkillRatingTarget(null)}
-              />
             </div>
           </div>
         )}

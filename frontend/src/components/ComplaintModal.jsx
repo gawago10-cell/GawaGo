@@ -3,14 +3,39 @@ import React, { useEffect, useState } from "react";
 import { createComplaint, fetchMyComplaints } from "../services/backendDataService";
 import { formatJobDate } from "../utils/formatters";
 
-const COMPLAINT_TYPES = [
-  { value: "payment_issue", label: "Payment Issue" },
-  { value: "quality_of_work", label: "Quality of Work" },
-  { value: "no_show", label: "No Show" },
-  { value: "safety_concern", label: "Safety Concern" },
-  { value: "behavior", label: "Inappropriate Behavior" },
-  { value: "other", label: "Other" },
-];
+// What each side can complain about (the backend refuses a type that isn't
+// on its side's list): a household reports a worker, a worker reports a
+// household, so the two lists, and the wording around them, differ.
+const OTHER_TYPE_MAX_LENGTH = 60;
+const COMPLAINT_TYPES = {
+  household: [
+    { value: "quality_of_work", label: "Quality of Work" },
+    { value: "no_show", label: "No Show" },
+    { value: "safety_concern", label: "Safety Concern" },
+    { value: "behavior", label: "Inappropriate Behavior" },
+    { value: "property_damage", label: "Damage or Theft" },
+    { value: "other", label: "Other" },
+  ],
+  worker: [
+    { value: "payment_issue", label: "Payment Issue" },
+    { value: "job_misrepresented", label: "Job Not as Described" },
+    { value: "unsafe_conditions", label: "Unsafe Working Conditions" },
+    { value: "behavior", label: "Inappropriate Behavior" },
+    { value: "other", label: "Other" },
+  ],
+};
+const WORDING = {
+  household: {
+    about: "the worker",
+    placeholder: "Tell us what the worker did or didn't do...",
+    hint: "Include the dates and times, and anything that shows what happened on the job.",
+  },
+  worker: {
+    about: "the household",
+    placeholder: "Tell us what happened with the household...",
+    hint: "Include the dates, what was agreed for the job and what you were given or told.",
+  },
+};
 
 /**
  * "File a Complaint" -- an incident filed against a specific job's other
@@ -22,7 +47,10 @@ const MAX_EVIDENCE = 5;
 
 export default function ComplaintModal({ isOpen, onClose, onSubmitted, job, role, applicants = [] }) {
   const isHousehold = role === "household";
+  const types = COMPLAINT_TYPES[isHousehold ? "household" : "worker"];
+  const wording = WORDING[isHousehold ? "household" : "worker"];
   const [complaintType, setComplaintType] = useState("");
+  const [otherType, setOtherType] = useState("");
   const [respondentId, setRespondentId] = useState("");
   const [description, setDescription] = useState("");
   const [evidence, setEvidence] = useState([]);
@@ -33,6 +61,7 @@ export default function ComplaintModal({ isOpen, onClose, onSubmitted, job, role
   useEffect(() => {
     if (!isOpen) return;
     setComplaintType("");
+    setOtherType("");
     setRespondentId("");
     setDescription("");
     setEvidence([]);
@@ -70,6 +99,10 @@ export default function ComplaintModal({ isOpen, onClose, onSubmitted, job, role
       setError("Please select a complaint type.");
       return;
     }
+    if (complaintType === "other" && !otherType.trim()) {
+      setError("Tell us what kind of complaint this is.");
+      return;
+    }
     if (!description.trim()) {
       setError("Please describe what happened.");
       return;
@@ -86,6 +119,7 @@ export default function ComplaintModal({ isOpen, onClose, onSubmitted, job, role
         jobId: job.id,
         respondentId: isHousehold ? Number(respondentId) : undefined,
         complaintType,
+        otherType: complaintType === "other" ? otherType.trim() : "",
         description: description.trim(),
         evidence,
       });
@@ -108,8 +142,8 @@ export default function ComplaintModal({ isOpen, onClose, onSubmitted, job, role
           </div>
           <div className="modal-body">
             <p className="small text-muted mb-3">
-              About <strong>{job?.jobTitle || job?.serviceType || "this job"}</strong>. Your complaint goes
-              directly to our admin team for review.
+              About <strong>{job?.jobTitle || job?.serviceType || "this job"}</strong>. Your complaint about{" "}
+              {wording.about} goes directly to our admin team for review.
             </p>
             {alreadyOpen && (
               <div className="gg-complaint-open-note" role="status">
@@ -141,19 +175,42 @@ export default function ComplaintModal({ isOpen, onClose, onSubmitted, job, role
             )}
 
             <div className="mb-3">
-              <label className="form-label fw-bold">Complaint Type *</label>
+              <label className="form-label fw-bold" htmlFor="complaint-type">Complaint Type *</label>
               <select
+                id="complaint-type"
                 className="form-select"
                 value={complaintType}
-                onChange={(event) => setComplaintType(event.target.value)}
+                onChange={(event) => {
+                  setComplaintType(event.target.value);
+                  setError("");
+                }}
               >
                 <option value="">Select a type...</option>
-                {COMPLAINT_TYPES.map((type) => (
+                {types.map((type) => (
                   <option key={type.value} value={type.value}>
                     {type.label}
                   </option>
                 ))}
               </select>
+              {complaintType === "other" && (
+                <div className="mt-2">
+                  <label className="form-label fw-bold" htmlFor="complaint-other-type">
+                    What kind of complaint is it? *
+                  </label>
+                  <input
+                    id="complaint-other-type"
+                    type="text"
+                    className="form-control"
+                    maxLength={OTHER_TYPE_MAX_LENGTH}
+                    placeholder="e.g. Noise at night"
+                    value={otherType}
+                    onChange={(event) => {
+                      setOtherType(event.target.value);
+                      setError("");
+                    }}
+                  />
+                </div>
+              )}
             </div>
 
             <div className="mb-3">
@@ -161,13 +218,11 @@ export default function ComplaintModal({ isOpen, onClose, onSubmitted, job, role
               <textarea
                 className="form-control"
                 rows={5}
-                placeholder="Please provide details about what happened..."
+                placeholder={wording.placeholder}
                 value={description}
                 onChange={(event) => setDescription(event.target.value)}
               />
-              <small className="text-muted">
-                Be specific and include dates, times, and any relevant details that help us understand the issue.
-              </small>
+              <small className="text-muted">{wording.hint}</small>
             </div>
 
             <div className="mb-3">

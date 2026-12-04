@@ -32,6 +32,9 @@ const TYPE_LABELS = {
   no_show: "No Show",
   safety_concern: "Safety Concern",
   behavior: "Inappropriate Behavior",
+  property_damage: "Damage or Theft",
+  job_misrepresented: "Job Not as Described",
+  unsafe_conditions: "Unsafe Working Conditions",
   other: "Other",
 };
 
@@ -394,7 +397,7 @@ export default function AdminComplaintsQueue({
                 {complaints.map((complaint) => (
                   <tr key={complaint.id} onClick={() => openDetail(complaint)}>
                     <td className="admin-reports-id">{reportCode(complaint.id)}</td>
-                    <td>{TYPE_LABELS[complaint.complaintType] || complaint.complaintType}</td>
+                    <td>{complaint.complaintTypeLabel || TYPE_LABELS[complaint.complaintType] || complaint.complaintType}</td>
                     <td>
                       <PartyCell username={complaint.complainantUsername} detail={complaint.complainantDetail} />
                     </td>
@@ -426,7 +429,7 @@ export default function AdminComplaintsQueue({
               <div>
                 <p className="gg-modal-kicker">{reportCode(selected.id)}</p>
                 <h2>
-                  {TYPE_LABELS[selected.complaintType] || selected.complaintType} —{" "}
+                  {selected.complaintTypeLabel || TYPE_LABELS[selected.complaintType] || selected.complaintType} —{" "}
                   {selected.jobName || selected.jobTitle || "Complaint"}
                 </h2>
               </div>

@@ -66,6 +66,7 @@ class _ReportIssueDialog extends StatefulWidget {
 class _ReportIssueDialogState extends State<_ReportIssueDialog> {
   String? _complaintType;
   int? _respondentId;
+  final _otherType = TextEditingController();
   final _description = TextEditingController();
   final List<String> _evidencePaths = [];
   bool _submitting = false;
@@ -109,14 +110,24 @@ class _ReportIssueDialogState extends State<_ReportIssueDialog> {
 
   @override
   void dispose() {
+    _otherType.dispose();
     _description.dispose();
     super.dispose();
   }
+
+  /// The types this side can pick from, and the wording around them.
+  List<String> get _types =>
+      widget.isHousehold ? householdComplaintTypes : workerComplaintTypes;
+  String get _about => widget.isHousehold ? 'the worker' : 'the household';
 
   Future<void> _submit() async {
     if (_submitting) return;
     if (_complaintType == null) {
       setState(() => _error = 'Please select a complaint type.');
+      return;
+    }
+    if (_complaintType == 'other' && _otherType.text.trim().isEmpty) {
+      setState(() => _error = 'Tell us what kind of complaint this is.');
       return;
     }
     if (_description.text.trim().isEmpty) {
@@ -137,6 +148,7 @@ class _ReportIssueDialogState extends State<_ReportIssueDialog> {
         jobId: widget.jobId,
         respondentId: widget.isHousehold ? _respondentId : null,
         complaintType: _complaintType!,
+        otherType: _complaintType == 'other' ? _otherType.text.trim() : '',
         description: _description.text.trim(),
         evidencePaths: _evidencePaths,
       );
@@ -255,8 +267,8 @@ class _ReportIssueDialogState extends State<_ReportIssueDialog> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                'About "${widget.jobTitle}". Your complaint goes directly '
-                'to our admin team for review.',
+                'About "${widget.jobTitle}". Your complaint about $_about '
+                'goes directly to our admin team for review.',
                 style: const TextStyle(
                   color: GawaGoColors.textMuted,
                   fontSize: 12.5,
@@ -297,30 +309,56 @@ class _ReportIssueDialogState extends State<_ReportIssueDialog> {
               DropdownButtonFormField<String>(
                 initialValue: _complaintType,
                 decoration: const InputDecoration(hintText: 'Select a type...'),
-                items: complaintTypeLabels.entries
+                items: _types
                     .map(
-                      (entry) => DropdownMenuItem(
-                        value: entry.key,
-                        child: Text(entry.value),
+                      (type) => DropdownMenuItem(
+                        value: type,
+                        child: Text(complaintTypeLabels[type] ?? type),
                       ),
                     )
                     .toList(),
-                onChanged: (value) => setState(() => _complaintType = value),
+                onChanged: (value) => setState(() {
+                  _complaintType = value;
+                  _error = null;
+                }),
               ),
+              if (_complaintType == 'other') ...[
+                const SizedBox(height: 10),
+                _requiredLabel('What kind of complaint is it?'),
+                TextField(
+                  controller: _otherType,
+                  maxLength: otherComplaintTypeMaxLength,
+                  onChanged: (_) {
+                    if (_error != null) setState(() => _error = null);
+                  },
+                  decoration: const InputDecoration(
+                    hintText: 'e.g. Noise at night',
+                    counterText: '',
+                  ),
+                ),
+              ],
               const SizedBox(height: 14),
               _requiredLabel('Description'),
               TextField(
                 controller: _description,
                 maxLines: 4,
-                decoration: const InputDecoration(
-                  hintText: 'Please provide details about what happened...',
+                decoration: InputDecoration(
+                  hintText: widget.isHousehold
+                      ? "Tell us what the worker did or didn't do..."
+                      : 'Tell us what happened with the household...',
                 ),
               ),
               const SizedBox(height: 6),
-              const Text(
-                'Be specific and include dates, times, and any relevant '
-                'details that help us understand the issue.',
-                style: TextStyle(fontSize: 11.5, color: GawaGoColors.textMuted),
+              Text(
+                widget.isHousehold
+                    ? 'Include the dates and times, and anything that shows '
+                          'what happened on the job.'
+                    : 'Include the dates, what was agreed for the job and '
+                          'what you were given or told.',
+                style: const TextStyle(
+                  fontSize: 11.5,
+                  color: GawaGoColors.textMuted,
+                ),
               ),
               const SizedBox(height: 14),
               _optionalLabel('Photo evidence'),
@@ -498,7 +536,9 @@ class _ReportIssueDialogState extends State<_ReportIssueDialog> {
                       borderRadius: BorderRadius.circular(10),
                     ),
                   ),
-                  child: Text(_submitting ? 'Submitting...' : 'Submit Complaint'),
+                  child: Text(
+                    _submitting ? 'Submitting...' : 'Submit Complaint',
+                  ),
                 ),
               ),
             ],

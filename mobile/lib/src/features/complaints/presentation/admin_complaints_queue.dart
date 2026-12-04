@@ -183,8 +183,7 @@ class _QueueRow extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    complaintTypeLabels[complaint.complaintType] ??
-                        complaint.complaintType,
+                    complaint.typeLabel,
                     style: const TextStyle(
                       color: GawaGoColors.ink,
                       fontWeight: FontWeight.w800,

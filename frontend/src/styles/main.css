@@ -10603,6 +10603,74 @@ a,
   font-weight: 600;
 }
 
+/* The workers hired on a finished job: one clickable row each, opening that
+   worker's rating. A row already rated shows its score and can't be clicked. */
+.household-process-worker-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.45rem;
+}
+
+.household-process-worker-pick {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  width: 100%;
+  padding: 0.5rem 0.65rem;
+  text-align: left;
+  background: var(--gg-card);
+  border: 1px solid var(--gg-border);
+  border-radius: 12px;
+  color: var(--gg-text);
+  cursor: pointer;
+}
+
+.household-process-worker-pick:not(:disabled):hover,
+.household-process-worker-pick:not(:disabled):focus-visible {
+  border-color: var(--gg-primary);
+  box-shadow: 0 0 0 2px rgba(159, 192, 91, 0.3);
+  outline: none;
+}
+
+.household-process-worker-pick-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.household-process-worker-pick-text strong {
+  display: block;
+  font-size: 0.85rem;
+  font-weight: 700;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.household-process-worker-pick-text small {
+  display: block;
+  font-size: 0.74rem;
+  font-weight: 500;
+  color: var(--gg-dark-2);
+}
+
+.household-process-worker-pick-state {
+  flex: none;
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--gg-brand-start);
+}
+
+.household-process-worker-pick.rated {
+  cursor: default;
+  background: transparent;
+}
+
+.household-process-worker-pick.rated .household-process-worker-pick-state {
+  color: var(--gg-dark-2);
+}
+
 .household-process-meta {
   font-size: 0.82rem;
   color: var(--gg-dark-2);
@@ -15973,26 +16041,6 @@ a,
 .admin-platform-report .admin-reports-table-card {
   margin-bottom: 1rem;
 }
-
-/* Per-skill rating step after a household review. */
-.gg-skill-rating-panel {
-  width: min(600px, 100%);
-  max-height: calc(100vh - 2rem);
-  overflow-y: auto;
-  border-radius: 12px;
-}
-
-.gg-skill-rating-panel .skill-rating-form {
-  max-width: none !important;
-  background: var(--gg-card) !important;
-}
-
-@media (max-width: 480px) {
-  .gg-skill-rating-panel .skill-rating-form {
-    padding: 1.25rem !important;
-  }
-}
-
 
 /* ---------- Brand intro (components/IntroSplash.jsx) ---------- */
 .gg-intro {

@@ -22,6 +22,9 @@ const TYPE_LABELS = {
   no_show: "No Show",
   safety_concern: "Safety Concern",
   behavior: "Inappropriate Behavior",
+  property_damage: "Damage or Theft",
+  job_misrepresented: "Job Not as Described",
+  unsafe_conditions: "Unsafe Working Conditions",
   other: "Other",
 };
 
@@ -344,7 +347,7 @@ export default function MyComplaintsView({
                         </div>
                         <div className="my-report-type-title">
                           <span className="my-report-type-name">
-                            {TYPE_LABELS[complaint.complaintType] || complaint.complaintType}
+                            {complaint.complaintTypeLabel || TYPE_LABELS[complaint.complaintType] || complaint.complaintType}
                           </span>
                           {(complaint.respondentName || complaint.respondentUsername) && (
                             <span className="my-report-direction by-you">

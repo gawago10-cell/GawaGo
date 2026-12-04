@@ -445,6 +445,7 @@ class Command(BaseCommand):
                 respondent=self.users[respondent],
                 job=self.jobs[key],
                 defaults={"complaint_type": kind, "status": status, "description": description,
+                          "other_type": "Schedule changes" if kind == Complaint.TYPE_OTHER else "",
                           "resolution": resolution or None},
             )
 

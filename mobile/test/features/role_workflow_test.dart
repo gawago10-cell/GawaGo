@@ -1381,6 +1381,88 @@ void main() {
     expect(find.text('No worker was hired'), findsWidgets);
   });
 
+  testWidgets('a completed job lists every hired worker, each one tappable', (
+    tester,
+  ) async {
+    Map<String, dynamic> hire(
+      int id,
+      String username,
+      String name,
+      bool owes,
+    ) => {
+      'id': id,
+      'worker_id': id * 10,
+      'worker_username': username,
+      'worker_name': name,
+      'status': 'completed',
+      'household_can_review': owes,
+      'worker_verification_status': 'verified',
+      'worker_rating_label': 'No ratings yet',
+      'worker_rating_count': 0,
+      'worker_skills': ['Cooking'],
+    };
+    await SessionStorage.save(
+      const AuthSession(accessToken: 'household-token', role: 'household'),
+    );
+    GawaGoApi.setClient(
+      MockClient((request) async {
+        final path = request.url.path;
+        if (path.endsWith('/jobs/')) {
+          return _json([
+            {
+              'id': 51,
+              'household_username': 'maria',
+              'title': 'Cook for a party',
+              'job_type': 'Cooking',
+              'location_label': 'Isabang, Tayabas City',
+              'service_rate': '500.00',
+              'rate_type': 'daily',
+              'workers_needed': 3,
+              'hired_count': 3,
+              'status': 'completed',
+              'can_review': true,
+              'job_start_date': '2026-11-30',
+              'job_end_date': '2026-12-01',
+              'applications': [
+                hire(1, 'hazel', 'Hazel Detera', true),
+                hire(2, 'ivy', 'Ivy Mendoza', true),
+                hire(3, 'jun', 'Jun Reyes', false),
+              ],
+              'images': [],
+            },
+          ]);
+        }
+        if (path.endsWith('/reviews/')) return _json([]);
+        return _householdDashboardResponses(request);
+      }),
+    );
+    tester.view.physicalSize = const Size(1200, 4000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(
+      MaterialApp(home: HouseholdHomeScreen(onLogout: () {})),
+    );
+    await tester.pumpAndSettle();
+
+    // All three hires are on the card, not just the first, and the card
+    // says how many of them are rated.
+    expect(find.text('Completed · 1 of 3 rated'), findsOneWidget);
+    expect(find.text('Hazel Detera'), findsOneWidget);
+    expect(find.text('Ivy Mendoza'), findsOneWidget);
+    expect(find.text('Jun Reyes'), findsOneWidget);
+    expect(find.text('Rate'), findsNWidgets(2));
+    expect(find.text('Rated'), findsOneWidget);
+
+    // Tapping the second worker's row rates that worker, not the first.
+    await tester.tap(find.text('Ivy Mendoza'));
+    await tester.pumpAndSettle();
+    expect(find.text('How was your experience?'), findsOneWidget);
+    expect(find.textContaining('Ivy Mendoza'), findsWidgets);
+    // No per-skill rating step follows any more.
+    expect(find.textContaining('Add another skill to rate'), findsNothing);
+  });
+
   testWidgets('household My Jobs cards and tabs work as on the web', (
     tester,
   ) async {

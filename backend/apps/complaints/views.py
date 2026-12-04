@@ -140,8 +140,14 @@ class ComplaintCreateView(APIView):
             data={
                 "job": job.id,
                 "complaint_type": request.data.get("complaint_type"),
+                "other_type": request.data.get("other_type") or "",
                 "description": request.data.get("description"),
-            }
+            },
+            context={
+                "allowed_types": Complaint.HOUSEHOLD_TYPES
+                if job.household_id == user.id
+                else Complaint.WORKER_TYPES
+            },
         )
         serializer.is_valid(raise_exception=True)
         complaint = serializer.save(complainant=user, respondent_id=respondent_id)
@@ -151,8 +157,12 @@ class ComplaintCreateView(APIView):
         # superadmins who can open the queue are told it exists.
         notify_admins(
             title="New complaint to review",
-            message=f"A new {complaint.get_complaint_type_display().lower()} complaint was filed. "
-            "Review it in Complaints.",
+            message=(
+                "A new complaint was filed. "
+                if complaint.complaint_type == Complaint.TYPE_OTHER
+                else f"A new {complaint.get_complaint_type_display().lower()} complaint was filed. "
+            )
+            + "Review it in Complaints.",
             superadmins_only=True,
         )
         return Response(
@@ -289,7 +299,7 @@ def _complaints_csv_response(complaints):
                 _csv_cell(value)
                 for value in (
                     f"CMP-{complaint.id:03d}",
-                    complaint.get_complaint_type_display(),
+                    complaint.type_label,
                     complaint.get_status_display(),
                     _party_name(complaint.complainant, complaint.complainant_username),
                     _party_role(complaint.complainant),
@@ -388,7 +398,7 @@ class ComplaintUpdateAdminView(APIView):
             log_admin_action(
                 request.user,
                 AdminActionLog.ACTION_COMPLAINT_STATUS_CHANGED,
-                target_label=f"Complaint #{complaint.id} ({complaint.get_complaint_type_display()})",
+                target_label=f"Complaint #{complaint.id} ({complaint.type_label})",
                 target_type="complaint",
                 target_id=complaint.id,
                 detail=f"-> {complaint.get_status_display()}",

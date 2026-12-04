@@ -28,6 +28,7 @@ class ComplaintRepository {
     required int jobId,
     int? respondentId,
     required String complaintType,
+    String otherType = '',
     required String description,
     List<String> evidencePaths = const [],
   }) async {
@@ -39,6 +40,7 @@ class ComplaintRepository {
           'job': '$jobId',
           if (respondentId != null) 'respondent': '$respondentId',
           'complaint_type': complaintType,
+          'other_type': otherType,
           'description': description,
         },
         fileField: 'evidence',
@@ -53,6 +55,7 @@ class ComplaintRepository {
         'job': jobId,
         if (respondentId != null) 'respondent': respondentId,
         'complaint_type': complaintType,
+        'other_type': otherType,
         'description': description,
       },
     );

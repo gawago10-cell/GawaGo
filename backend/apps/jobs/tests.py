@@ -3056,7 +3056,7 @@ class SecondScanFixTests(TestCase):
 
         JobApplication.objects.create(job=self.job, worker=self.worker)
         self.client.force_authenticate(user=self.worker)
-        payload = {"job": self.job.id, "complaint_type": "no_show", "description": "Nobody was home."}
+        payload = {"job": self.job.id, "complaint_type": "payment_issue", "description": "Nobody was home."}
         first = self.client.post(reverse("complaint-create"), payload, format="json")
         self.assertEqual(first.status_code, 201)
         second = self.client.post(reverse("complaint-create"), payload, format="json")

@@ -113,6 +113,88 @@ class ComplaintCreateViewTests(TestCase):
         self.assertEqual(response.status_code, 201)
         self.assertEqual(response.data["respondent_username"], "report-household")
 
+    def test_each_side_can_only_use_its_own_complaint_types(self):
+        # A household has no "Payment Issue" about the person it pays, and a
+        # worker has no "No Show" about the household.
+        authenticate(self.client, self.household)
+        refused = self.client.post(
+            reverse("complaint-create"),
+            {
+                "job": self.job.id,
+                "respondent": self.worker.id,
+                "complaint_type": "payment_issue",
+                "description": "Not a household complaint.",
+            },
+        )
+        self.assertEqual(refused.status_code, 400)
+        self.assertIn("complaint_type", refused.data)
+
+        authenticate(self.client, self.worker)
+        refused = self.client.post(
+            reverse("complaint-create"),
+            {"job": self.job.id, "complaint_type": "no_show", "description": "Not a worker complaint."},
+        )
+        self.assertEqual(refused.status_code, 400)
+        self.assertIn("complaint_type", refused.data)
+        self.assertEqual(Complaint.objects.count(), 0)
+
+        for kind in ("job_misrepresented", "unsafe_conditions"):
+            accepted = self.client.post(
+                reverse("complaint-create"),
+                {"job": self.job.id, "complaint_type": kind, "description": f"A {kind} complaint."},
+            )
+            self.assertEqual(accepted.status_code, 201, accepted.data)
+            Complaint.objects.all().delete()
+
+        authenticate(self.client, self.household)
+        accepted = self.client.post(
+            reverse("complaint-create"),
+            {
+                "job": self.job.id,
+                "respondent": self.worker.id,
+                "complaint_type": "property_damage",
+                "description": "A vase was broken.",
+            },
+        )
+        self.assertEqual(accepted.status_code, 201, accepted.data)
+
+    def test_other_needs_the_filer_to_name_the_kind_of_complaint(self):
+        authenticate(self.client, self.worker)
+        payload = {"job": self.job.id, "complaint_type": "other", "description": "Something else happened."}
+
+        missing = self.client.post(reverse("complaint-create"), payload)
+        self.assertEqual(missing.status_code, 400)
+        self.assertIn("other_type", missing.data)
+
+        blank = self.client.post(reverse("complaint-create"), {**payload, "other_type": "   "})
+        self.assertEqual(blank.status_code, 400)
+
+        too_long = self.client.post(reverse("complaint-create"), {**payload, "other_type": "x" * 61})
+        self.assertEqual(too_long.status_code, 400)
+        self.assertEqual(Complaint.objects.count(), 0)
+
+        named = self.client.post(reverse("complaint-create"), {**payload, "other_type": "Noise at night"})
+        self.assertEqual(named.status_code, 201, named.data)
+        self.assertEqual(named.data["other_type"], "Noise at night")
+        self.assertEqual(named.data["complaint_type_label"], "Other: Noise at night")
+
+    def test_a_fixed_type_ignores_any_custom_name_sent_with_it(self):
+        authenticate(self.client, self.worker)
+
+        response = self.client.post(
+            reverse("complaint-create"),
+            {
+                "job": self.job.id,
+                "complaint_type": "payment_issue",
+                "other_type": "Something else",
+                "description": "Was not paid the agreed rate.",
+            },
+        )
+
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertEqual(response.data["other_type"], "")
+        self.assertEqual(response.data["complaint_type_label"], "Payment Issue")
+
     def test_unrelated_user_cannot_report_a_job(self):
         authenticate(self.client, self.other_worker)
 
@@ -615,7 +697,13 @@ class ComplaintConfidentialityTests(TestCase):
         detail = self.client.get(self.detail_url)
         created = self.client.post(
             reverse("complaint-create"),
-            {"job": self.job.id, "respondent": self.worker.id, "complaint_type": "other", "description": "x"},
+            {
+                "job": self.job.id,
+                "respondent": self.worker.id,
+                "complaint_type": "other",
+                "other_type": "Noise at night",
+                "description": "x",
+            },
             content_type="application/json",
         )
 

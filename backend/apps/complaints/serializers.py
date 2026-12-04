@@ -67,6 +67,9 @@ class ComplaintSerializer(serializers.ModelSerializer):
     job_status = serializers.CharField(source="job.status", read_only=True, allow_null=True)
     job_title = serializers.SerializerMethodField()
     evidence = ComplaintEvidenceSerializer(many=True, read_only=True)
+    # The wording clients show ("Other: Noise at night"), so the three of them
+    # never word a type themselves.
+    complaint_type_label = serializers.CharField(source="type_label", read_only=True)
 
     class Meta:
         model = Complaint
@@ -82,6 +85,8 @@ class ComplaintSerializer(serializers.ModelSerializer):
             "job_service_type",
             "job_status",
             "complaint_type",
+            "complaint_type_label",
+            "other_type",
             "description",
             "evidence",
             "status",
@@ -103,6 +108,7 @@ class ComplaintSerializer(serializers.ModelSerializer):
             "job_title",
             "job_service_type",
             "job_status",
+            "complaint_type_label",
             "evidence",
             "status",
             "resolution",
@@ -112,6 +118,29 @@ class ComplaintSerializer(serializers.ModelSerializer):
 
     def validate_description(self, value):
         return sanitize_text(value)
+
+    def validate_other_type(self, value):
+        return sanitize_text(value or "")
+
+    def validate_complaint_type(self, value):
+        # The create view passes the types this filer may use (a household's
+        # differ from a worker's); without them any known type is accepted.
+        allowed = self.context.get("allowed_types")
+        if allowed is not None and value not in allowed:
+            raise serializers.ValidationError("Choose one of the complaint types listed for you.")
+        return value
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        if "complaint_type" not in attrs:
+            return attrs
+        if attrs["complaint_type"] == Complaint.TYPE_OTHER:
+            if not (attrs.get("other_type") or "").strip():
+                raise serializers.ValidationError({"other_type": "Tell us what kind of complaint this is."})
+        else:
+            # A custom name only goes with "Other".
+            attrs["other_type"] = ""
+        return attrs
 
     def get_respondent_name(self, obj):
         if obj.respondent is None:

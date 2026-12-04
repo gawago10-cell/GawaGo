@@ -412,8 +412,7 @@ class _ComplaintCard extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      complaintTypeLabels[complaint.complaintType] ??
-                          complaint.complaintType,
+                      complaint.typeLabel,
                       style: _text(15.68, weight: FontWeight.w700),
                     ),
                     if (about.isNotEmpty) ...[

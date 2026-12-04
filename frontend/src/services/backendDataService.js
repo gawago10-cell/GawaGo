@@ -546,11 +546,13 @@ export async function fetchMyComplaints(statusFilter) {
   return records.map(normalizeBackendComplaint).filter(Boolean);
 }
 
-export async function createComplaint({ jobId, respondentId, complaintType, description, evidence = [] }) {
+export async function createComplaint({ jobId, respondentId, complaintType, otherType = "", description, evidence = [] }) {
   const fields = {
     job: jobId,
     respondent: respondentId,
     complaint_type: complaintType,
+    // What the filer called it when they chose "Other".
+    other_type: otherType,
     description,
   };
   // Photos force multipart; without them keep the plain JSON body so the

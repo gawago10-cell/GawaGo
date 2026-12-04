@@ -568,6 +568,9 @@ export function normalizeBackendComplaint(complaint) {
     jobServiceType: complaint.job_service_type || "",
     jobStatus: complaint.job_status || "",
     complaintType: complaint.complaint_type || "",
+    // "Other: Noise at night" when the filer named one; worded by the backend.
+    complaintTypeLabel: complaint.complaint_type_label || "",
+    otherType: complaint.other_type || "",
     description: complaint.description || "",
     evidence: (complaint.evidence || [])
       .map((item) => ({ id: item.id, imageUrl: item.image_url || "" }))

@@ -234,7 +234,7 @@ Note that decimal fields such as a skill's `average_rating` serialize as **strin
 
 ### Skill Ratings
 
-`POST /api/accounts/jobs/{job_id}/skill-ratings/` — Auth: Bearer required, must be the job's household.
+`POST /api/accounts/jobs/{job_id}/skill-ratings/` — Auth: Bearer required, must be the job's household. (The web and mobile apps no longer show a per-skill rating step after a review, so they don't call this; the endpoint and the ratings already stored remain.)
 
 ```json
 {"skill": 3, "rating": 5, "feedback": "Spotless work."}
@@ -709,7 +709,7 @@ All three scopes share this envelope, so one client renderer covers every role. 
 
 ## Complaints ("File a Complaint")
 
-An incident report against a specific job's other party — a household reporting a worker, or a worker reporting a household (payment issue, quality of work, no-show, safety concern, inappropriate behavior, other) — reviewed and resolved by admin. Distinct from Reports above: this is a case to investigate, not a personal activity summary.
+An incident report against a specific job's other party — a household reporting a worker, or a worker reporting a household (each side has its own list of types, below) — reviewed and resolved by admin. Distinct from Reports above: this is a case to investigate, not a personal activity summary.
 
 Every report must be tied to a job the filer has a real stake in, at **any** job status (not only completed) — a live safety concern doesn't have to wait for the job to finish. The respondent is derived by the server, never accepted from the client:
 
@@ -728,6 +728,15 @@ Every report must be tied to a job the filer has a real stake in, at **any** job
   "description": "Worker never showed up for the scheduled cleaning."
 }
 ```
+`complaint_type` must be one of the filer's own side's types, and the server refuses the other side's with 400:
+
+| Filer | Allowed `complaint_type` |
+| --- | --- |
+| Household (about a worker) | `quality_of_work`, `no_show`, `safety_concern`, `behavior`, `property_damage`, `other` |
+| Worker (about the household) | `payment_issue`, `job_misrepresented`, `unsafe_conditions`, `behavior`, `other` |
+
+`other` needs an `other_type` (up to 60 characters) saying what kind of complaint it is; for any other type `other_type` is cleared. Every report returns `complaint_type_label`, the wording clients show ("Quality of Work", or "Other: Noise at night" when the filer named one) -- clients never build it themselves.
+
 `respondent` is required when the filer is the job's household; omit it as a worker (it's derived). Returns 403 if the filer has no relationship to the job (not its household, no application on it), 400 if `job` is missing or the named `respondent` has no application on that job.
 
 `GET /api/complaints/admin/?status=&type=` — Auth: `IsPlatformSuperAdmin`. Lists every complaint, optionally filtered. Add `export=csv` for the same set as a CSV download (complaint ID, type, status, complainant and respondent with roles, job, description, resolution, filed and updated times; staff notes are left out, and cells that start like a spreadsheet formula are prefixed with `'`).
@@ -775,6 +784,8 @@ Response shape (all endpoints):
   "job_service_type": "Test Service",
   "job_status": "completed",
   "complaint_type": "no_show",
+  "complaint_type_label": "No Show",
+  "other_type": "",
   "description": "Worker never showed up for the scheduled cleaning.",
   "evidence": [
     {"id": 4, "image_url": "http://localhost:8000/media/complaint_evidence/11/sink.jpg", "uploaded_at": "2026-09-15T09:02:11+08:00", "order": 0}

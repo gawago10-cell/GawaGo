@@ -136,34 +136,6 @@ class HouseholdRepository {
     );
   }
 
-  /// Rates individual skills on a completed job. Sent one request per skill
-  /// (that is the endpoint's shape), and stops at the first failure so the
-  /// caller can tell the person rather than half-saving silently.
-  /// Posts one rating per skill. Ids found in [unlistedSkillNames] are not
-  /// real portfolio entries but skills the worker never listed (the job's own
-  /// skill): those are sent by name and the backend files the rating under
-  /// that worker, as the web client does.
-  Future<void> rateSkills(
-    HouseholdJob job,
-    Map<int, int> ratingsBySkillId, {
-    int? workerId,
-    Map<int, String> unlistedSkillNames = const {},
-  }) async {
-    for (final entry in ratingsBySkillId.entries) {
-      final unlistedName = unlistedSkillNames[entry.key];
-      await GawaGoApi.post(
-        '/accounts/jobs/${job.id}/skill-ratings/',
-        body: unlistedName != null
-            ? {
-                'skill_name': unlistedName,
-                'worker_id': workerId,
-                'rating': entry.value,
-              }
-            : {'skill': entry.key, 'rating': entry.value},
-      );
-    }
-  }
-
   /// Another worker's public portfolio -- the rated skills, certificates and
   /// work samples a household reads before hiring. Distinct from the worker's
   /// own `/accounts/me/portfolio/`, which only serves the signed-in user.

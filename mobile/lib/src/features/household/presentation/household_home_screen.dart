@@ -35,7 +35,6 @@ import '../../../shared/widgets/profile_section.dart';
 import '../../../shared/widgets/portfolio_pieces.dart';
 import '../../../shared/widgets/profile_tabs.dart';
 import '../../../shared/widgets/rate_review_dialog.dart';
-import '../../../shared/widgets/rate_skills_dialog.dart';
 import '../../../shared/widgets/report_issue_dialog.dart';
 import '../../../shared/widgets/review_history.dart';
 import '../../../shared/widgets/reason_dialog.dart';
@@ -536,8 +535,11 @@ class _DashboardState extends State<_Dashboard> {
     }
   }
 
-  Future<void> _rateWorker(HouseholdJob job) async {
-    final worker = _workerToReview(job);
+  Future<void> _rateWorker(
+    HouseholdJob job, [
+    HouseholdApplication? application,
+  ]) async {
+    final worker = application ?? _workerToReview(job);
     if (worker == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('No worker is assigned to this job yet.')),
@@ -570,9 +572,6 @@ class _DashboardState extends State<_Dashboard> {
           ),
     );
     if (submitted) {
-      if (mounted) {
-        await _offerSkillRatings(context, widget.repository, job, worker);
-      }
       _reload();
       if (mounted) {
         ScaffoldMessenger.of(
@@ -725,6 +724,8 @@ class _DashboardState extends State<_Dashboard> {
                     _PendingReviewJobCard(
                       job: job,
                       onRate: () => _rateWorker(job),
+                      onRateWorker: (application) =>
+                          _rateWorker(job, application),
                       onReport: () => _reportJob(job),
                     ),
                 ]),
@@ -1626,6 +1627,72 @@ class _InProcessJobCard extends StatelessWidget {
   }
 }
 
+/// One hired worker on a finished job: a tappable row that opens their
+/// rating. A worker already rated shows "Rated" and can't be tapped.
+class _HiredWorkerPick extends StatelessWidget {
+  const _HiredWorkerPick({
+    required this.application,
+    required this.canRate,
+    required this.onTap,
+  });
+
+  final HouseholdApplication application;
+  final bool canRate;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final name = _applicationWorkerName(application);
+    final verified =
+        application.workerVerificationStatus.toLowerCase() == 'verified';
+    return Semantics(
+      button: true,
+      enabled: canRate,
+      label: canRate ? 'Rate $name' : '$name, already rated',
+      child: ExcludeSemantics(
+        child: Material(
+          color: canRate ? GawaGoColors.surface : Colors.transparent,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+            side: const BorderSide(color: GawaGoColors.lineStrong),
+          ),
+          child: InkWell(
+            customBorder: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
+            ),
+            onTap: canRate ? onTap : null,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(10, 8, 12, 8),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: _ProcessWorkerRow(
+                      avatarNames: [name],
+                      title: name,
+                      subtitle: verified ? 'Verified' : 'Not Yet Verified',
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    canRate ? 'Rate' : 'Rated',
+                    style: _processText(
+                      13,
+                      weight: FontWeight.w700,
+                      color: canRate
+                          ? GawaGoColors.leafDeep
+                          : GawaGoColors.inkMuted,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// A completed job still waiting for the household's rating, under
 /// "COMPLETED" on the Dashboard, part for part the web's: Rate & Review with
 /// a Report button beside it. It doesn't leave My Jobs though: that page is
@@ -1634,11 +1701,15 @@ class _PendingReviewJobCard extends StatelessWidget {
   const _PendingReviewJobCard({
     required this.job,
     required this.onRate,
+    required this.onRateWorker,
     required this.onReport,
   });
 
   final HouseholdJob job;
   final VoidCallback onRate;
+
+  /// A tapped worker row: rate that worker.
+  final ValueChanged<HouseholdApplication> onRateWorker;
   final VoidCallback onReport;
 
   @override
@@ -1656,9 +1727,11 @@ class _PendingReviewJobCard extends StatelessWidget {
                   application.status == 'completed',
             )
             .firstOrNull;
-    final verified =
-        (worker?.workerVerificationStatus ?? '').toLowerCase() == 'verified';
     final buttonText = _processText(13.6, weight: FontWeight.w700);
+    final hired = _hiredApplications(job);
+    final ratedCount = hired
+        .where((application) => !_owesRating(job, application))
+        .length;
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: _processCardDecoration(),
@@ -1667,21 +1740,29 @@ class _PendingReviewJobCard extends StatelessWidget {
         children: [
           _ProcessCardTop(
             title: job.title,
-            status: 'Completed · Rate your worker',
+            status: hired.length > 1
+                ? 'Completed · $ratedCount of ${hired.length} rated'
+                : 'Completed · Rate your worker',
             tone: _ProcessTone.review,
             icon: Icons.check,
           ),
           const SizedBox(height: _processGap),
-          worker == null
-              ? const _ProcessWorkerRow(
-                  avatarNames: [],
-                  title: 'Worker record unavailable',
-                )
-              : _ProcessWorkerRow(
-                  avatarNames: [_applicationWorkerName(worker)],
-                  title: _applicationWorkerName(worker),
-                  subtitle: verified ? 'Verified' : 'Not Yet Verified',
-                ),
+          if (hired.isEmpty)
+            const _ProcessWorkerRow(
+              avatarNames: [],
+              title: 'Worker record unavailable',
+            )
+          else
+            // Each hired worker is a row of their own, and tapping it rates
+            // that worker.
+            for (final (index, application) in hired.indexed) ...[
+              if (index > 0) const SizedBox(height: 8),
+              _HiredWorkerPick(
+                application: application,
+                canRate: _owesRating(job, application),
+                onTap: () => onRateWorker(application),
+              ),
+            ],
           const SizedBox(height: _processGap),
           _processMeta(job),
           const SizedBox(height: _processGap),
@@ -1934,6 +2015,53 @@ HouseholdApplication? _workerToReview(HouseholdJob job) {
     if (application.householdCanReview) return application;
   }
   return _selectedWorker(job);
+}
+
+/// Every worker hired on a job (hired, or completed with it), in the order
+/// they were hired -- a job can hire several, and the Completed cards showed
+/// only the first.
+List<HouseholdApplication> _hiredApplications(HouseholdJob job) => [
+  for (final application in job.applications)
+    if (application.status == 'hired' || application.status == 'completed')
+      application,
+];
+
+/// Whether this household still owes [application]'s worker a rating. With
+/// several hires each carries its own flag; a single hire is the job's own.
+bool _owesRating(HouseholdJob job, HouseholdApplication? application) =>
+    application == null || _hiredApplications(job).length <= 1
+    ? job.canReview
+    : application.householdCanReview;
+
+/// The hired workers a list shows a block for: [onlyOwed] keeps those still
+/// waiting for a rating. A job whose workers can't be named gets one block
+/// with no worker (null), so it still shows.
+List<HouseholdApplication?> _ratingTargets(
+  HouseholdJob job, {
+  bool onlyOwed = false,
+}) {
+  final hired = _hiredApplications(job);
+  if (hired.isEmpty) return [null];
+  final targets = onlyOwed
+      ? hired.where((application) => _owesRating(job, application)).toList()
+      : hired;
+  return targets.isEmpty ? [null] : targets;
+}
+
+/// This household's review of [application]'s worker on [job]. A job with a
+/// single hire also accepts a review that names no worker we can match.
+GawaGoReview? _reviewOfWorker(
+  HouseholdJob job,
+  HouseholdApplication? application,
+  Iterable<GawaGoReview> reviews,
+) {
+  final onJob = reviews.where((review) => review.jobId == job.id).toList();
+  if (application == null) return onJob.firstOrNull;
+  final byWorker = onJob
+      .where((review) => review.targetUsername == application.workerUsername)
+      .firstOrNull;
+  if (byWorker != null) return byWorker;
+  return _hiredApplications(job).length <= 1 ? onJob.firstOrNull : null;
 }
 
 HouseholdApplication? _selectedWorker(HouseholdJob job) {
@@ -3798,8 +3926,11 @@ class _MyJobsState extends State<_MyJobs> {
     });
   }
 
-  Future<void> _rateWorker(HouseholdJob job) async {
-    final worker = _workerToReview(job);
+  Future<void> _rateWorker(
+    HouseholdJob job, [
+    HouseholdApplication? application,
+  ]) async {
+    final worker = application ?? _workerToReview(job);
     if (worker == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('No worker is assigned to this job yet.')),
@@ -3832,9 +3963,6 @@ class _MyJobsState extends State<_MyJobs> {
           ),
     );
     if (submitted) {
-      if (mounted) {
-        await _offerSkillRatings(context, widget.repository, job, worker);
-      }
       widget.onChanged();
       _reload();
       if (mounted) {
@@ -4002,10 +4130,8 @@ class _MyJobsState extends State<_MyJobs> {
                   padded(
                     _HistoryJobCard(
                       job: job,
-                      review: givenReviews
-                          .where((review) => review.jobId == job.id)
-                          .firstOrNull,
-                      onRate: () => _rateWorker(job),
+                      givenReviews: givenReviews,
+                      onRate: (application) => _rateWorker(job, application),
                       onReport: () => _fileJobComplaint(context, job),
                     ),
                   ),
@@ -4330,14 +4456,16 @@ const _historyMutedChip = Color(0xFFF0EFE9);
 class _HistoryJobCard extends StatelessWidget {
   const _HistoryJobCard({
     required this.job,
-    required this.review,
+    required this.givenReviews,
     required this.onRate,
     required this.onReport,
   });
 
   final HouseholdJob job;
-  final GawaGoReview? review;
-  final VoidCallback onRate;
+  final List<GawaGoReview> givenReviews;
+
+  /// Rate one of the job's hired workers.
+  final ValueChanged<HouseholdApplication?> onRate;
   final VoidCallback onReport;
 
   @override
@@ -4424,12 +4552,16 @@ class _HistoryJobCard extends StatelessWidget {
             if (isCancelled)
               _HistoryCancelledNote(job: job, onReport: onReport)
             else
-              _HistoryCardBody(
-                job: job,
-                review: review,
-                onRate: onRate,
-                onReport: onReport,
-              ),
+              // One block per hired worker, so each can be rated and their
+              // rating read from here.
+              for (final application in _ratingTargets(job))
+                _HistoryCardBody(
+                  job: job,
+                  application: application,
+                  review: _reviewOfWorker(job, application, givenReviews),
+                  onRate: () => onRate(application),
+                  onReport: onReport,
+                ),
           ],
         ),
       ),
@@ -4657,19 +4789,24 @@ class _HistoryCancelledNote extends StatelessWidget {
 class _HistoryCardBody extends StatelessWidget {
   const _HistoryCardBody({
     required this.job,
+    required this.application,
     required this.review,
     required this.onRate,
     required this.onReport,
   });
 
   final HouseholdJob job;
+
+  /// The hired worker this block is about; null when none can be named.
+  final HouseholdApplication? application;
   final GawaGoReview? review;
   final VoidCallback onRate;
   final VoidCallback onReport;
 
   @override
   Widget build(BuildContext context) {
-    final worker = _workerToReview(job);
+    final worker = application ?? _workerToReview(job);
+    final canReview = _owesRating(job, application);
     final name = worker == null
         ? ''
         : (worker.workerName.isNotEmpty
@@ -4864,7 +5001,7 @@ class _HistoryCardBody extends StatelessWidget {
             ],
             // The automatic 3.5 hid the Rate button, though a real rating
             // still replaces it.
-            if (given.isAutomatic && job.canReview) ...[
+            if (given.isAutomatic && canReview) ...[
               const SizedBox(height: 8),
               _HistoryRateButton(
                 label: 'Rate now',
@@ -5433,58 +5570,6 @@ class _JobDetailsSummaryCard extends StatelessWidget {
         ],
       ),
     );
-  }
-}
-
-/// After a review is saved, offers the optional per-skill ratings the web
-/// shows. A failure to load the worker's skills is not worth interrupting the
-/// flow for -- the review itself is already in -- so it just skips.
-Future<void> _offerSkillRatings(
-  BuildContext context,
-  HouseholdRepository repository,
-  HouseholdJob job,
-  HouseholdApplication application,
-) async {
-  final List<RatableSkill> skills;
-  // The job's own skill is always rateable, even if the worker never listed
-  // it -- otherwise the household can't rate the very work it hired them for
-  // (the web client offers it too). It has no portfolio id yet, so it rides
-  // on a placeholder id and is sent by name.
-  const unlistedJobSkillId = -1;
-  final unlistedSkillNames = <int, String>{};
-  try {
-    final portfolio = await repository.getWorkerPortfolio(application.workerId);
-    skills = [
-      for (final skill in portfolio.skills)
-        RatableSkill(id: skill.id, name: skill.skillName),
-    ];
-    final jobSkill = job.requiredSkill.trim();
-    final listed = skills.any(
-      (skill) => skill.name.toLowerCase() == jobSkill.toLowerCase(),
-    );
-    if (jobSkill.isNotEmpty && !listed) {
-      skills.add(RatableSkill(id: unlistedJobSkillId, name: jobSkill));
-      unlistedSkillNames[unlistedJobSkillId] = jobSkill;
-    }
-  } catch (_) {
-    return;
-  }
-  if (!context.mounted) return;
-  final saved = await showRateSkillsDialog(
-    context: context,
-    workerName: application.workerName,
-    skills: skills,
-    onSubmit: (ratings) => repository.rateSkills(
-      job,
-      ratings,
-      workerId: application.workerId,
-      unlistedSkillNames: unlistedSkillNames,
-    ),
-  );
-  if (saved && context.mounted) {
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(const SnackBar(content: Text('Skill ratings saved.')));
   }
 }
 
@@ -6416,9 +6501,6 @@ class _ApplicantDetailState extends State<_ApplicantDetail> {
           ),
     );
     if (submitted) {
-      if (context.mounted) {
-        await _offerSkillRatings(context, repository, job, application);
-      }
       widget.onChanged();
       if (context.mounted) Navigator.pop(context);
     }
@@ -6751,8 +6833,16 @@ class _ProfileFormState extends State<_ProfileForm> {
     }
   }
 
-  Future<void> _rate(HouseholdJob job) async {
-    final submitted = await _rateJobWorker(context, widget.repository, job);
+  Future<void> _rate(
+    HouseholdJob job, [
+    HouseholdApplication? application,
+  ]) async {
+    final submitted = await _rateJobWorker(
+      context,
+      widget.repository,
+      job,
+      application,
+    );
     if (submitted) widget.onReviewed();
   }
 
@@ -7155,14 +7245,19 @@ class _ProfileFormState extends State<_ProfileForm> {
           headerInset: false,
           child: _ReviewItemList(
             children: [
+              // One line per hired worker still owed a rating.
               for (final job in waiting)
-                _WaitingRatingItem(
-                  job: job,
-                  review: widget.givenReviews
-                      .where((review) => review.jobId == job.id)
-                      .firstOrNull,
-                  onRate: () => _rate(job),
-                ),
+                for (final application in _ratingTargets(job, onlyOwed: true))
+                  _WaitingRatingItem(
+                    job: job,
+                    application: application,
+                    review: _reviewOfWorker(
+                      job,
+                      application,
+                      widget.givenReviews,
+                    ),
+                    onRate: () => _rate(job, application),
+                  ),
             ],
           ),
         ),
@@ -7697,17 +7792,21 @@ const _reviewSmallStyle = TextStyle(
 class _WaitingRatingItem extends StatelessWidget {
   const _WaitingRatingItem({
     required this.job,
+    required this.application,
     required this.review,
     required this.onRate,
   });
 
   final HouseholdJob job;
+
+  /// The hired worker still to be rated; null when none can be named.
+  final HouseholdApplication? application;
   final GawaGoReview? review;
   final VoidCallback onRate;
 
   @override
   Widget build(BuildContext context) {
-    final worker = _workerToReview(job);
+    final worker = application ?? _workerToReview(job);
     final name = worker == null
         ? 'Your worker'
         : (worker.workerName.isNotEmpty
@@ -7929,9 +8028,10 @@ class _ReviewPreviewCard extends StatelessWidget {
 Future<bool> _rateJobWorker(
   BuildContext context,
   HouseholdRepository repository,
-  HouseholdJob job,
-) async {
-  final worker = _workerToReview(job);
+  HouseholdJob job, [
+  HouseholdApplication? application,
+]) async {
+  final worker = application ?? _workerToReview(job);
   if (worker == null) {
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(content: Text('No worker is assigned to this job yet.')),
@@ -7963,9 +8063,6 @@ Future<bool> _rateJobWorker(
         ),
   );
   if (!submitted) return false;
-  if (context.mounted) {
-    await _offerSkillRatings(context, repository, job, worker);
-  }
   if (context.mounted) {
     ScaffoldMessenger.of(
       context,

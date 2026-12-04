@@ -18,6 +18,8 @@ class ComplaintReport {
     required this.resolution,
     required this.createdAt,
     this.respondentName = '',
+    this.complaintTypeLabel = '',
+    this.otherType = '',
     this.updatedAt = '',
     this.evidenceUrls = const [],
     this.respondentIsBlocked = false,
@@ -51,6 +53,19 @@ class ComplaintReport {
   }
 
   final String complaintType;
+
+  /// The type as the backend words it ("Other: Noise at night" when the filer
+  /// named one); empty from an older server, where [typeLabel] falls back.
+  final String complaintTypeLabel;
+
+  /// What the filer called it when they chose "Other".
+  final String otherType;
+
+  /// What the screens show for the type.
+  String get typeLabel => complaintTypeLabel.isNotEmpty
+      ? complaintTypeLabel
+      : complaintTypeLabels[complaintType] ?? complaintType;
+
   final String description;
   final String status;
   final String resolution;
@@ -94,6 +109,8 @@ class ComplaintReport {
       jobId: json['job'] == null ? null : _integer(json['job']),
       jobTitle: _text(json['job_title']),
       complaintType: _text(json['complaint_type']),
+      complaintTypeLabel: _text(json['complaint_type_label']),
+      otherType: _text(json['other_type']),
       description: _text(json['description']),
       status: _text(json['status'], 'submitted'),
       resolution: _text(json['resolution']),
@@ -176,8 +193,33 @@ const complaintTypeLabels = {
   'no_show': 'No Show',
   'safety_concern': 'Safety Concern',
   'behavior': 'Inappropriate Behavior',
+  'property_damage': 'Damage or Theft',
+  'job_misrepresented': 'Job Not as Described',
+  'unsafe_conditions': 'Unsafe Working Conditions',
   'other': 'Other',
 };
+
+/// What each side can complain about, in the order the picker lists them (the
+/// backend refuses a type that isn't on its side's list): a household reports
+/// a worker, a worker reports a household.
+const householdComplaintTypes = [
+  'quality_of_work',
+  'no_show',
+  'safety_concern',
+  'behavior',
+  'property_damage',
+  'other',
+];
+const workerComplaintTypes = [
+  'payment_issue',
+  'job_misrepresented',
+  'unsafe_conditions',
+  'behavior',
+  'other',
+];
+
+/// The longest name a filer can give "Other" (the backend's limit).
+const otherComplaintTypeMaxLength = 60;
 
 const complaintStatusLabels = {
   'submitted': 'Submitted',

@@ -25,6 +25,9 @@ class Complaint(models.Model):
     TYPE_NO_SHOW = "no_show"
     TYPE_SAFETY_CONCERN = "safety_concern"
     TYPE_BEHAVIOR = "behavior"
+    TYPE_PROPERTY_DAMAGE = "property_damage"
+    TYPE_JOB_MISREPRESENTED = "job_misrepresented"
+    TYPE_UNSAFE_CONDITIONS = "unsafe_conditions"
     TYPE_OTHER = "other"
     TYPE_CHOICES = [
         (TYPE_PAYMENT_ISSUE, "Payment Issue"),
@@ -32,8 +35,33 @@ class Complaint(models.Model):
         (TYPE_NO_SHOW, "No Show"),
         (TYPE_SAFETY_CONCERN, "Safety Concern"),
         (TYPE_BEHAVIOR, "Inappropriate Behavior"),
+        (TYPE_PROPERTY_DAMAGE, "Damage or Theft"),
+        (TYPE_JOB_MISREPRESENTED, "Job Not as Described"),
+        (TYPE_UNSAFE_CONDITIONS, "Unsafe Working Conditions"),
         (TYPE_OTHER, "Other"),
     ]
+
+    # A household reports a worker and a worker reports a household, so each
+    # side picks from the kinds of complaint that can actually happen to
+    # them -- a household has no "Payment Issue" about the person it pays,
+    # and a worker has no "No Show" about the household. Both can say
+    # "Other" and name the kind themselves (other_type).
+    HOUSEHOLD_TYPES = [
+        TYPE_QUALITY_OF_WORK,
+        TYPE_NO_SHOW,
+        TYPE_SAFETY_CONCERN,
+        TYPE_BEHAVIOR,
+        TYPE_PROPERTY_DAMAGE,
+        TYPE_OTHER,
+    ]
+    WORKER_TYPES = [
+        TYPE_PAYMENT_ISSUE,
+        TYPE_JOB_MISREPRESENTED,
+        TYPE_UNSAFE_CONDITIONS,
+        TYPE_BEHAVIOR,
+        TYPE_OTHER,
+    ]
+    OTHER_TYPE_MAX_LENGTH = 60
 
     # SET_NULL for the same reason the job link below is: deleting an account
     # must never erase a report, least of all one filed against that account.
@@ -57,6 +85,8 @@ class Complaint(models.Model):
     # SET_NULL: deleting a job must never erase a report filed about it.
     job = models.ForeignKey(JobPosting, on_delete=models.SET_NULL, related_name="complaints", null=True, blank=True)
     complaint_type = models.CharField(max_length=50, choices=TYPE_CHOICES)
+    # What the filer called it when they chose "Other"; empty otherwise.
+    other_type = models.CharField(max_length=OTHER_TYPE_MAX_LENGTH, blank=True, default="")
     description = models.TextField()
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default=STATUS_SUBMITTED)
     resolution = models.TextField(blank=True, null=True)
@@ -79,6 +109,14 @@ class Complaint(models.Model):
         if update_fields is not None and snapshots:
             kwargs["update_fields"] = list(update_fields) + snapshots
         super().save(*args, **kwargs)
+
+    @property
+    def type_label(self) -> str:
+        """The type as people read it: "Other: Noise at night" when the filer
+        named one, else the fixed name."""
+        if self.complaint_type == self.TYPE_OTHER and self.other_type:
+            return f"Other: {self.other_type}"
+        return self.get_complaint_type_display()
 
     @property
     def complainant_label(self) -> str:
