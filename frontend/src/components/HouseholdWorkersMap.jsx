@@ -211,7 +211,14 @@ export default function HouseholdWorkersMap({
       return;
     }
     frameRef.current?.includePoints(points);
-    map.fitBounds(L.latLngBounds(points), { padding: [48, 48], maxZoom: 15 });
+    // Keep pins out from under the buttons along the top and the search-radius
+    // rail down the right (about 150 px; on a phone it spans the top instead).
+    const compact = window.matchMedia?.("(max-width: 767px)")?.matches;
+    map.fitBounds(L.latLngBounds(points), {
+      paddingTopLeft: [48, compact ? 150 : 72],
+      paddingBottomRight: [onRadiusChange && !compact ? 170 : 48, 48],
+      maxZoom: 15,
+    });
   };
 
   const recenter = () => {
@@ -281,8 +288,8 @@ export default function HouseholdWorkersMap({
                       <strong>{workerName(worker)}</strong>
                       <span>{worker.verification === "Verified" ? "✓ Verified worker" : "Unverified worker"}</span>
                     </div>
-                    <span className={`worker-jobs-map-tag ${worker.matchesSkill ? "is-match" : ""}`}>
-                      {worker.matchesSkill ? "Matches Skills" : "Other Worker"}
+                    <span className={`worker-jobs-map-tag ${worker.matchesSkill ? "is-match" : "is-other"}`}>
+                      {worker.matchesSkill ? "Matches Skills" : "Different skill"}
                     </span>
                   </div>
                   <div className="worker-jobs-map-job-title-row">
@@ -319,7 +326,7 @@ export default function HouseholdWorkersMap({
           <i className="worker-jobs-map-dot is-match" /> Matches the job&apos;s skill
         </span>
         <span>
-          <i className="worker-jobs-map-dot is-other" /> Other matched workers
+          <i className="worker-jobs-map-dot is-other" /> Available, different skill
         </span>
         {jobPoint && (
           <span>

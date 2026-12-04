@@ -710,15 +710,39 @@ class RecommendedWorkersAiRankingTests(TestCase):
             result["skill_contribution"] + result["proximity_contribution"], result["ai_score"], places=6
         )
 
-    def test_ai_view_leaves_out_workers_with_no_skill_fit(self):
+    def test_ai_view_lists_workers_with_another_skill_after_the_ones_who_fit(self):
+        """The radius is the only filter: a worker whose skill doesn't fit
+        is still available inside it, ranked below every worker whose skill
+        does -- even a verified one ranks below a skill match."""
         self.create_worker_profile("skilled-worker", ["House Cleaning"])
-        self.create_worker_profile("electrician-next-door", ["Electrical Work"])
+        self.create_worker_profile(
+            "verified-electrician-next-door", ["Electrical Work"], verification_status="verified"
+        )
 
-        ai_names = [item["worker_username"] for item in self.fetch_results(rank="ai")["results"]]
-        smart_names = [item["worker_username"] for item in self.fetch_results()["results"]]
+        results = self.fetch_results(rank="ai")["results"]
 
-        self.assertEqual(ai_names, ["skilled-worker"])
-        self.assertIn("electrician-next-door", smart_names)
+        self.assertEqual(
+            [item["worker_username"] for item in results],
+            ["skilled-worker", "verified-electrician-next-door"],
+        )
+        self.assertTrue(results[0]["matches_skill"])
+        self.assertFalse(results[1]["matches_skill"])
+
+    def test_all_radius_lists_every_worker_the_job_can_reach(self):
+        """'All' means every worker, skill or not -- the household asked why
+        12 registered workers showed as 2."""
+        self.job.geographic_boundary = "unlimited"
+        self.job.max_distance_km = 999999
+        self.job.save(update_fields=["geographic_boundary", "max_distance_km"])
+        for index in range(3):
+            self.create_worker_profile(f"cleaner-{index}", ["House Cleaning"])
+        for index in range(4):
+            self.create_worker_profile(f"other-{index}", ["Plumbing"])
+
+        names = [item["worker_username"] for item in self.fetch_results(rank="ai")["results"]]
+
+        self.assertEqual(len(names), 7)
+        self.assertEqual({name.split("-")[0] for name in names[:3]}, {"cleaner"})
 
     def test_scoring_does_not_route_workers_already_outside_the_radius(self):
         """Road distance is never shorter than straight-line, so the AI pass

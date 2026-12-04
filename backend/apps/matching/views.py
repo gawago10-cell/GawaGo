@@ -92,11 +92,12 @@ class RecommendedWorkersView(APIView):
     `rank` selects the ordering: "ai" is what both clients show the
     household -- Smart Matching's rules with the AI score in place of its
     distance step (_ai_rank_key) -- while the default "smart" keeps the
-    plain rule order the job's applicant list ranks by. The AI view leaves
-    out workers with no skill fit at all: AGENTS.md I.C weights skill over
-    distance, and an electrician listed as an "AI match" for a cleaning job
-    because he lives nearby read as a recommendation. They stay in the
-    Smart Matching list, which ranks everyone inside the radius.
+    plain rule order the job's applicant list ranks by. Neither drops a
+    worker for a skill mismatch: the search radius is the only distance
+    filter, and a worker whose skill doesn't fit the job simply ranks below
+    every worker whose skill does (AGENTS.md I.C weights skill over
+    distance), so the household sees them last, flagged as another skill,
+    rather than not at all.
     """
 
     permission_classes = [IsAuthenticated]
@@ -149,13 +150,11 @@ class RecommendedWorkersView(APIView):
         # ones build_match_results just resolved, so it is now cheap.
         results = _merge_ai_scores(job, workers, match_results)
         if rank == RANK_AI:
-            # Drop only real skill mismatches. A worker whose skill matches
-            # but who can't be scored (no saved location) stays, at 0 and
-            # last, so the household still sees them.
-            results = [
-                result for result in results
-                if result["skill_similarity"] > 0 or result["matches_skill"]
-            ]
+            # Everyone inside the job's search radius is "available": skill
+            # fit ranks workers (matching skill first, _ai_rank_key) but no
+            # longer removes them, so widening the radius to "All" lists
+            # every worker the job can reach. A worker the scorer can't rank
+            # (no saved location) stays, at 0 and last.
             results.sort(key=_ai_rank_key)
         return Response(
             {

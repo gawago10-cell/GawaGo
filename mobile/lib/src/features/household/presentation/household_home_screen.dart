@@ -9071,64 +9071,91 @@ class _JobMatchesState extends State<_JobMatches> {
                               "been invited ($applicantCount). You'll find them "
                               'under View Applicants.'
                         : widget.job.geographicBoundary == 'unlimited'
-                        ? 'No workers matched this job yet. Workers need '
-                              'a listed skill that fits it.'
-                        : 'No workers matched this job yet. Workers need '
-                              'listed skills, a saved location, and must '
-                              "fall inside the job's search radius \u2014 "
-                              'widen it on Map View.',
+                        ? 'No workers are available for this job right now.'
+                        : "No workers are available inside this job's search "
+                              'radius yet. Widen it on Map View.',
                   )
                 else
-                  ...visible.map(
-                    (worker) => Padding(
-                      padding: const EdgeInsets.only(bottom: 14),
-                      child: WorkerMatchCard(
-                        name: worker.displayName,
-                        locationLabel: worker.locationLabel,
-                        photoUrl: worker.profilePhotoUrl,
-                        verified:
-                            worker.verificationStatus.toLowerCase() ==
-                            'verified',
-                        matchScore: worker.aiScore,
-                        showScore: true,
-                        ratingLabel: worker.ratingLabel,
-                        ratingCount: worker.ratingCount,
-                        distanceLabel: worker.distanceLabel,
-                        completedJobs: worker.completedJobs,
-                        rateLabel: _shortRate(worker.displayRate),
-                        skills: worker.skills,
-                        bio: worker.bio,
-                        breakdown: AiMatchBreakdown(
-                          skillContribution: worker.skillContribution,
-                          proximityContribution: worker.proximityContribution,
-                          skillSimilarity: worker.skillSimilarity,
-                          distanceKm: worker.distanceKm,
-                          exactSkillMatch: worker.exactSkillMatch,
+                  ...[
+                        (
+                          title: "Matches your job's skill",
+                          other: false,
+                          list: visible
+                              .where((worker) => worker.matchesSkill)
+                              .toList(),
                         ),
-                        requestSent:
-                            _sentWorkerIds.contains(worker.id) ||
-                            _applicationForWorker(
-                                  widget.job,
-                                  worker,
-                                )?.status.toLowerCase() ==
-                                'hire_requested',
-                        requestBlockedLabel: _sentWorkerIds.contains(worker.id)
-                            ? null
-                            : _inviteBlockedLabel(widget.job, worker),
-                        onViewProfile: () => _showWorkerMatchProfile(
-                          context,
-                          repository: widget.repository,
-                          job: widget.job,
-                          worker: worker,
-                          onChanged: widget.onChanged,
-                          onRequestSent: _markRequestSent,
+                        (
+                          title: 'Also available — different skill',
+                          other: true,
+                          list: visible
+                              .where((worker) => !worker.matchesSkill)
+                              .toList(),
                         ),
-                        onSendRequest: _sendingWorkerIds.contains(worker.id)
-                            ? () {}
-                            : () => _sendRequest(worker),
+                      ]
+                      .where((group) => group.list.isNotEmpty)
+                      .expand(
+                        (group) => [
+                          _MatchGroupTitle(
+                            label: group.title,
+                            count: group.list.length,
+                            other: group.other,
+                          ),
+                          ...group.list.map(
+                            (worker) => Padding(
+                              padding: const EdgeInsets.only(bottom: 14),
+                              child: WorkerMatchCard(
+                                name: worker.displayName,
+                                locationLabel: worker.locationLabel,
+                                photoUrl: worker.profilePhotoUrl,
+                                verified:
+                                    worker.verificationStatus.toLowerCase() ==
+                                    'verified',
+                                matchScore: worker.aiScore,
+                                showScore: true,
+                                ratingLabel: worker.ratingLabel,
+                                ratingCount: worker.ratingCount,
+                                distanceLabel: worker.distanceLabel,
+                                completedJobs: worker.completedJobs,
+                                rateLabel: _shortRate(worker.displayRate),
+                                skills: worker.skills,
+                                otherSkill: !worker.matchesSkill,
+                                bio: worker.bio,
+                                breakdown: AiMatchBreakdown(
+                                  skillContribution: worker.skillContribution,
+                                  proximityContribution:
+                                      worker.proximityContribution,
+                                  skillSimilarity: worker.skillSimilarity,
+                                  distanceKm: worker.distanceKm,
+                                  exactSkillMatch: worker.exactSkillMatch,
+                                ),
+                                requestSent:
+                                    _sentWorkerIds.contains(worker.id) ||
+                                    _applicationForWorker(
+                                          widget.job,
+                                          worker,
+                                        )?.status.toLowerCase() ==
+                                        'hire_requested',
+                                requestBlockedLabel:
+                                    _sentWorkerIds.contains(worker.id)
+                                    ? null
+                                    : _inviteBlockedLabel(widget.job, worker),
+                                onViewProfile: () => _showWorkerMatchProfile(
+                                  context,
+                                  repository: widget.repository,
+                                  job: widget.job,
+                                  worker: worker,
+                                  onChanged: widget.onChanged,
+                                  onRequestSent: _markRequestSent,
+                                ),
+                                onSendRequest:
+                                    _sendingWorkerIds.contains(worker.id)
+                                    ? () {}
+                                    : () => _sendRequest(worker),
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
-                    ),
-                  ),
                 const SizedBox(height: 4),
                 if (visible.isEmpty && workers.isEmpty && applicantCount > 0)
                   Padding(
@@ -9164,6 +9191,68 @@ String _shortRate(String rate) {
   if (lower.contains('hour')) return 'PHP $whole/hr';
   if (lower.contains('fixed')) return 'PHP $whole fixed';
   return 'PHP $whole/day';
+}
+
+/// Heading of one section of the matched-workers list: green for workers whose
+/// skill fits the job, yellow for the ones who are available but do something
+/// else.
+class _MatchGroupTitle extends StatelessWidget {
+  const _MatchGroupTitle({
+    required this.label,
+    required this.count,
+    required this.other,
+  });
+
+  final String label;
+  final int count;
+  final bool other;
+
+  @override
+  Widget build(BuildContext context) {
+    final dot = other ? GawaGoColors.otherSkill : GawaGoColors.primary;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(2, 6, 0, 12),
+      child: Row(
+        children: [
+          CircleAvatar(radius: 5, backgroundColor: dot),
+          const SizedBox(width: 8),
+          Flexible(
+            child: Text(
+              label.toUpperCase(),
+              style: TextStyle(
+                color: other
+                    ? GawaGoColors.otherSkillText
+                    : GawaGoColors.leafText,
+                fontSize: 12,
+                fontWeight: FontWeight.w800,
+                letterSpacing: 0.8,
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 1),
+            decoration: BoxDecoration(
+              color: other
+                  ? GawaGoColors.otherSkillTint
+                  : GawaGoColors.leafTint,
+              borderRadius: BorderRadius.circular(999),
+            ),
+            child: Text(
+              '$count',
+              style: TextStyle(
+                color: other
+                    ? GawaGoColors.otherSkillText
+                    : GawaGoColors.leafDeep,
+                fontSize: 11,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 /// Page heading for the AI match list: the eyebrow/title/weights line, the

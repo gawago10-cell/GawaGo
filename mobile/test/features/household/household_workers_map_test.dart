@@ -105,7 +105,7 @@ void main() {
 
     expect(find.text('1 worker in this area'), findsOneWidget);
     expect(find.text('Cara Diaz'), findsOneWidget);
-    expect(find.text('Other Worker'), findsOneWidget);
+    expect(find.text('Different skill'), findsOneWidget);
     expect(find.text('Plumbing'), findsOneWidget);
 
     await tester.tap(find.text('View Profile'));

@@ -190,10 +190,18 @@ String _initials(String value) {
 }
 
 class _SkillChips extends StatelessWidget {
-  const _SkillChips({required this.skills, this.visible = 2});
+  const _SkillChips({
+    required this.skills,
+    this.visible = 2,
+    this.otherSkill = false,
+  });
 
   final List<String> skills;
   final int visible;
+
+  /// The worker's skills don't fit the job; they're listed because they're
+  /// inside its search radius, ranked after every worker whose skill does.
+  final bool otherSkill;
 
   @override
   Widget build(BuildContext context) {
@@ -202,9 +210,10 @@ class _SkillChips extends StatelessWidget {
       spacing: 6,
       runSpacing: 6,
       children: [
+        if (otherSkill) const _Chip(label: 'Different skill', solidOther: true),
         ...skills
             .take(visible)
-            .map((skill) => _Chip(label: skill, muted: false)),
+            .map((skill) => _Chip(label: skill, other: otherSkill)),
         if (extra > 0) _Chip(label: '+$extra', muted: true),
       ],
     );
@@ -212,25 +221,46 @@ class _SkillChips extends StatelessWidget {
 }
 
 class _Chip extends StatelessWidget {
-  const _Chip({required this.label, required this.muted});
+  const _Chip({
+    required this.label,
+    this.muted = false,
+    this.other = false,
+    this.solidOther = false,
+  });
 
   final String label;
   final bool muted;
+
+  /// Yellow, for a worker whose skills don't fit the job.
+  final bool other;
+  final bool solidOther;
 
   @override
   Widget build(BuildContext context) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
       decoration: BoxDecoration(
-        color: muted ? GawaGoColors.surfaceMuted : GawaGoColors.leafTint,
+        color: solidOther
+            ? GawaGoColors.otherSkill
+            : other
+            ? GawaGoColors.otherSkillTint
+            : muted
+            ? GawaGoColors.surfaceMuted
+            : GawaGoColors.leafTint,
         borderRadius: BorderRadius.circular(999),
       ),
       child: Text(
         label,
         style: TextStyle(
-          color: muted ? GawaGoColors.textMuted : GawaGoColors.leafDeep,
+          color: solidOther
+              ? GawaGoColors.onOtherSkill
+              : other
+              ? GawaGoColors.otherSkillText
+              : muted
+              ? GawaGoColors.textMuted
+              : GawaGoColors.leafDeep,
           fontSize: 11.5,
-          fontWeight: FontWeight.w700,
+          fontWeight: solidOther ? FontWeight.w800 : FontWeight.w700,
         ),
       ),
     );
@@ -259,6 +289,7 @@ class WorkerMatchCard extends StatelessWidget {
     this.requestBlockedLabel,
     this.breakdown,
     this.showScore = true,
+    this.otherSkill = false,
   });
 
   final String name;
@@ -279,6 +310,9 @@ class WorkerMatchCard extends StatelessWidget {
   final int completedJobs;
   final String rateLabel;
   final List<String> skills;
+
+  /// Shown as an "Other skill" chip when the worker's skills don't fit the job.
+  final bool otherSkill;
   final String bio;
   final VoidCallback onViewProfile;
   final VoidCallback onSendRequest;
@@ -292,9 +326,11 @@ class WorkerMatchCard extends StatelessWidget {
   Widget build(BuildContext context) {
     return Container(
       decoration: BoxDecoration(
-        color: GawaGoColors.surface,
+        color: otherSkill ? GawaGoColors.otherSkillBg : GawaGoColors.surface,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: _cardBorder),
+        border: Border.all(
+          color: otherSkill ? GawaGoColors.otherSkillLine : _cardBorder,
+        ),
       ),
       clipBehavior: Clip.antiAlias,
       child: Column(
@@ -312,7 +348,17 @@ class WorkerMatchCard extends StatelessWidget {
               child: Stack(
                 fit: StackFit.expand,
                 children: [
-                  _PhotoBackdrop(photoUrl: photoUrl, name: name),
+                  _PhotoBackdrop(
+                    photoUrl: photoUrl,
+                    name: name,
+                    other: otherSkill,
+                  ),
+                  if (otherSkill)
+                    DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: GawaGoColors.otherSkill.withValues(alpha: 0.28),
+                      ),
+                    ),
                   const DecoratedBox(
                     decoration: BoxDecoration(
                       gradient: LinearGradient(
@@ -423,7 +469,7 @@ class WorkerMatchCard extends StatelessWidget {
                 ?breakdown,
                 if (skills.isNotEmpty) ...[
                   const SizedBox(height: 8),
-                  _SkillChips(skills: skills),
+                  _SkillChips(skills: skills, otherSkill: otherSkill),
                 ],
                 if (bio.trim().isNotEmpty) ...[
                   const SizedBox(height: 8),
@@ -525,15 +571,22 @@ class _MatchActions extends StatelessWidget {
 }
 
 class _PhotoBackdrop extends StatelessWidget {
-  const _PhotoBackdrop({required this.photoUrl, required this.name});
+  const _PhotoBackdrop({
+    required this.photoUrl,
+    required this.name,
+    this.other = false,
+  });
 
   final String photoUrl;
   final String name;
 
+  /// A worker whose skills don't fit the job gets a yellow initials backdrop.
+  final bool other;
+
   @override
   Widget build(BuildContext context) {
     final fallback = Container(
-      color: GawaGoColors.sidebar,
+      color: other ? GawaGoColors.otherSkillDark : GawaGoColors.sidebar,
       alignment: Alignment.center,
       child: Text(
         _initials(name),

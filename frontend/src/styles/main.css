@@ -65,6 +65,13 @@
   --gg-sidebar-text: #c2cbaf;
   --gg-gold-bg: #fff8e1;
   --gg-gold-text: #7a5200;
+  /* "Available, but a different skill" on the household's matched-workers
+     list and map: the yellow counterpart of the leaf green that marks a
+     skill match. */
+  --gg-other: #e3b341;
+  --gg-other-deep: #b8892a;
+  --gg-other-tint: rgba(227, 179, 65, 0.16);
+  --gg-other-line: rgba(184, 137, 42, 0.5);
   --gg-logout-bg: rgba(208, 138, 118, 0.1);
   --gg-logout-border: transparent;
 
@@ -17304,4 +17311,98 @@ a,
   border: 1px dashed var(--gg-line-strong, rgba(31, 42, 25, 0.16));
   color: var(--gg-ink-muted, #565e4e);
   font-size: 0.82rem;
+}
+
+
+/* ---- Matched workers: skill match (green) vs available, different skill
+   (yellow) -- list sections, cards and the map's pins, tags and legend. ---- */
+.gg-match-group + .gg-match-group {
+  margin-top: 2.25rem;
+}
+
+.gg-match-group-title {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  margin: 0 0 1rem;
+  font-size: 0.78rem;
+  font-weight: 800;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--gg-leaf-text, var(--gg-leaf-deep));
+}
+
+.gg-match-group-title i {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--gg-leaf);
+}
+
+.gg-match-group-title span {
+  padding: 1px 9px;
+  border-radius: 999px;
+  background: rgba(158, 191, 94, 0.2);
+  font-size: 0.72rem;
+}
+
+.gg-match-group.is-other .gg-match-group-title {
+  color: var(--gg-gold-text);
+}
+
+.gg-match-group.is-other .gg-match-group-title i {
+  background: var(--gg-other);
+}
+
+.gg-match-group.is-other .gg-match-group-title span {
+  background: var(--gg-other-tint);
+}
+
+.gg-match-card.is-other {
+  border-color: var(--gg-other-line);
+  background: var(--gg-gold-bg);
+}
+
+.gg-match-card.is-other .gg-match-photo {
+  background: linear-gradient(160deg, #b8892a, #8a6410);
+}
+
+.gg-match-card.is-other .gg-match-ring-track {
+  stroke: rgba(255, 255, 255, 0.35);
+}
+
+.gg-match-card.is-other .gg-match-ring-value {
+  stroke: #fff8e1;
+}
+
+.gg-match-card.is-other .gg-match-ring .gg-match-ring-label {
+  color: #fff8e1;
+}
+
+.gg-match-card.is-other .gg-match-skills span {
+  border-color: var(--gg-other-line);
+  background: var(--gg-other-tint);
+  color: var(--gg-gold-text);
+}
+
+.gg-match-card.is-other .gg-match-skills span.other {
+  border-color: var(--gg-other);
+  background: var(--gg-other);
+  color: #3b2a00;
+  font-weight: 800;
+}
+
+.household-workers-map .worker-jobs-map-pin.is-other {
+  background: var(--gg-other);
+  color: #3b2a00;
+}
+
+.household-workers-map .worker-jobs-map-dot.is-other {
+  background: var(--gg-other);
+}
+
+.household-workers-map .worker-jobs-map-tag.is-other {
+  border-color: var(--gg-other-line);
+  background: var(--gg-other-tint);
+  color: var(--gg-gold-text);
 }

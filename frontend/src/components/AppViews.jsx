@@ -6915,13 +6915,34 @@ export default function AppViews({
                   {householdMatchesView === "list" && (
                   <>
                   {visibleMatchedWorkers.length > 0 ? (
-                    <div className="gg-match-grid">
-                      {visibleMatchedWorkers.map((worker) => {
+                    <>
+                      {[
+                        {
+                          key: "match",
+                          title: "Matches your job's skill",
+                          workers: visibleMatchedWorkers.filter((worker) => worker.matchesSkill),
+                        },
+                        {
+                          key: "other",
+                          title: "Also available — different skill",
+                          workers: visibleMatchedWorkers.filter((worker) => !worker.matchesSkill),
+                        },
+                      ]
+                        .filter((group) => group.workers.length > 0)
+                        .map((group) => (
+                          <section className={`gg-match-group is-${group.key}`} key={group.key}>
+                            <h2 className="gg-match-group-title">
+                              <i aria-hidden="true" />
+                              {group.title}
+                              <span>{group.workers.length}</span>
+                            </h2>
+                            <div className="gg-match-grid">
+                              {group.workers.map((worker) => {
                         const workerName = getDisplayName(worker.firstName, worker.lastName, worker.username);
                         const extraSkills = Math.max(0, (worker.skills || []).length - 2);
                         const inviteState = getMatchInviteState(worker);
                         return (
-                          <article className="gg-match-card" key={worker.username || worker.id}>
+                          <article className={`gg-match-card ${worker.matchesSkill ? "" : "is-other"}`} key={worker.username || worker.id}>
                             <div className="gg-match-photo">
                               {renderWorkerPhoto(worker, workerName, "gg-match-photo-img")}
                               <span className="gg-match-photo-shade" aria-hidden="true" />
@@ -6946,6 +6967,7 @@ export default function AppViews({
                               </div>
                               {renderAiMatchBreakdown(worker)}
                               <div className="gg-match-skills">
+                                {!worker.matchesSkill && <span className="other">Different skill</span>}
                                 {(worker.skills || []).slice(0, 2).map((skill) => (
                                   <span key={`${worker.id}-${skill}`}>{skill}</span>
                                 ))}
@@ -6972,8 +6994,11 @@ export default function AppViews({
                             </div>
                           </article>
                         );
-                      })}
-                    </div>
+                              })}
+                            </div>
+                          </section>
+                        ))}
+                    </>
                   ) : (
                     <div className="household-applicant-empty">
                       {aiMatchedWorkersForSelectedJob.length > 0
@@ -6981,8 +7006,8 @@ export default function AppViews({
                         : selectedMatchedApplicantCount > 0
                           ? `Every worker who fits this job has already applied or been invited (${selectedMatchedApplicantCount}). You'll find them under View Applicants.`
                           : selectedJobHasNoRadius
-                            ? "No workers matched this job yet. Workers need a listed skill that fits it."
-                            : "No workers matched this job yet. Workers need listed skills, a saved location, and must fall inside the job's search radius — widen it on Map View."}
+                            ? "No workers are available for this job right now."
+                            : "No workers are available inside this job's search radius yet. Widen it on Map View."}
                       {aiMatchedWorkersForSelectedJob.length === 0 && selectedMatchedApplicantCount > 0 && (
                         <div className="mt-2">
                           <button

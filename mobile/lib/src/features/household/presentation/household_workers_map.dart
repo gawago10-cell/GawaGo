@@ -11,7 +11,7 @@ import '../data/household_models.dart';
 
 const _tayabasCenter = LatLng(14.0269, 121.5926);
 const _defaultZoom = 13.0;
-const _otherPinColor = Color(0xFFC9C0A0);
+const _otherPinColor = GawaGoColors.otherSkill;
 
 /// Workers that share one ~1 km map cell. The backend snaps worker homes to
 /// that grid, so several candidates often land on the same spot -- especially
@@ -121,7 +121,14 @@ class _HouseholdWorkersMapState extends State<HouseholdWorkersMap> {
     _controller.fitCamera(
       CameraFit.coordinates(
         coordinates: points,
-        padding: const EdgeInsets.all(48),
+        // Clear of the buttons along the top and the radius rail down the
+        // right, so a far-off worker's pin isn't hidden behind either.
+        padding: EdgeInsets.fromLTRB(
+          48,
+          72,
+          widget.onRadiusChange != null ? 140 : 48,
+          48,
+        ),
         maxZoom: 15,
       ),
     );
@@ -342,9 +349,7 @@ class _RadiusChip extends StatelessWidget {
             padding: EdgeInsets.zero,
             minimumSize: const Size(0, 28),
             tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-            backgroundColor: active
-                ? GawaGoColors.primary
-                : Colors.transparent,
+            backgroundColor: active ? GawaGoColors.primary : Colors.transparent,
             foregroundColor: active ? GawaGoColors.onPrimary : GawaGoColors.ink,
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(999),
@@ -429,7 +434,7 @@ class _WorkerPin extends StatelessWidget {
                       fontFamily: GawaGoColors.fontHeading,
                       color: matches
                           ? GawaGoColors.onPrimary
-                          : const Color(0xFF4D4735),
+                          : GawaGoColors.onOtherSkill,
                       fontSize: 12.5,
                       fontWeight: FontWeight.w700,
                     ),
@@ -661,21 +666,23 @@ class _AreaWorkerTile extends StatelessWidget {
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                 decoration: BoxDecoration(
-                  color: matches ? const Color(0x249EBF5E) : Colors.transparent,
+                  color: matches
+                      ? const Color(0x249EBF5E)
+                      : GawaGoColors.otherSkillTint,
                   borderRadius: BorderRadius.circular(999),
                   border: Border.all(
                     color: matches
                         ? GawaGoColors.leafLine
-                        : GawaGoColors.lineStrong,
+                        : GawaGoColors.otherSkillLine,
                     width: 1.5,
                   ),
                 ),
                 child: Text(
-                  matches ? 'Matches Skills' : 'Other Worker',
+                  matches ? 'Matches Skills' : 'Different skill',
                   style: TextStyle(
                     color: matches
                         ? GawaGoColors.leafDeep
-                        : GawaGoColors.textMuted,
+                        : GawaGoColors.otherSkillText,
                     fontSize: 11,
                     fontWeight: FontWeight.w700,
                   ),
@@ -796,7 +803,7 @@ class _MapLegend extends StatelessWidget {
             runSpacing: 4,
             children: [
               dot(GawaGoColors.primary, "Matches the job's skill"),
-              dot(_otherPinColor, 'Other matched workers'),
+              dot(_otherPinColor, 'Available, different skill'),
               if (showJob) dot(GawaGoColors.sidebar, 'Your job site'),
             ],
           ),

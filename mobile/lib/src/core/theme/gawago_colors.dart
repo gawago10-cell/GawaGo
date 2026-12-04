@@ -48,6 +48,17 @@ class GawaGoColors {
   static const inkMuted = Color(0xFF565E4E);
   static const leafText = Color(0xFF4A632A);
 
+  // "Available, but a different skill" on the household's matched-workers
+  // list and map: the yellow counterpart of the leaf green that marks a skill
+  // match (the web's --gg-other family).
+  static const otherSkill = Color(0xFFE3B341);
+  static const otherSkillDark = Color(0xFF8A6410);
+  static const otherSkillTint = Color(0x29E3B341);
+  static const otherSkillLine = Color(0x80B8892A);
+  static const otherSkillBg = Color(0xFFFFF8E1);
+  static const otherSkillText = Color(0xFF7A5200);
+  static const onOtherSkill = Color(0xFF3B2A00);
+
   static const danger = Color(0xFFB5573E);
   static const logout = Color(0xFFD08A76);
 }
