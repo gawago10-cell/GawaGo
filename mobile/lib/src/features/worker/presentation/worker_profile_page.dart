@@ -402,6 +402,12 @@ class _WorkerProfileFormState extends State<_WorkerProfileForm> {
   bool _portfolioEditing = false;
   late List<String> _skills = [...widget.profile.skills];
   late Future<WorkerPortfolio> _portfolio = widget.repository.getPortfolio();
+
+  // An admin can approve or reject a certificate while this page sits in the
+  // tab stack, so the certificate list is quietly re-read now and then and
+  // swapped in only when a status (or the list itself) changed.
+  Timer? _certificateTimer;
+  String? _certificateSignature;
   late final Future<List<WorkerJob>> _history = widget.repository
       .getEmploymentHistory(widget.profile.userId);
 
@@ -409,8 +415,41 @@ class _WorkerProfileFormState extends State<_WorkerProfileForm> {
       _email.text.trim().toLowerCase() !=
       widget.profile.email.trim().toLowerCase();
 
+  static String _signatureOf(WorkerPortfolio portfolio) => portfolio
+      .certifications
+      .map((c) => '${c.id}:${c.verificationStatus}:${c.isVerified}')
+      .join('|');
+
+  @override
+  void initState() {
+    super.initState();
+    _portfolio
+        .then((portfolio) => _certificateSignature ??= _signatureOf(portfolio))
+        .ignore();
+    _certificateTimer = Timer.periodic(
+      const Duration(seconds: 8),
+      (_) => _syncCertificates(),
+    );
+  }
+
+  Future<void> _syncCertificates() async {
+    try {
+      final fresh = await widget.repository.getPortfolio();
+      if (!mounted) return;
+      final signature = _signatureOf(fresh);
+      if (signature == _certificateSignature) return;
+      setState(() {
+        _certificateSignature = signature;
+        _portfolio = Future.value(fresh);
+      });
+    } catch (_) {
+      // The next pass tries again.
+    }
+  }
+
   @override
   void dispose() {
+    _certificateTimer?.cancel();
     for (final controller in [
       _first,
       _last,

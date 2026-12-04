@@ -868,7 +868,8 @@ function App() {
       return;
     }
     lastPopulatedWorkerRef.current = currentWorker.username;
-    setWorkerProfileForm({
+    // Portfolio lists load separately and may already be in; keep them.
+    setWorkerProfileForm((prev) => ({
       firstName: currentWorker.firstName || "",
       lastName: currentWorker.lastName || "",
       username: currentWorker.username || "",
@@ -893,7 +894,10 @@ function App() {
       availabilityWindows: currentWorker.availabilityWindows || [],
       profilePhotoFile: null,
       profilePhotoPreview: currentWorker.profilePhotoPreview || "",
-    });
+      portfolioSkills: prev.portfolioSkills,
+      certifications: prev.certifications,
+      workSamples: prev.workSamples,
+    }));
   }, [currentWorker?.username]);
   // The household profile form was only filled by the sidebar's "My Profile"
   // click, so a refresh on that page showed "User", "@household" and empty
@@ -962,6 +966,34 @@ function App() {
     // the backend, so a skill-list change reloads them too.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentWorker?.id, currentUser?.role, portfolioRefreshKey, (currentWorker?.skills || []).join("|")]);
+  // An admin approves or rejects a certificate while the worker may be
+  // looking at the page, so its status is re-read now and then. Only the
+  // certificate list is swapped in, and only when something changed, so a
+  // skill level or work sample being edited isn't disturbed.
+  useEffect(() => {
+    if (currentUser?.role !== "worker" || !currentWorker?.id || !getAuthToken()) {
+      return undefined;
+    }
+    let cancelled = false;
+    const syncCertificates = async () => {
+      try {
+        const portfolio = await fetchMyPortfolio();
+        if (cancelled || !portfolio) return;
+        setWorkerProfileForm((prev) =>
+          JSON.stringify(prev.certifications || []) === JSON.stringify(portfolio.certifications)
+            ? prev
+            : { ...prev, certifications: portfolio.certifications },
+        );
+      } catch (error) {
+        // The next pass tries again.
+      }
+    };
+    const intervalId = window.setInterval(syncCertificates, 5000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(intervalId);
+    };
+  }, [currentWorker?.id, currentUser?.role]);
   const handleSetSkillProficiency = async (skillId, proficiency) => {
     try {
       await updatePortfolioSkillProficiency(skillId, proficiency);

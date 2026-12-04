@@ -127,7 +127,10 @@ export function useGawaGoNavigation({
 
   function openWorkerProfile() {
     if (currentWorker) {
-      setWorkerProfileForm({
+      // The skills, certificates and work samples come from the portfolio, not
+      // the profile, so they stay as they are: replacing the whole form dropped
+      // them, and My Profile read "No certifications added yet" until a reload.
+      setWorkerProfileForm((prev) => ({
         firstName: currentWorker.firstName || "",
         lastName: currentWorker.lastName || "",
         username: currentWorker.username || "",
@@ -152,7 +155,10 @@ export function useGawaGoNavigation({
         // Never the government ID image: it's a private verification
         // document, not something to show as the worker's public photo.
         profilePhotoPreview: currentWorker.profilePhotoPreview || "",
-      });
+        portfolioSkills: prev.portfolioSkills,
+        certifications: prev.certifications,
+        workSamples: prev.workSamples,
+      }));
     }
     setView("worker-profile");
   }
