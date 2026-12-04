@@ -33,7 +33,14 @@ class FakeGateway:
         if self.fail_with:
             raise self.fail_with
         body = json.loads(req.data)
-        self.sent.append({"to": body["phoneNumbers"], "text": body["textMessage"]["text"], "auth": req.headers.get("Authorization"), "url": req.full_url})
+        self.sent.append({
+            "to": body["phoneNumbers"],
+            "text": body["textMessage"]["text"],
+            "auth": req.headers.get("Authorization"),
+            # urllib stores header names capitalised, so this is "User-agent".
+            "agent": req.get_header("User-agent"),
+            "url": req.full_url,
+        })
         response = mock.MagicMock()
         response.__enter__.return_value.read.return_value = b'{"id": "msg-1", "state": "Pending"}'
         return response
@@ -66,6 +73,10 @@ class SenderTests(TestCase):
         self.assertEqual(fake.sent[0]["text"], "Hello")
         self.assertEqual(fake.sent[0]["url"], "https://api.sms-gate.app/3rdparty/v1/messages")
         self.assertTrue(fake.sent[0]["auth"].startswith("Basic "))
+        # Cloudflare in front of the gateway answers 403 "Error 1010" to
+        # urllib's default name, so every text failed until this was set.
+        self.assertEqual(fake.sent[0]["agent"], "GawaGo/1.0")
+        self.assertNotIn("urllib", (fake.sent[0]["agent"] or "").lower())
 
     @override_settings(**SMS_ON)
     def test_long_texts_are_cut_and_failures_raise(self):

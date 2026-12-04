@@ -38,6 +38,8 @@ logger = logging.getLogger(__name__)
 DEMO_EMAIL_PREFIX = "gawago10+demo"
 # One SMS is 160 characters; a few joined parts are fine, an essay is not.
 MAX_TEXT_LENGTH = 300
+# How this backend introduces itself to the gateway. See send_sms.
+USER_AGENT = "GawaGo/1.0"
 
 
 class SMSError(Exception):
@@ -110,6 +112,12 @@ def send_sms(phone: str, text: str) -> str:
             "Content-Type": "application/json",
             "Accept": "application/json",
             "Authorization": "Basic " + base64.b64encode(credentials).decode("ascii"),
+            # Without this urllib introduces itself as "Python-urllib/3.x",
+            # which Cloudflare in front of api.sms-gate.app refuses with
+            # "Error 1010: Access denied" -- every text failed with a 403
+            # until the name was set (2026-12-04). It names the app only:
+            # no account, deployment or personal detail goes to the gateway.
+            "User-Agent": USER_AGENT,
         },
     )
     try:
