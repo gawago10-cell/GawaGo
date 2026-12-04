@@ -1,19 +1,11 @@
 import React, { useState } from "react";
 import { MAX_WORKERS_NEEDED } from "../utils/jobFormValidation";
 
-const RADIUS_OPTIONS = [
-  ["1km", "1 km"],
-  ["2km", "2 km"],
-  ["5km", "5 km"],
-  ["10km", "10 km"],
-  ["unlimited", "Unlimited"],
-];
-
 /**
- * Edits an open job: its wording, rate, dates, worker count and search
- * radius. The API already allowed this until someone is hired; without a
- * screen for it, the empty AI Matched Workers page told households to widen
- * a radius they had no way to change. The site itself is fixed once posted.
+ * Edits an open job: its wording, rate, dates and worker count. The API
+ * already allowed this until someone is hired. The job site is fixed once
+ * posted, and the search radius lives on the matched-workers map, where the
+ * household can widen it and watch the pins change.
  */
 export default function EditJobDialog({ job, onSave, onClose, todayIsoDate }) {
   const [form, setForm] = useState({
@@ -24,7 +16,6 @@ export default function EditJobDialog({ job, onSave, onClose, todayIsoDate }) {
     workersNeeded: String(job.workersNeeded || 1),
     jobStartDate: job.jobStartDate || "",
     jobEndDate: job.jobEndDate || "",
-    geographicBoundary: job.geographicBoundary || "1km",
   });
   const [error, setError] = useState("");
   const [fieldErrors, setFieldErrors] = useState({});
@@ -172,7 +163,7 @@ export default function EditJobDialog({ job, onSave, onClose, todayIsoDate }) {
               />
               {fieldError("jobEndDate")}
             </div>
-            <div className="col-6">
+            <div className="col-12">
               <label className="form-label fw-semibold" htmlFor="edit-job-workers">Workers needed</label>
               <input
                 id="edit-job-workers"
@@ -186,23 +177,10 @@ export default function EditJobDialog({ job, onSave, onClose, todayIsoDate }) {
               />
               {fieldError("workersNeeded")}
             </div>
-            <div className="col-12">
-              <label className="form-label fw-semibold" htmlFor="edit-job-radius">Search radius</label>
-              <select
-                id="edit-job-radius"
-                className="form-select"
-                value={form.geographicBoundary}
-                onChange={update("geographicBoundary")}
-              >
-                {RADIUS_OPTIONS.map(([value, label]) => (
-                  <option key={value} value={value}>{label}</option>
-                ))}
-              </select>
-              <p className="form-text mb-0">Workers farther than this by road are not matched to the job.</p>
-            </div>
           </div>
           <p className="small text-muted mt-3 mb-0">
-            The job site can't be moved after posting. Cancel and repost the job to change it.
+            The job site can&apos;t be moved after posting. Cancel and repost the job to change it. The search radius
+            is set on the matched-workers map.
           </p>
           {error && <div className="invalid-feedback d-block mt-2" role="alert">{error}</div>}
         </div>

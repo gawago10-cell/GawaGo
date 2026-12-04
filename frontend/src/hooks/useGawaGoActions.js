@@ -1648,6 +1648,30 @@ export function useGawaGoActions({
     window.alert("Job updated.");
     return updatedJob;
   }
+  // The job's search radius, changed from the matched-workers map rather
+  // than the Edit Job form (AGENTS.md I.B: it is a hard boundary for both
+  // rankers, so widening it is what brings new candidates in). No alert --
+  // the household watches the pins change instead.
+  async function handleUpdateJobRadius(job, boundary) {
+    if (!job?.id || !boundary || boundary === (job.geographicBoundary || "1km")) {
+      return job;
+    }
+    const response = await apiRequest(`jobs/${job.id}/`, {
+      method: "PATCH",
+      auth: true,
+      body: { geographic_boundary: boundary },
+    });
+    const data = await readResponseData(response);
+    if (!response.ok) {
+      throw new Error(getApiErrorMessage(data, "Unable to change this job's search radius."));
+    }
+    const updatedJob = normalizeBackendJob(data);
+    if (updatedJob) {
+      setPostedJobs((prev) => prev.map((item) => (item.id === updatedJob.id ? updatedJob : item)));
+    }
+    await refreshRecommendedWorkers(job.id, "ai");
+    return updatedJob;
+  }
   // AGENTS.md II.A: workers rate households too. The web form for this sat in
   // a panel nothing opened, and only appeared once the household had
   // reviewed first; this is reached from the completed job itself.
@@ -2059,6 +2083,7 @@ export function useGawaGoActions({
     handleWorkerFeedbackForReviewSubmit,
     handleWorkerRateHousehold,
     handleUpdateJob,
+    handleUpdateJobRadius,
     handleHouseholdJobSubmit,
     handleConfirmJobCompleted,
     handleAdminApproveVerification,

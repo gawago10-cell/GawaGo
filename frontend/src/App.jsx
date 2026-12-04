@@ -305,13 +305,6 @@ function App() {
       return null;
     }
   });
-  // The recommended-workers screen ranks by the AI score by default; Smart
-  // Matching's rule order (AGENTS.md I.B) is one tap away. Each job starts
-  // on the AI ranking again.
-  const [householdMatchRank, setHouseholdMatchRank] = useState("ai");
-  useEffect(() => {
-    setHouseholdMatchRank("ai");
-  }, [selectedJobId]);
   useEffect(() => {
     try {
       if (selectedJobId === null || selectedJobId === undefined || selectedJobId === "") {
@@ -1148,7 +1141,6 @@ function App() {
     setBackendNotifications,
     setCurrentUser,
     view,
-    householdMatchRank,
   });
   useGawaGoPersistence({
     isDemoMode: IS_DEMO_MODE,
@@ -1302,6 +1294,7 @@ function App() {
     handleWorkerFeedbackForReviewSubmit,
     handleWorkerRateHousehold,
     handleUpdateJob,
+    handleUpdateJobRadius,
     handleHouseholdJobSubmit,
     handleAdminApproveVerification,
     handleAdminRejectVerification,
@@ -1834,8 +1827,6 @@ function App() {
       isActionPending={isActionPending}
       portfolioSaving={portfolioSaving}
       handleSetSkillProficiency={handleSetSkillProficiency}
-      householdMatchRank={householdMatchRank}
-      setHouseholdMatchRank={setHouseholdMatchRank}
       recommendedWorkersLoading={recommendedWorkersLoading}
       handleHouseholdProfileChange={handleHouseholdProfileChange}
       handleHouseholdProfileSave={handleHouseholdProfileSave}
@@ -1854,6 +1845,7 @@ function App() {
       handleWorkerFeedbackForReviewSubmit={handleWorkerFeedbackForReviewSubmit}
       handleWorkerRateHousehold={handleWorkerRateHousehold}
       handleUpdateJob={handleUpdateJob}
+      handleUpdateJobRadius={handleUpdateJobRadius}
       handleWorkerRegisterSubmit={handleWorkerRegisterSubmit}
       householdForm={householdForm}
       registerErrors={registerErrors}

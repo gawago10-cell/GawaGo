@@ -74,11 +74,21 @@ class HouseholdWorkersMap extends StatefulWidget {
     this.requestBlockedLabel,
     this.jobLatitude,
     this.jobLongitude,
+    this.radius,
+    this.onRadiusChange,
+    this.radiusSaving = false,
   });
 
   final List<RecommendedWorker> workers;
   final ValueChanged<RecommendedWorker> onViewProfile;
   final ValueChanged<RecommendedWorker> onHire;
+
+  /// The job's search radius ('1km'...'unlimited'), chosen on this map
+  /// rather than in the Edit Job form, like the website. Null leaves the
+  /// rail out.
+  final String? radius;
+  final ValueChanged<String>? onRadiusChange;
+  final bool radiusSaving;
 
   /// Why a worker can't be asked, as the button label; null when they can.
   final String? Function(RecommendedWorker worker)? requestBlockedLabel;
@@ -198,6 +208,16 @@ class _HouseholdWorkersMapState extends State<HouseholdWorkersMap> {
                     ],
                   ),
                 ),
+                if (widget.onRadiusChange != null)
+                  Positioned(
+                    top: 62,
+                    right: 10,
+                    child: _RadiusRail(
+                      radius: widget.radius ?? '1km',
+                      saving: widget.radiusSaving,
+                      onChanged: widget.onRadiusChange!,
+                    ),
+                  ),
                 if (selected != null)
                   Positioned(
                     left: 8,
@@ -221,6 +241,124 @@ class _HouseholdWorkersMapState extends State<HouseholdWorkersMap> {
           unmappedCount: grouped.unmapped.length,
         ),
       ],
+    );
+  }
+}
+
+/// Search radius rail on the right of the map. A job's radius is a hard
+/// boundary for matching (AGENTS.md I.B), so changing it here is what brings
+/// new pins in -- the household sees the result immediately.
+class _RadiusRail extends StatelessWidget {
+  const _RadiusRail({
+    required this.radius,
+    required this.saving,
+    required this.onChanged,
+  });
+
+  static const options = <List<String>>[
+    ['1km', '1 km'],
+    ['2km', '2 km'],
+    ['5km', '5 km'],
+    ['10km', '10 km'],
+    ['unlimited', 'All'],
+  ];
+
+  final String radius;
+  final bool saving;
+  final ValueChanged<String> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      container: true,
+      label: 'Search radius',
+      child: Container(
+        width: 104,
+        padding: const EdgeInsets.all(8),
+        decoration: BoxDecoration(
+          color: GawaGoColors.surface,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: GawaGoColors.lineStrong),
+          boxShadow: const [
+            BoxShadow(
+              color: Color(0x1F1F2A19),
+              blurRadius: 12,
+              offset: Offset(0, 4),
+            ),
+          ],
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text(
+              'SEARCH RADIUS',
+              style: TextStyle(
+                color: GawaGoColors.textMuted,
+                fontSize: 9,
+                fontWeight: FontWeight.w800,
+                letterSpacing: 0.6,
+              ),
+            ),
+            const SizedBox(height: 6),
+            for (final option in options)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 4),
+                child: _RadiusChip(
+                  label: option[1],
+                  active: option[0] == radius,
+                  onPressed: saving ? null : () => onChanged(option[0]),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _RadiusChip extends StatelessWidget {
+  const _RadiusChip({
+    required this.label,
+    required this.active,
+    required this.onPressed,
+  });
+
+  final String label;
+  final bool active;
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      button: true,
+      selected: active,
+      label: label,
+      child: SizedBox(
+        height: 28,
+        child: TextButton(
+          onPressed: onPressed,
+          style: TextButton.styleFrom(
+            padding: EdgeInsets.zero,
+            minimumSize: const Size(0, 28),
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            backgroundColor: active
+                ? GawaGoColors.primary
+                : Colors.transparent,
+            foregroundColor: active ? GawaGoColors.onPrimary : GawaGoColors.ink,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(999),
+              side: BorderSide(
+                color: active ? GawaGoColors.primary : GawaGoColors.lineStrong,
+              ),
+            ),
+          ),
+          child: Text(
+            label,
+            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+          ),
+        ),
+      ),
     );
   }
 }

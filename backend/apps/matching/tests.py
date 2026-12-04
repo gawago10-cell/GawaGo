@@ -566,7 +566,8 @@ class RecommendedWorkersRankingTests(TestCase):
 
 class RecommendedWorkersAiRankingTests(TestCase):
     """Household-facing AI matching: ?rank=ai scores the same candidates with
-    the content-based recommender instead of the Smart Matching rule order.
+    the content-based recommender, ordered by Smart Matching's rules with
+    that score standing in for their road-distance step.
     """
 
     def setUp(self):
@@ -610,7 +611,10 @@ class RecommendedWorkersAiRankingTests(TestCase):
         self.assertEqual(response.status_code, 200)
         return response.data
 
-    def test_ai_rank_prefers_skill_and_proximity_over_verification(self):
+    def test_ai_rank_keeps_verified_workers_above_unverified_ones(self):
+        """The household now sees one list, so the AI ranking carries Smart
+        Matching's rules too: verification outranks a nearer unverified
+        worker, exactly as the deleted Smart Matching view did."""
         self.create_worker_profile(
             "verified-far-worker",
             ["House Cleaning"],
@@ -623,7 +627,21 @@ class RecommendedWorkersAiRankingTests(TestCase):
         data = self.fetch_results(rank="ai")
 
         self.assertEqual(data["rank"], "ai")
-        self.assertEqual(data["results"][0]["worker_username"], "unverified-near-worker")
+        self.assertEqual(data["results"][0]["worker_username"], "verified-far-worker")
+
+    def test_ai_rank_orders_equally_verified_workers_by_their_score(self):
+        self.create_worker_profile(
+            "far-worker",
+            ["House Cleaning"],
+            latitude="13.9800000",
+            longitude="121.5800000",
+        )
+        self.create_worker_profile("near-worker", ["House Cleaning"])
+
+        results = self.fetch_results(rank="ai")["results"]
+
+        self.assertEqual(results[0]["worker_username"], "near-worker")
+        self.assertGreater(results[0]["ai_score"], results[1]["ai_score"])
 
     def test_default_rank_keeps_smart_matching_order(self):
         self.create_worker_profile(

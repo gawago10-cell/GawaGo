@@ -16,7 +16,6 @@ export function useBackendPolling({
   setBackendNotifications,
   setCurrentUser,
   view,
-  householdMatchRank = "ai",
 }) {
   useEffect(() => {
     if (!currentUser?.username) {
@@ -29,18 +28,15 @@ export function useBackendPolling({
     if (currentUser?.role !== "household" || !selectedJob?.id) {
       return;
     }
-    // The post-a-job matches screen explicitly fetches rank="ai" right
-    // after posting; without matching that here, this poll (which re-fires
-    // on every registeredWorkers.length change) would overwrite it with the
-    // default "smart" ranking moments later. Everywhere else (the regular
-    // job detail view), the default must stay "smart" -- AGENTS.md I.B/I.C
-    // documents that Smart Matching's priority order is not to be silently
-    // replaced by AI ranking.
-    // On that screen the household can also switch to Smart Matching's
-    // rule order; the default (undefined) is the backend's "smart".
-    const rank = view === "household-job-matches" && householdMatchRank !== "smart" ? "ai" : undefined;
+    // The matches screen explicitly fetches rank="ai" right after posting;
+    // without matching that here, this poll (which re-fires on every
+    // registeredWorkers.length change) would overwrite it moments later.
+    // "ai" is now the household's only ranking -- Smart Matching's rules
+    // with the AI score standing in for its distance step -- so the matches
+    // screen asks for it and nowhere else needs the plain rule order.
+    const rank = view === "household-job-matches" ? "ai" : undefined;
     refreshRecommendedWorkers(selectedJob.id, rank);
-  }, [currentUser?.role, selectedJob?.id, registeredWorkers.length, view, householdMatchRank]);
+  }, [currentUser?.role, selectedJob?.id, registeredWorkers.length, view]);
 
   useEffect(() => {
     if (currentUser?.role !== "worker" || !currentWorkerVerificationLabel) {

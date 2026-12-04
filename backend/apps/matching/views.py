@@ -19,13 +19,33 @@ from apps.matching.serializers import (
 )
 from apps.matching.services import build_match_results
 
-# Ranking modes for RecommendedWorkersView. The two are complementary, not
-# alternatives to each other: "smart" is the deterministic rule ordering
-# (skill, then verification, then distance, then rating/rate) that households
-# browse a job's candidates with, while "ai" is the content-based score used
-# to surface strong matches right after a job is posted.
+# Ranking modes for RecommendedWorkersView. "smart" is the deterministic rule
+# ordering (skill, then verification, then distance, then rating/rate) that
+# the job's applicant list still uses. "ai" is the single list households are
+# shown: since the separate "Smart Matching" view was removed from both
+# clients, it carries Smart Matching's rules with the content-based AI score
+# standing in for the plain distance step -- see _ai_rank_key below.
 RANK_SMART = "smart"
 RANK_AI = "ai"
+
+
+def _ai_rank_key(result):
+    """The household-facing ranking: Smart Matching's rule order with the AI
+    score in place of its road-distance step.
+
+    Households used to choose between "AI match" and "Smart Matching"; one
+    list is clearer, and it must still honour both. Skill match comes first,
+    then verified workers (AGENTS.md I.B keeps verification above distance),
+    then the AI score (skill fit 70% + travel distance 30%, AGENTS.md I.C),
+    and finally rating and rate as tie-breakers.
+    """
+    return (
+        0 if result["matches_skill"] else 1,
+        0 if result["verification_status"] == "verified" else 1,
+        -result["_ai_sort"],
+        -result["rating_score"],
+        -result["rate_score"],
+    )
 
 
 class RecommendedJobsView(APIView):
@@ -69,10 +89,11 @@ class RecommendedWorkersView(APIView):
     road distance) and the content-based AI score with the same
     explainability breakdown the worker-facing recommendations expose.
 
-    `rank` selects the ordering: the default "smart" preserves the
-    documented Smart Matching priority order, and "ai" re-ranks by ai_score
-    for the post-a-job recommendation screen. The AI view leaves out
-    workers with no skill fit at all: AGENTS.md I.C weights skill over
+    `rank` selects the ordering: "ai" is what both clients show the
+    household -- Smart Matching's rules with the AI score in place of its
+    distance step (_ai_rank_key) -- while the default "smart" keeps the
+    plain rule order the job's applicant list ranks by. The AI view leaves
+    out workers with no skill fit at all: AGENTS.md I.C weights skill over
     distance, and an electrician listed as an "AI match" for a cleaning job
     because he lives nearby read as a recommendation. They stay in the
     Smart Matching list, which ranks everyone inside the radius.
@@ -135,7 +156,7 @@ class RecommendedWorkersView(APIView):
                 result for result in results
                 if result["skill_similarity"] > 0 or result["matches_skill"]
             ]
-            results.sort(key=lambda result: result["_ai_sort"], reverse=True)
+            results.sort(key=_ai_rank_key)
         return Response(
             {
                 "job_id": job.id,

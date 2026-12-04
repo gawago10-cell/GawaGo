@@ -5086,7 +5086,7 @@ class _JobDetailState extends State<_JobDetail> {
                 },
               ),
               const SizedBox(height: 26),
-              _SmartMatchedWorkersPanel(
+              _AiMatchedWorkersPanel(
                 job: job,
                 repository: widget.repository,
                 onChanged: _reload,
@@ -5144,7 +5144,6 @@ class _EditJobDialog extends StatefulWidget {
 }
 
 class _EditJobDialogState extends State<_EditJobDialog> {
-  static const _radii = ['1km', '2km', '5km', '10km', 'unlimited'];
   static const _rateTypes = ['Per Day', 'Per Hour', 'Fixed Rate'];
 
   late final _title = TextEditingController(text: widget.job.title);
@@ -5156,9 +5155,6 @@ class _EditJobDialogState extends State<_EditJobDialog> {
   late String _rateType = _rateTypes.contains(widget.job.rateTypeLabel)
       ? widget.job.rateTypeLabel
       : 'Per Day';
-  late String _radius = _radii.contains(widget.job.geographicBoundary)
-      ? widget.job.geographicBoundary
-      : '1km';
   late DateTime? _start = DateTime.tryParse(widget.job.jobStartDate ?? '');
   late DateTime? _end = DateTime.tryParse(widget.job.jobEndDate ?? '');
   String? _error;
@@ -5256,9 +5252,6 @@ class _EditJobDialogState extends State<_EditJobDialog> {
             changes.containsKey('job_end_date'))) {
       changes['estimated_working_days'] = null;
     }
-    if (_radius != job.geographicBoundary) {
-      changes['geographic_boundary'] = _radius;
-    }
     Navigator.pop(context, changes);
   }
 
@@ -5317,20 +5310,10 @@ class _EditJobDialogState extends State<_EditJobDialog> {
               trailing: Text(_end == null ? 'None' : _iso(_end)),
               onTap: () => _pickDate(start: false),
             ),
-            DropdownButtonFormField<String>(
-              key: const ValueKey('edit-job-radius'),
-              initialValue: _radius,
-              decoration: const InputDecoration(labelText: 'Search radius'),
-              items: _radii
-                  .map(
-                    (item) => DropdownMenuItem(value: item, child: Text(item)),
-                  )
-                  .toList(),
-              onChanged: (value) => setState(() => _radius = value ?? _radius),
-            ),
             const SizedBox(height: 8),
             const Text(
-              "The job site can't be moved after posting.",
+              "The job site can't be moved after posting. The search radius "
+              'is set on the matched-workers map.',
               style: TextStyle(fontSize: 12, color: GawaGoColors.textMuted),
             ),
             if (_error != null) ...[
@@ -5953,8 +5936,10 @@ Widget _buildApplicantCard({
   );
 }
 
-class _SmartMatchedWorkersPanel extends StatelessWidget {
-  const _SmartMatchedWorkersPanel({
+/// The job's matched workers, in the household's one ranking: matching skill
+/// first, then verified workers, then the AI score, then rating and rate.
+class _AiMatchedWorkersPanel extends StatelessWidget {
+  const _AiMatchedWorkersPanel({
     required this.job,
     required this.repository,
     required this.onChanged,
@@ -5971,7 +5956,7 @@ class _SmartMatchedWorkersPanel extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           const Text(
-            'Smart Matched Workers',
+            'AI Matched Workers',
             style: TextStyle(
               fontFamily: GawaGoColors.fontHeading,
               color: GawaGoColors.ink,
@@ -5982,7 +5967,7 @@ class _SmartMatchedWorkersPanel extends StatelessWidget {
           ),
           const SizedBox(height: 4),
           const Text(
-            'Suggested workers ranked by skill, verification status, distance, ratings, and service rate.',
+            'Suggested workers ranked by matching skill, verification status, the AI match score, ratings and service rate.',
             style: TextStyle(
               color: GawaGoColors.ink,
               fontSize: 13,
@@ -5991,7 +5976,7 @@ class _SmartMatchedWorkersPanel extends StatelessWidget {
           ),
           const SizedBox(height: 16),
           FutureBuilder<List<RecommendedWorker>>(
-            future: repository.getRecommendedWorkers(job.id),
+            future: repository.getRecommendedWorkers(job.id, rank: 'ai'),
             builder: (context, snapshot) {
               if (snapshot.hasError) {
                 return AppErrorState(
@@ -6027,8 +6012,7 @@ class _SmartMatchedWorkersPanel extends StatelessWidget {
                           rateLabel: _shortRate(worker.displayRate),
                           skills: worker.skills,
                           bio: worker.bio,
-                          // Smart Matching order; it has no AI score.
-                          showScore: false,
+                          showScore: true,
                           requestSent:
                               _applicationForWorker(
                                 job,
@@ -8849,9 +8833,16 @@ class _JobMatchesState extends State<_JobMatches> {
   String _skillFilter = 'All';
   bool _mapView = false;
 
-  /// 'ai' (skill fit and distance) or 'smart' (the rule order), like the
-  /// website's "AI match / Smart Matching" switch.
-  String _rank = 'ai';
+  /// The household's one ranking: matching skill first, then verified
+  /// workers, then the AI score, then rating and rate. The separate "Smart
+  /// Matching" switch is gone -- its rules live inside this one.
+  static const _rank = 'ai';
+
+  /// The job's search radius, changed from the map's right-hand rail.
+  late String _radius = widget.job.geographicBoundary.isEmpty
+      ? '1km'
+      : widget.job.geographicBoundary;
+  bool _radiusSaving = false;
   // widget.job is a snapshot from when this screen opened and never
   // refreshes, so a sent request never showed on the card and a second tap
   // could re-POST it (F-10). These track what's actually happened this
@@ -8892,13 +8883,31 @@ class _JobMatchesState extends State<_JobMatches> {
   Future<List<RecommendedWorker>> _load() =>
       widget.repository.getRecommendedWorkers(widget.job.id, rank: _rank);
 
-  void _setRank(String rank) {
-    if (rank == _rank) return;
-    setState(() {
-      _rank = rank;
-      _skillFilter = 'All';
-      _future = _load();
-    });
+  /// Widening or narrowing the radius changes who matches at all, so it is
+  /// saved on the job and the list refetched (AGENTS.md I.B: the radius is a
+  /// hard boundary for both rankers).
+  Future<void> _setRadius(String radius) async {
+    if (radius == _radius || _radiusSaving) return;
+    setState(() => _radiusSaving = true);
+    try {
+      await widget.repository.updateJob(widget.job.id, {
+        'geographic_boundary': radius,
+      });
+      widget.onChanged();
+      if (!mounted) return;
+      setState(() {
+        _radius = radius;
+        _skillFilter = 'All';
+        _future = _load();
+      });
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(friendlyApiError(error))));
+    } finally {
+      if (mounted) setState(() => _radiusSaving = false);
+    }
   }
 
   void _reload() {
@@ -9017,6 +9026,9 @@ class _JobMatchesState extends State<_JobMatches> {
                             _sentWorkerIds.contains(worker.id)
                             ? 'Request sent'
                             : _inviteBlockedLabel(widget.job, worker),
+                        radius: _radius,
+                        radiusSaving: _radiusSaving,
+                        onRadiusChange: _setRadius,
                       ),
                     ),
                   ],
@@ -9032,8 +9044,6 @@ class _JobMatchesState extends State<_JobMatches> {
                   skillOptions: skillOptions,
                   selected: _skillFilter,
                   onSelect: (value) => setState(() => _skillFilter = value),
-                  smart: _rank == 'smart',
-                  onRankChanged: _setRank,
                 ),
                 const SizedBox(height: 14),
                 const Text(
@@ -9065,7 +9075,8 @@ class _JobMatchesState extends State<_JobMatches> {
                               'a listed skill that fits it.'
                         : 'No workers matched this job yet. Workers need '
                               'listed skills, a saved location, and must '
-                              "fall inside the job's search radius.",
+                              "fall inside the job's search radius \u2014 "
+                              'widen it on Map View.',
                   )
                 else
                   ...visible.map(
@@ -9079,8 +9090,7 @@ class _JobMatchesState extends State<_JobMatches> {
                             worker.verificationStatus.toLowerCase() ==
                             'verified',
                         matchScore: worker.aiScore,
-                        // Smart Matching computes no AI score or breakdown.
-                        showScore: _rank == 'ai',
+                        showScore: true,
                         ratingLabel: worker.ratingLabel,
                         ratingCount: worker.ratingCount,
                         distanceLabel: worker.distanceLabel,
@@ -9088,16 +9098,13 @@ class _JobMatchesState extends State<_JobMatches> {
                         rateLabel: _shortRate(worker.displayRate),
                         skills: worker.skills,
                         bio: worker.bio,
-                        breakdown: _rank == 'ai'
-                            ? AiMatchBreakdown(
-                                skillContribution: worker.skillContribution,
-                                proximityContribution:
-                                    worker.proximityContribution,
-                                skillSimilarity: worker.skillSimilarity,
-                                distanceKm: worker.distanceKm,
-                                exactSkillMatch: worker.exactSkillMatch,
-                              )
-                            : null,
+                        breakdown: AiMatchBreakdown(
+                          skillContribution: worker.skillContribution,
+                          proximityContribution: worker.proximityContribution,
+                          skillSimilarity: worker.skillSimilarity,
+                          distanceKm: worker.distanceKm,
+                          exactSkillMatch: worker.exactSkillMatch,
+                        ),
                         requestSent:
                             _sentWorkerIds.contains(worker.id) ||
                             _applicationForWorker(
@@ -9167,8 +9174,6 @@ class _MatchesHeader extends StatelessWidget {
     required this.skillOptions,
     required this.selected,
     required this.onSelect,
-    required this.smart,
-    required this.onRankChanged,
   });
 
   final String jobTitle;
@@ -9176,18 +9181,14 @@ class _MatchesHeader extends StatelessWidget {
   final String selected;
   final ValueChanged<String> onSelect;
 
-  /// Smart Matching (the rule order) instead of the AI score.
-  final bool smart;
-  final ValueChanged<String> onRankChanged;
-
   @override
   Widget build(BuildContext context) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
-          smart ? 'SMART MATCHED WORKERS' : 'AI MATCHED WORKERS',
-          style: const TextStyle(
+        const Text(
+          'AI MATCHED WORKERS',
+          style: TextStyle(
             color: GawaGoColors.leafDeep,
             fontSize: 11,
             fontWeight: FontWeight.w900,
@@ -9205,21 +9206,11 @@ class _MatchesHeader extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 4),
-        Text(
-          smart
-              ? 'Ranked by Smart Matching: matching skill first, then verified '
-                    'workers, then road distance, then rating and rate.'
-              : 'Ranked by skill fit (70%) and travel distance (30%).',
-          style: const TextStyle(color: GawaGoColors.textMuted, fontSize: 12.5),
-        ),
-        const SizedBox(height: 10),
-        ListMapViewToggle(
-          mapView: smart,
-          firstLabel: 'AI match',
-          secondLabel: 'Smart Matching',
-          expand: false,
-          semanticsLabel: 'How matches are ranked',
-          onChanged: (value) => onRankChanged(value ? 'smart' : 'ai'),
+        const Text(
+          'Matching skill first, then verified workers, then the AI match '
+          'score \u2014 skill fit (70%) and travel distance (30%) \u2014 '
+          'then rating and rate.',
+          style: TextStyle(color: GawaGoColors.textMuted, fontSize: 12.5),
         ),
         const SizedBox(height: 10),
         Container(

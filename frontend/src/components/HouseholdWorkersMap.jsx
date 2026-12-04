@@ -8,6 +8,16 @@ import { frameMapToTayabas } from "../utils/tayabasMapFrame";
 const TAYABAS_CENTER = [14.0269, 121.5926];
 const DEFAULT_ZOOM = 13;
 
+// A job's search radius (AGENTS.md I.B) is set here rather than in the Edit
+// Job form: on the map the household can see what widening it brings in.
+export const RADIUS_OPTIONS = [
+  ["1km", "1 km"],
+  ["2km", "2 km"],
+  ["5km", "5 km"],
+  ["10km", "10 km"],
+  ["unlimited", "All"],
+];
+
 function escapeHtml(value) {
   return String(value ?? "").replace(/[&<>"']/g, (character) => `&#${character.charCodeAt(0)};`);
 }
@@ -70,7 +80,16 @@ function jobPinIcon(L) {
   });
 }
 
-export default function HouseholdWorkersMap({ workers, job, onViewProfile, onHire, getInviteState }) {
+export default function HouseholdWorkersMap({
+  workers,
+  job,
+  onViewProfile,
+  onHire,
+  getInviteState,
+  radius,
+  onRadiusChange,
+  radiusSaving = false,
+}) {
   const mapNodeRef = useRef(null);
   const mapRef = useRef(null);
   const layerRef = useRef(null);
@@ -200,7 +219,7 @@ export default function HouseholdWorkersMap({ workers, job, onViewProfile, onHir
   };
 
   return (
-    <div className="worker-jobs-map">
+    <div className="worker-jobs-map household-workers-map">
       <div className="worker-jobs-map-frame">
         <div ref={mapNodeRef} className="worker-jobs-map-canvas" role="region" aria-label="Map of matched workers" />
         {mapError && <div className="worker-jobs-map-error">{mapError}</div>}
@@ -212,6 +231,30 @@ export default function HouseholdWorkersMap({ workers, job, onViewProfile, onHir
             {jobPoint ? "My job site" : "Tayabas City"}
           </button>
         </div>
+        {onRadiusChange && (
+          <div className="worker-jobs-map-radius" role="group" aria-label="Search radius">
+            <p className="worker-jobs-map-radius-title">Search radius</p>
+            <div className="worker-jobs-map-radius-options">
+              {RADIUS_OPTIONS.map(([value, label]) => (
+                <button
+                  key={value}
+                  type="button"
+                  className={`worker-jobs-map-radius-btn ${radius === value ? "is-active" : ""}`}
+                  aria-pressed={radius === value}
+                  disabled={radiusSaving}
+                  onClick={() => onRadiusChange(value)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <p className="worker-jobs-map-radius-note">
+              {radiusSaving
+                ? "Updating matches…"
+                : "Only workers within this road distance of the job are matched."}
+            </p>
+          </div>
+        )}
         {selectedGroup && (
           <div className="worker-jobs-map-panel" role="dialog" aria-label="Workers available in this area">
             <div className="worker-jobs-map-panel-head">

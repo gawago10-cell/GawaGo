@@ -115,8 +115,6 @@ export default function AppViews({
   isActionPending,
   portfolioSaving = false,
   handleSetSkillProficiency = () => {},
-  householdMatchRank = "ai",
-  setHouseholdMatchRank = () => {},
   handleHouseholdProfileChange,
   handleHouseholdProfileSave,
   handleHouseholdRegisterSubmit,
@@ -134,6 +132,7 @@ export default function AppViews({
   handleWorkerFeedbackForReviewSubmit,
   handleWorkerRateHousehold,
   handleUpdateJob,
+  handleUpdateJobRadius = async () => {},
   handleWorkerProfileChange,
   handleWorkerProfileSave,
   handleWorkerRegisterSubmit,
@@ -380,6 +379,7 @@ export default function AppViews({
   const [workerHireRequestPreview, setWorkerHireRequestPreview] = useState(null);
   const [workerRateHouseholdJob, setWorkerRateHouseholdJob] = useState(null);
   const [editingJob, setEditingJob] = useState(null);
+  const [matchRadiusSaving, setMatchRadiusSaving] = useState(false);
   const [workerRateHouseholdDraft, setWorkerRateHouseholdDraft] = useState({ rating: "", feedback: "" });
   const hasRatedHouseholdForJob = (jobId) =>
     (currentWorker?.givenFeedback || []).some((feedback) => String(feedback.jobId) === String(jobId));
@@ -590,16 +590,10 @@ export default function AppViews({
   // mean nobody fits.
   const selectedMatchedApplicantCount = selectedMatchedWorkers.length - selectedSuggestedWorkers.length;
   const selectedJobHasNoRadius = selectedJob?.geographicBoundary === "unlimited";
-  // Sorted here rather than trusting the response order: background polling
-  // re-fetches this list in Smart Matching order, which would otherwise
-  // silently reshuffle the AI ranking under the user.
-  const smartMatchRanking = householdMatchRank === "smart";
-  // Smart Matching keeps the backend's rule order (skill, verification,
-  // distance, then rating and rate); the AI view sorts by score here because
-  // the polled list can arrive in either order.
-  const aiMatchedWorkersForSelectedJob = smartMatchRanking
-    ? [...selectedSuggestedWorkers]
-    : [...selectedSuggestedWorkers].sort((first, second) => (second.aiScore || 0) - (first.aiScore || 0));
+  // The backend already returns this list in the household's one ranking
+  // (AGENTS.md I.B/I.C: matching skill first, then verified workers, then
+  // the AI score, then rating and rate), so its order is kept as sent.
+  const aiMatchedWorkersForSelectedJob = [...selectedSuggestedWorkers];
   // Chips are built from the skills the matched workers actually have, so the
   // row never offers a category that would filter the list down to nothing.
   const matchedSkillOptions = [
@@ -6845,34 +6839,13 @@ export default function AppViews({
                   </button>
                   <div className="gg-matches-heading">
                     <div>
-                      <p className="gg-matches-eyebrow">{smartMatchRanking ? "Smart Matched Workers" : "AI Matched Workers"}</p>
+                      <p className="gg-matches-eyebrow">AI Matched Workers</p>
                       <h1>{selectedJob?.jobTitle || "Your job is live"}</h1>
                       <p className="gg-matches-sub">
-                        {smartMatchRanking ? (
-                          "Ranked by Smart Matching: matching skill first, then verified workers, then road distance, then rating and rate."
-                        ) : (
-                          <>
-                            Ranked by skill fit ({Math.round(AI_SKILL_WEIGHT * 100)}%) and travel distance (
-                            {Math.round((1 - AI_SKILL_WEIGHT) * 100)}%).
-                          </>
-                        )}
+                        Matching skill first, then verified workers, then the AI match score &mdash; skill fit (
+                        {Math.round(AI_SKILL_WEIGHT * 100)}%) and travel distance (
+                        {Math.round((1 - AI_SKILL_WEIGHT) * 100)}%) &mdash; then rating and rate.
                       </p>
-                      <div className="worker-find-jobs-toggle mt-2" role="group" aria-label="How matches are ranked">
-                        {[
-                          ["ai", "AI match"],
-                          ["smart", "Smart Matching"],
-                        ].map(([value, label]) => (
-                          <button
-                            key={value}
-                            type="button"
-                            className={householdMatchRank === value ? "active" : ""}
-                            aria-pressed={householdMatchRank === value}
-                            onClick={() => setHouseholdMatchRank(value)}
-                          >
-                            {label}
-                          </button>
-                        ))}
-                      </div>
                     </div>
                     <span className="gg-matches-live">
                       <i aria-hidden="true" />
@@ -6925,6 +6898,18 @@ export default function AppViews({
                       onViewProfile={(worker) => openMatchedWorkerProfile(worker, selectedJob.id)}
                       onHire={confirmMatchInvite}
                       getInviteState={getMatchInviteState}
+                      radius={selectedJob?.geographicBoundary || "1km"}
+                      radiusSaving={matchRadiusSaving}
+                      onRadiusChange={async (value) => {
+                        setMatchRadiusSaving(true);
+                        try {
+                          await handleUpdateJobRadius(selectedJob, value);
+                        } catch (error) {
+                          window.alert(error.message || "Unable to change this job's search radius.");
+                        } finally {
+                          setMatchRadiusSaving(false);
+                        }
+                      }}
                     />
                   )}
                   {householdMatchesView === "list" && (
@@ -6943,9 +6928,7 @@ export default function AppViews({
                               {worker.verification === "Verified" && (
                                 <span className="gg-match-verified">&#10003; Verified</span>
                               )}
-                              {!smartMatchRanking && (
-                                <span className="gg-match-ring-slot">{renderMatchRing(worker.aiScore)}</span>
-                              )}
+                              <span className="gg-match-ring-slot">{renderMatchRing(worker.aiScore)}</span>
                               <div className="gg-match-photo-ident">
                                 <h3>{workerName}</h3>
                                 <p>{worker.barangay || "Location not set"}</p>
@@ -6961,7 +6944,7 @@ export default function AppViews({
                                   {(worker.completedJobs || 0) === 1 ? "job" : "jobs"}
                                 </span>
                               </div>
-                              {!smartMatchRanking && renderAiMatchBreakdown(worker)}
+                              {renderAiMatchBreakdown(worker)}
                               <div className="gg-match-skills">
                                 {(worker.skills || []).slice(0, 2).map((skill) => (
                                   <span key={`${worker.id}-${skill}`}>{skill}</span>
@@ -6999,7 +6982,7 @@ export default function AppViews({
                           ? `Every worker who fits this job has already applied or been invited (${selectedMatchedApplicantCount}). You'll find them under View Applicants.`
                           : selectedJobHasNoRadius
                             ? "No workers matched this job yet. Workers need a listed skill that fits it."
-                            : "No workers matched this job yet. Workers need listed skills, a saved location, and must fall inside the job's search radius."}
+                            : "No workers matched this job yet. Workers need listed skills, a saved location, and must fall inside the job's search radius — widen it on Map View."}
                       {aiMatchedWorkersForSelectedJob.length === 0 && selectedMatchedApplicantCount > 0 && (
                         <div className="mt-2">
                           <button
@@ -7016,8 +6999,12 @@ export default function AppViews({
                         !selectedJobHasNoRadius &&
                         selectedJob?.status === "Open" && (
                         <div className="mt-2">
-                          <button type="button" className="btn btn-outline-secondary btn-sm" onClick={() => setEditingJob(selectedJob)}>
-                            Edit job to widen its search radius
+                          <button
+                            type="button"
+                            className="btn btn-outline-secondary btn-sm"
+                            onClick={() => setHouseholdMatchesView("map")}
+                          >
+                            Widen the search radius on Map View
                           </button>
                         </div>
                       )}

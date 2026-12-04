@@ -413,7 +413,7 @@ Auth: Bearer required, job owner or staff only.
 | `rank` | Ordering |
 | --- | --- |
 | omitted / `smart` (default) | Smart Matching's documented priority order: skill match, then verification, then road distance, then rating and rate. |
-| `ai` | The content-based `ai_score`, highest first. Used by the post-a-job recommendation screen on web and mobile. |
+| `ai` | What both clients show the household: Smart Matching's rules with the content-based `ai_score` in place of their road-distance step -- matching skill first, then verified workers, then `ai_score`, then rating and rate. Workers with no skill fit at all are left out. |
 
 POST body:
 
