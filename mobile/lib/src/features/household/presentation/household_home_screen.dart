@@ -8830,7 +8830,6 @@ class _JobMatchesState extends State<_JobMatches> {
 
   late Future<List<RecommendedWorker>> _future = _load();
   bool _minDurationElapsed = false;
-  String _skillFilter = 'All';
   bool _mapView = false;
 
   /// The household's one ranking: matching skill first, then verified
@@ -8897,7 +8896,6 @@ class _JobMatchesState extends State<_JobMatches> {
       if (!mounted) return;
       setState(() {
         _radius = radius;
-        _skillFilter = 'All';
         _future = _load();
       });
     } catch (error) {
@@ -8958,20 +8956,7 @@ class _JobMatchesState extends State<_JobMatches> {
                   status == 'closed';
             }).toList();
             final applicantCount = matched.length - workers.length;
-            // Chips come from the skills these matches actually list, so the
-            // row never offers a filter that empties the list.
-            final skillOptions = <String>[
-              'All',
-              ...{for (final worker in workers) ...worker.skills},
-            ];
-            if (!skillOptions.contains(_skillFilter)) {
-              _skillFilter = 'All';
-            }
-            final visible = _skillFilter == 'All'
-                ? workers
-                : workers
-                      .where((worker) => worker.skills.contains(_skillFilter))
-                      .toList();
+            final visible = workers;
             final viewToggle = ListMapViewToggle(
               mapView: _mapView,
               expand: false,
@@ -9039,12 +9024,7 @@ class _JobMatchesState extends State<_JobMatches> {
             return ListView(
               padding: const EdgeInsets.fromLTRB(12, 12, 12, 24),
               children: [
-                _MatchesHeader(
-                  jobTitle: widget.job.title,
-                  skillOptions: skillOptions,
-                  selected: _skillFilter,
-                  onSelect: (value) => setState(() => _skillFilter = value),
-                ),
+                _MatchesHeader(jobTitle: widget.job.title),
                 const SizedBox(height: 14),
                 const Text(
                   'Best matches first. Open a profile to compare rates, '
@@ -9063,10 +9043,7 @@ class _JobMatchesState extends State<_JobMatches> {
                   _DashedEmptyBox(
                     // A job with no radius can't be blamed on distance, and a
                     // list emptied by applicants isn't an empty match.
-                    message: workers.isNotEmpty
-                        ? 'No matched worker lists $_skillFilter yet. Pick another '
-                              'category to see the rest.'
-                        : applicantCount > 0
+                    message: applicantCount > 0
                         ? 'Every worker who fits this job has already applied or '
                               "been invited ($applicantCount). You'll find them "
                               'under View Applicants.'
@@ -9256,19 +9233,11 @@ class _MatchGroupTitle extends StatelessWidget {
 }
 
 /// Page heading for the AI match list: the eyebrow/title/weights line, the
-/// live-matches badge, and the skill filter row.
+/// and the live-matches badge.
 class _MatchesHeader extends StatelessWidget {
-  const _MatchesHeader({
-    required this.jobTitle,
-    required this.skillOptions,
-    required this.selected,
-    required this.onSelect,
-  });
+  const _MatchesHeader({required this.jobTitle});
 
   final String jobTitle;
-  final List<String> skillOptions;
-  final String selected;
-  final ValueChanged<String> onSelect;
 
   @override
   Widget build(BuildContext context) {
@@ -9322,46 +9291,6 @@ class _MatchesHeader extends StatelessWidget {
                 ),
               ),
             ],
-          ),
-        ),
-        const SizedBox(height: 12),
-        SizedBox(
-          height: 36,
-          child: ListView.separated(
-            scrollDirection: Axis.horizontal,
-            itemCount: skillOptions.length,
-            separatorBuilder: (_, _) => const SizedBox(width: 8),
-            itemBuilder: (context, index) {
-              final skill = skillOptions[index];
-              final active = skill == selected;
-              return GestureDetector(
-                onTap: () => onSelect(skill),
-                child: Container(
-                  alignment: Alignment.center,
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  decoration: BoxDecoration(
-                    color: active ? GawaGoColors.ink : Colors.transparent,
-                    borderRadius: BorderRadius.circular(999),
-                    border: Border.all(
-                      color: active
-                          ? GawaGoColors.ink
-                          : GawaGoColors.lineStrong,
-                      width: 1.5,
-                    ),
-                  ),
-                  child: Text(
-                    skill,
-                    style: TextStyle(
-                      color: active
-                          ? GawaGoColors.cream
-                          : GawaGoColors.textMuted,
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ),
-              );
-            },
           ),
         ),
       ],

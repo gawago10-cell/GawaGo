@@ -106,6 +106,27 @@ class _HouseholdWorkersMapState extends State<HouseholdWorkersMap> {
   final _controller = MapController();
   String? _selectedKey;
 
+  // Match / Non-match toggles over the map. They filter the pins only; the
+  // list under the map still shows everyone in range. At least one stays on.
+  bool _showMatch = true;
+  bool _showOther = true;
+
+  void _toggleMatch() {
+    if (_showMatch && !_showOther) return;
+    setState(() {
+      _showMatch = !_showMatch;
+      _selectedKey = null;
+    });
+  }
+
+  void _toggleOther() {
+    if (_showOther && !_showMatch) return;
+    setState(() {
+      _showOther = !_showOther;
+      _selectedKey = null;
+    });
+  }
+
   LatLng? get _jobPoint =>
       widget.jobLatitude == null || widget.jobLongitude == null
       ? null
@@ -121,14 +142,9 @@ class _HouseholdWorkersMapState extends State<HouseholdWorkersMap> {
     _controller.fitCamera(
       CameraFit.coordinates(
         coordinates: points,
-        // Clear of the buttons along the top and the radius rail down the
-        // right, so a far-off worker's pin isn't hidden behind either.
-        padding: EdgeInsets.fromLTRB(
-          48,
-          72,
-          widget.onRadiusChange != null ? 140 : 48,
-          48,
-        ),
+        // Clear of the toggles and buttons along the top (two lines on a
+        // phone), so a far-off worker's pin isn't hidden behind them.
+        padding: const EdgeInsets.fromLTRB(48, 104, 48, 48),
         maxZoom: 15,
       ),
     );
@@ -139,7 +155,12 @@ class _HouseholdWorkersMapState extends State<HouseholdWorkersMap> {
 
   @override
   Widget build(BuildContext context) {
-    final grouped = groupWorkersByMapArea(widget.workers);
+    final matchCount = widget.workers.where((w) => w.matchesSkill).length;
+    final otherCount = widget.workers.length - matchCount;
+    final shown = widget.workers
+        .where((w) => w.matchesSkill ? _showMatch : _showOther)
+        .toList();
+    final grouped = groupWorkersByMapArea(shown);
     final areas = grouped.areas;
     WorkerMapArea? selected;
     for (final area in areas) {
@@ -198,33 +219,56 @@ class _HouseholdWorkersMapState extends State<HouseholdWorkersMap> {
                 ),
                 Positioned(
                   top: 10,
+                  left: 10,
                   right: 10,
-                  child: Wrap(
-                    spacing: 6,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      _MapControl(
-                        label: 'Show all workers',
-                        onPressed: () => _showAll(areas),
+                      Wrap(
+                        spacing: 6,
+                        children: [
+                          _MapFilterChip(
+                            label: 'Match',
+                            count: matchCount,
+                            color: GawaGoColors.primary,
+                            on: _showMatch,
+                            onPressed: _toggleMatch,
+                          ),
+                          _MapFilterChip(
+                            label: 'Non-match',
+                            count: otherCount,
+                            color: _otherPinColor,
+                            on: _showOther,
+                            onPressed: _toggleOther,
+                          ),
+                        ],
                       ),
-                      _MapControl(
-                        label: _jobPoint == null
-                            ? 'Tayabas City'
-                            : 'My job site',
-                        onPressed: _recenter,
+                      const SizedBox(height: 6),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: [
+                          if (widget.onRadiusChange != null)
+                            _RadiusDropdown(
+                              radius: widget.radius ?? '1km',
+                              saving: widget.radiusSaving,
+                              onChanged: widget.onRadiusChange!,
+                            ),
+                          _MapControl(
+                            label: 'Show all workers',
+                            onPressed: () => _showAll(areas),
+                          ),
+                          _MapControl(
+                            label: _jobPoint == null
+                                ? 'Tayabas City'
+                                : 'My job site',
+                            onPressed: _recenter,
+                          ),
+                        ],
                       ),
                     ],
                   ),
                 ),
-                if (widget.onRadiusChange != null)
-                  Positioned(
-                    top: 62,
-                    right: 10,
-                    child: _RadiusRail(
-                      radius: widget.radius ?? '1km',
-                      saving: widget.radiusSaving,
-                      onChanged: widget.onRadiusChange!,
-                    ),
-                  ),
                 if (selected != null)
                   Positioned(
                     left: 8,
@@ -252,11 +296,11 @@ class _HouseholdWorkersMapState extends State<HouseholdWorkersMap> {
   }
 }
 
-/// Search radius rail on the right of the map. A job's radius is a hard
-/// boundary for matching (AGENTS.md I.B), so changing it here is what brings
-/// new pins in -- the household sees the result immediately.
-class _RadiusRail extends StatelessWidget {
-  const _RadiusRail({
+/// Search radius dropdown on the map. A job's radius is a hard boundary for
+/// matching (AGENTS.md I.B), so changing it here is what brings new pins in --
+/// the household sees the result immediately.
+class _RadiusDropdown extends StatelessWidget {
+  const _RadiusDropdown({
     required this.radius,
     required this.saving,
     required this.onChanged,
@@ -276,91 +320,149 @@ class _RadiusRail extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Semantics(
-      container: true,
-      label: 'Search radius',
-      child: Container(
-        width: 104,
-        padding: const EdgeInsets.all(8),
-        decoration: BoxDecoration(
-          color: GawaGoColors.surface,
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: GawaGoColors.lineStrong),
-          boxShadow: const [
-            BoxShadow(
-              color: Color(0x1F1F2A19),
-              blurRadius: 12,
-              offset: Offset(0, 4),
-            ),
-          ],
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Text(
-              'SEARCH RADIUS',
+    final current = options.firstWhere(
+      (option) => option[0] == radius,
+      orElse: () => options.first,
+    );
+    return PopupMenuButton<String>(
+      enabled: !saving,
+      color: GawaGoColors.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: const BorderSide(color: GawaGoColors.lineStrong),
+      ),
+      // Also what a screen reader says: the one label, with the current value.
+      tooltip: 'Search radius, ${current[1]}',
+      initialValue: radius,
+      onSelected: onChanged,
+      itemBuilder: (context) => [
+        for (final option in options)
+          PopupMenuItem<String>(
+            value: option[0],
+            child: Text(
+              option[1],
               style: TextStyle(
-                color: GawaGoColors.textMuted,
-                fontSize: 9,
-                fontWeight: FontWeight.w800,
-                letterSpacing: 0.6,
+                color: GawaGoColors.ink,
+                fontWeight: option[0] == radius
+                    ? FontWeight.w800
+                    : FontWeight.w500,
               ),
             ),
-            const SizedBox(height: 6),
-            for (final option in options)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 4),
-                child: _RadiusChip(
-                  label: option[1],
-                  active: option[0] == radius,
-                  onPressed: saving ? null : () => onChanged(option[0]),
+          ),
+      ],
+      child: ExcludeSemantics(
+        child: Material(
+          color: GawaGoColors.surface,
+          shape: const StadiumBorder(
+            side: BorderSide(color: GawaGoColors.lineStrong),
+          ),
+          elevation: 2,
+          shadowColor: const Color(0x331F2A19),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(12, 7, 8, 7),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  saving ? 'Updating…' : 'Search radius',
+                  style: const TextStyle(
+                    color: GawaGoColors.ink,
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
-              ),
-          ],
+                const SizedBox(width: 8),
+                Text(
+                  current[1],
+                  style: const TextStyle(
+                    color: GawaGoColors.ink,
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+                const Icon(
+                  Icons.arrow_drop_down,
+                  size: 18,
+                  color: GawaGoColors.ink,
+                ),
+              ],
+            ),
+          ),
         ),
       ),
     );
   }
 }
 
-class _RadiusChip extends StatelessWidget {
-  const _RadiusChip({
+/// A Match / Non-match toggle over the map: a coloured dot, the word and how
+/// many workers it covers. Off, it reads as a plain outlined pill.
+class _MapFilterChip extends StatelessWidget {
+  const _MapFilterChip({
     required this.label,
-    required this.active,
+    required this.count,
+    required this.color,
+    required this.on,
     required this.onPressed,
   });
 
   final String label;
-  final bool active;
-  final VoidCallback? onPressed;
+  final int count;
+  final Color color;
+  final bool on;
+  final VoidCallback onPressed;
 
   @override
   Widget build(BuildContext context) {
     return Semantics(
       button: true,
-      selected: active,
-      label: label,
-      child: SizedBox(
-        height: 28,
-        child: TextButton(
-          onPressed: onPressed,
-          style: TextButton.styleFrom(
-            padding: EdgeInsets.zero,
-            minimumSize: const Size(0, 28),
-            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-            backgroundColor: active ? GawaGoColors.primary : Colors.transparent,
-            foregroundColor: active ? GawaGoColors.onPrimary : GawaGoColors.ink,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(999),
-              side: BorderSide(
-                color: active ? GawaGoColors.primary : GawaGoColors.lineStrong,
+      selected: on,
+      label: '$label, $count',
+      onTap: onPressed,
+      child: ExcludeSemantics(
+        child: Material(
+          color: on ? color.withValues(alpha: 0.18) : GawaGoColors.surface,
+          shape: StadiumBorder(
+            side: BorderSide(color: on ? color : GawaGoColors.lineStrong),
+          ),
+          elevation: 2,
+          shadowColor: const Color(0x331F2A19),
+          child: InkWell(
+            customBorder: const StadiumBorder(),
+            onTap: onPressed,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 9,
+                    height: 9,
+                    decoration: BoxDecoration(
+                      color: on ? color : GawaGoColors.lineStrong,
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Text(
+                    label,
+                    style: TextStyle(
+                      color: on ? GawaGoColors.ink : GawaGoColors.textMuted,
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Text(
+                    '$count',
+                    style: const TextStyle(
+                      color: GawaGoColors.textMuted,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ],
               ),
             ),
-          ),
-          child: Text(
-            label,
-            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
           ),
         ),
       ),

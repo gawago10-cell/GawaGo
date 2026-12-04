@@ -11237,34 +11237,9 @@ a,
   background: var(--gg-primary);
 }
 
-.gg-matches-filters {
-  display: flex;
-  gap: 0.6rem;
-  overflow-x: auto;
-  padding: 1.1rem 0;
-  scrollbar-width: none;
-}
 
-.gg-matches-filters::-webkit-scrollbar {
-  display: none;
-}
 
-.gg-matches-chip {
-  border: 1px solid var(--gg-tayabas-border);
-  background: #ffffff;
-  color: var(--gg-text);
-  border-radius: 999px;
-  padding: 0.55rem 1.2rem;
-  font-size: 0.9rem;
-  font-weight: 600;
-  white-space: nowrap;
-}
 
-.gg-matches-chip.active {
-  background: var(--gg-brand-start);
-  border-color: var(--gg-brand-start);
-  color: #ffffff;
-}
 
 .gg-match-grid {
   display: grid;
@@ -14791,17 +14766,7 @@ a,
   color: var(--gg-leaf-deep);
 }
 
-.gg-matches-chip {
-  border: 1.5px solid var(--gg-line-strong);
-  background: transparent;
-  color: var(--gg-ink-muted);
-}
 
-.gg-matches-chip.active {
-  border-color: var(--gg-ink);
-  background: var(--gg-ink);
-  color: #f5f1e6;
-}
 
 .gg-match-card {
   border-color: var(--gg-line);
@@ -15272,6 +15237,9 @@ a,
   right: 12px;
   z-index: 500;
   display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   gap: 6px;
 }
 
@@ -15290,64 +15258,97 @@ a,
   opacity: 0.6;
 }
 
-/* Search radius rail: the job's radius is chosen here, on the right of the
-   matched-workers map, so the household sees the pins change as it widens.
-   It sits under the two map buttons; the pin panel opens on the left so the
-   two never cover each other. */
-.worker-jobs-map-radius {
+/* Top of the household's matched-workers map: Match / Non-match toggles at the
+   top left, beside the zoom buttons, and on the same line the search-radius
+   dropdown and map buttons at the top right. */
+.worker-jobs-map-filters {
   position: absolute;
-  top: 60px;
-  right: 12px;
+  top: 12px;
+  left: 58px;
   z-index: 500;
-  width: 132px;
-  padding: 10px;
-  border-radius: 14px;
+  display: flex;
+  gap: 6px;
+}
+
+.worker-jobs-map-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 14px;
+  border: 1.5px solid var(--gg-line-strong);
+  border-radius: 999px;
   background: var(--gg-card);
-  border: 1px solid var(--gg-line-strong);
+  color: var(--gg-ink-muted);
+  font-size: 0.8rem;
+  font-weight: 700;
   box-shadow: var(--gg-card-shadow-soft);
 }
 
-.worker-jobs-map-radius-title {
-  margin: 0 0 6px;
-  font-size: 0.66rem;
-  font-weight: 800;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--gg-ink-soft, var(--gg-ink));
+.worker-jobs-map-filter i {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--gg-line-strong);
 }
 
-.worker-jobs-map-radius-options {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
+.worker-jobs-map-filter span {
+  padding: 0 7px;
+  border-radius: 999px;
+  background: rgba(31, 42, 25, 0.07);
+  font-size: 0.7rem;
 }
 
-.worker-jobs-map-radius-btn {
-  padding: 6px 10px;
+.worker-jobs-map-filter.is-on {
+  color: var(--gg-ink);
+}
+
+.worker-jobs-map-filter.is-match.is-on {
+  border-color: var(--gg-leaf);
+  background: rgba(158, 191, 94, 0.22);
+}
+
+.worker-jobs-map-filter.is-match.is-on i {
+  background: var(--gg-leaf);
+}
+
+.worker-jobs-map-filter.is-other.is-on {
+  border-color: var(--gg-other);
+  background: var(--gg-other-tint);
+  color: var(--gg-gold-text);
+}
+
+.worker-jobs-map-filter.is-other.is-on i {
+  background: var(--gg-other);
+}
+
+.worker-jobs-map-radius {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 0 6px 0 14px;
   border: 1px solid var(--gg-line-strong);
   border-radius: 999px;
+  background: var(--gg-card);
+  box-shadow: var(--gg-card-shadow-soft);
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--gg-ink);
+}
+
+.worker-jobs-map-radius select {
+  padding: 7px 8px;
+  border: 0;
   background: transparent;
   color: var(--gg-ink);
-  font-size: 0.78rem;
-  font-weight: 700;
-  text-align: center;
+  font-size: 0.8rem;
+  font-weight: 800;
+  cursor: pointer;
 }
 
-.worker-jobs-map-radius-btn.is-active {
-  background: var(--gg-leaf);
-  border-color: var(--gg-leaf);
-  color: var(--gg-sidebar-bg);
-}
-
-.worker-jobs-map-radius-btn:disabled {
+.worker-jobs-map-radius select:disabled {
   opacity: 0.6;
-}
-
-.worker-jobs-map-radius-note {
-  margin: 8px 0 0;
-  font-size: 0.64rem;
-  line-height: 1.3;
-  color: var(--gg-ink-faint);
+  cursor: progress;
 }
 
 .worker-jobs-map-pin-wrap {
@@ -15608,13 +15609,6 @@ a,
   font-weight: 500;
 }
 
-/* Only the household's matched-workers map carries the radius rail on the
-   right, so only there does the pin panel open on the left instead. */
-.household-workers-map .worker-jobs-map-panel {
-  right: auto;
-  left: 12px;
-}
-
 @media (max-width: 767px) {
   .worker-jobs-map-canvas {
     height: 60vh;
@@ -15627,27 +15621,36 @@ a,
     width: auto;
     max-height: 55%;
   }
+}
 
-  /* No room for a side rail on a phone: the radius runs across the top of
-     the map, under the two map buttons. */
-  .household-workers-map .worker-jobs-map-panel {
-    left: 8px;
+
+/* Below about 1180px the map is too narrow for the Match / Non-match toggles
+   and the radius dropdown with the map buttons on one line, so the toggles
+   keep the first line and the rest wrap onto a second, with the zoom buttons
+   moved clear below them. */
+@media (max-width: 1180px) {
+  .household-workers-map .worker-jobs-map-filters {
+    left: 58px;
   }
 
-  .worker-jobs-map-radius {
-    left: 8px;
-    right: 8px;
-    width: auto;
-    padding: 8px 10px;
+  .household-workers-map .worker-jobs-map-controls {
+    top: 56px;
+    left: 58px;
+    justify-content: flex-start;
+  }
+}
+
+@media (max-width: 767px) {
+  .household-workers-map .worker-jobs-map-filters {
+    left: 12px;
   }
 
-  .worker-jobs-map-radius-options {
-    flex-direction: row;
-    flex-wrap: wrap;
+  .household-workers-map .worker-jobs-map-controls {
+    left: 12px;
   }
 
-  .worker-jobs-map-radius-btn {
-    flex: 1 1 auto;
+  .household-workers-map .leaflet-top.leaflet-left {
+    margin-top: 150px;
   }
 }
 

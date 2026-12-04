@@ -278,7 +278,6 @@ export default function AppViews({
     adminVerificationRoleFilter,
   );
   const [workerFindJobsView, setWorkerFindJobsView] = useState("list");
-  const [matchedSkillFilter, setMatchedSkillFilter] = useState("All");
   const [householdMatchesView, setHouseholdMatchesView] = useState("list");
   const [aiModeActive, setAiModeActive] = useState(false);
   const [aiRecommendedJobs, setAiRecommendedJobs] = useState(null);
@@ -594,18 +593,9 @@ export default function AppViews({
   // (AGENTS.md I.B/I.C: matching skill first, then verified workers, then
   // the AI score, then rating and rate), so its order is kept as sent.
   const aiMatchedWorkersForSelectedJob = [...selectedSuggestedWorkers];
-  // Chips are built from the skills the matched workers actually have, so the
-  // row never offers a category that would filter the list down to nothing.
-  const matchedSkillOptions = [
-    "All",
-    ...Array.from(
-      new Set(aiMatchedWorkersForSelectedJob.flatMap((worker) => worker.skills || []).filter(Boolean)),
-    ),
-  ];
-  const visibleMatchedWorkers =
-    matchedSkillFilter === "All"
-      ? aiMatchedWorkersForSelectedJob
-      : aiMatchedWorkersForSelectedJob.filter((worker) => (worker.skills || []).includes(matchedSkillFilter));
+  // No skill-category chips any more: the list shows everyone in range, and
+  // Match / Non-match on the map's top-left narrows the pins.
+  const visibleMatchedWorkers = aiMatchedWorkersForSelectedJob;
   const canRejectSelectedWorkerApplication =
     selectedWorkerApplication && !["Hire Request", "Hired", "Rejected"].includes(selectedWorkerApplication.status);
   const selectedWorkerHireButtonLabel =
@@ -6852,19 +6842,6 @@ export default function AppViews({
                       Live matches
                     </span>
                   </div>
-                  <div className="gg-matches-filters" role="group" aria-label="Filter matches by skill">
-                    {matchedSkillOptions.map((skill) => (
-                      <button
-                        type="button"
-                        key={skill}
-                        className={`gg-matches-chip ${matchedSkillFilter === skill ? "active" : ""}`}
-                        aria-pressed={matchedSkillFilter === skill}
-                        onClick={() => setMatchedSkillFilter(skill)}
-                      >
-                        {skill}
-                      </button>
-                    ))}
-                  </div>
                   <div className="worker-find-jobs-viewbar mt-3 mb-0">
                     <p className="small worker-skill-hint fw-semibold mb-0">
                       {householdMatchesView === "map"
@@ -7001,13 +6978,11 @@ export default function AppViews({
                     </>
                   ) : (
                     <div className="household-applicant-empty">
-                      {aiMatchedWorkersForSelectedJob.length > 0
-                        ? `No matched worker lists ${matchedSkillFilter} yet. Pick another category to see the rest.`
-                        : selectedMatchedApplicantCount > 0
-                          ? `Every worker who fits this job has already applied or been invited (${selectedMatchedApplicantCount}). You'll find them under View Applicants.`
-                          : selectedJobHasNoRadius
-                            ? "No workers are available for this job right now."
-                            : "No workers are available inside this job's search radius yet. Widen it on Map View."}
+                      {selectedMatchedApplicantCount > 0
+                        ? `Every worker who fits this job has already applied or been invited (${selectedMatchedApplicantCount}). You'll find them under View Applicants.`
+                        : selectedJobHasNoRadius
+                          ? "No workers are available for this job right now."
+                          : "No workers are available inside this job's search radius yet. Widen it on Map View."}
                       {aiMatchedWorkersForSelectedJob.length === 0 && selectedMatchedApplicantCount > 0 && (
                         <div className="mt-2">
                           <button

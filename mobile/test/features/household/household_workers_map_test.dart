@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:gawago_mobile/src/features/household/data/household_models.dart';
 import 'package:gawago_mobile/src/features/household/presentation/household_workers_map.dart';
@@ -117,7 +118,10 @@ void main() {
     await tester.pumpAndSettle();
 
     // The two candidates sharing a cell collapse into one counted pin.
-    await tester.tap(find.text('2'));
+    // (The Match chip up top shows a 2 as well, so pick the pin's own.)
+    await tester.tap(
+      find.descendant(of: find.byType(MarkerLayer), matching: find.text('2')),
+    );
     await tester.pumpAndSettle();
 
     expect(find.text('2 workers in this area'), findsOneWidget);
@@ -128,6 +132,66 @@ void main() {
       scrollable: find.byType(Scrollable).last,
     );
     expect(find.text('Ben Cruz'), findsOneWidget);
+  });
+
+  testWidgets('Match and Non-match toggles filter the pins, one stays on', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            width: 400,
+            height: 700,
+            child: HouseholdWorkersMap(
+              workers: [
+                _worker(1, 'Ava Lopez', 14.03, 121.59),
+                _worker(
+                  3,
+                  'Cara Diaz',
+                  13.94,
+                  121.59,
+                  matches: false,
+                  skills: const ['Plumbing'],
+                ),
+              ],
+              jobLatitude: 14.02,
+              jobLongitude: 121.59,
+              onViewProfile: (_) {},
+              onHire: (_) {},
+              radius: '5km',
+              onRadiusChange: (_) {},
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Show all workers'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Match'), findsOneWidget);
+    expect(find.text('Non-match'), findsOneWidget);
+    expect(find.text('AL'), findsOneWidget);
+    expect(find.text('CD'), findsOneWidget);
+
+    await tester.tap(find.text('Non-match'));
+    await tester.pumpAndSettle();
+    expect(find.text('AL'), findsOneWidget);
+    expect(find.text('CD'), findsNothing);
+
+    // The last toggle left on can't be switched off.
+    await tester.tap(find.text('Match'));
+    await tester.pumpAndSettle();
+    expect(find.text('AL'), findsOneWidget);
+
+    await tester.tap(find.text('Non-match'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Match'));
+    await tester.pumpAndSettle();
+    expect(find.text('AL'), findsNothing);
+    expect(find.text('CD'), findsOneWidget);
   });
 
   testWidgets('the legend says pins are approximate and where exact goes', (

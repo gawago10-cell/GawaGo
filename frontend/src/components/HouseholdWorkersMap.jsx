@@ -98,8 +98,24 @@ export default function HouseholdWorkersMap({
   const [mapReady, setMapReady] = useState(false);
   const [mapError, setMapError] = useState("");
   const [selectedKey, setSelectedKey] = useState(null);
+  // Match / Non-match narrow the pins; both start on, and the last one left
+  // on can't be switched off (an empty map would read as "nobody").
+  const [showMatch, setShowMatch] = useState(true);
+  const [showOther, setShowOther] = useState(true);
+  const matchCount = useMemo(() => workers.filter((worker) => worker.matchesSkill).length, [workers]);
+  const otherCount = workers.length - matchCount;
+  const shownWorkers = useMemo(
+    () => workers.filter((worker) => (worker.matchesSkill ? showMatch : showOther)),
+    [workers, showMatch, showOther],
+  );
+  const toggleMatch = () => {
+    if (!(showMatch && !showOther)) setShowMatch((on) => !on);
+  };
+  const toggleOther = () => {
+    if (!(showOther && !showMatch)) setShowOther((on) => !on);
+  };
 
-  const { groups, unmapped } = useMemo(() => groupWorkersByArea(workers), [workers]);
+  const { groups, unmapped } = useMemo(() => groupWorkersByArea(shownWorkers), [shownWorkers]);
   // The household owns this job, so its site is their own address -- pinned
   // exactly, unlike the candidates around it.
   const jobPoint = toPoint(job?.latitude, job?.longitude);
@@ -211,12 +227,13 @@ export default function HouseholdWorkersMap({
       return;
     }
     frameRef.current?.includePoints(points);
-    // Keep pins out from under the buttons along the top and the search-radius
-    // rail down the right (about 150 px; on a phone it spans the top instead).
-    const compact = window.matchMedia?.("(max-width: 767px)")?.matches;
+    // Keep pins out from under the buttons along the top: one line on a wide
+    // screen, two below ~1180px, and up to three on a phone.
+    const media = (query) => window.matchMedia?.(query)?.matches;
+    const top = media("(max-width: 767px)") ? 150 : media("(max-width: 1180px)") ? 110 : 72;
     map.fitBounds(L.latLngBounds(points), {
-      paddingTopLeft: [48, compact ? 150 : 72],
-      paddingBottomRight: [onRadiusChange && !compact ? 170 : 48, 48],
+      paddingTopLeft: [48, top],
+      paddingBottomRight: [48, 48],
       maxZoom: 15,
     });
   };
@@ -230,7 +247,45 @@ export default function HouseholdWorkersMap({
       <div className="worker-jobs-map-frame">
         <div ref={mapNodeRef} className="worker-jobs-map-canvas" role="region" aria-label="Map of matched workers" />
         {mapError && <div className="worker-jobs-map-error">{mapError}</div>}
+        <div className="worker-jobs-map-filters" role="group" aria-label="Show workers">
+          <button
+            type="button"
+            className={`worker-jobs-map-filter is-match ${showMatch ? "is-on" : ""}`}
+            aria-pressed={showMatch}
+            onClick={toggleMatch}
+          >
+            <i aria-hidden="true" /> Match <span>{matchCount}</span>
+          </button>
+          <button
+            type="button"
+            className={`worker-jobs-map-filter is-other ${showOther ? "is-on" : ""}`}
+            aria-pressed={showOther}
+            onClick={toggleOther}
+          >
+            <i aria-hidden="true" /> Non-match <span>{otherCount}</span>
+          </button>
+        </div>
         <div className="worker-jobs-map-controls">
+          {onRadiusChange && (
+            <label
+              className="worker-jobs-map-radius"
+              title="Only workers within this road distance of the job are matched."
+            >
+              <span>{radiusSaving ? "Updating…" : "Search radius"}</span>
+              <select
+                value={radius}
+                disabled={radiusSaving}
+                onChange={(event) => onRadiusChange(event.target.value)}
+                aria-label="Search radius"
+              >
+                {RADIUS_OPTIONS.map(([value, label]) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           <button type="button" className="worker-jobs-map-control" onClick={showAllWorkers} disabled={!mapReady}>
             Show all workers
           </button>
@@ -238,30 +293,6 @@ export default function HouseholdWorkersMap({
             {jobPoint ? "My job site" : "Tayabas City"}
           </button>
         </div>
-        {onRadiusChange && (
-          <div className="worker-jobs-map-radius" role="group" aria-label="Search radius">
-            <p className="worker-jobs-map-radius-title">Search radius</p>
-            <div className="worker-jobs-map-radius-options">
-              {RADIUS_OPTIONS.map(([value, label]) => (
-                <button
-                  key={value}
-                  type="button"
-                  className={`worker-jobs-map-radius-btn ${radius === value ? "is-active" : ""}`}
-                  aria-pressed={radius === value}
-                  disabled={radiusSaving}
-                  onClick={() => onRadiusChange(value)}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-            <p className="worker-jobs-map-radius-note">
-              {radiusSaving
-                ? "Updating matches…"
-                : "Only workers within this road distance of the job are matched."}
-            </p>
-          </div>
-        )}
         {selectedGroup && (
           <div className="worker-jobs-map-panel" role="dialog" aria-label="Workers available in this area">
             <div className="worker-jobs-map-panel-head">
