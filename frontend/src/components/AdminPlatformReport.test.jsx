@@ -32,16 +32,16 @@ const REPORT = {
 };
 
 describe("AdminPlatformReport", () => {
-  it("shows the backend's period report, money as the value of completed jobs", async () => {
+  it("shows the backend's period report as its tables, without the summary cards", async () => {
     fetchPlatformReport.mockResolvedValue(REPORT);
 
     render(<AdminPlatformReport />);
 
-    expect(await screen.findByText("Estimated value of completed jobs")).toBeTruthy();
-    expect(screen.getByText("₱800.5")).toBeTruthy();
-    expect(screen.getByText("37.5%")).toBeTruthy();
-    expect(screen.getByText("No ratings yet")).toBeTruthy();
+    expect(await screen.findByText("Jobs by barangay")).toBeTruthy();
     expect(screen.getByText("Isabang")).toBeTruthy();
+    expect(screen.queryByText("Member accounts")).toBeNull();
+    expect(screen.queryByText("Estimated value of completed jobs")).toBeNull();
+    expect(screen.queryByText("Completed hourly jobs (not valued)")).toBeNull();
     const [period] = fetchPlatformReport.mock.calls[0];
     expect(period.start).toMatch(/^\d{4}-\d{2}-\d{2}$/);
     expect(period.end).toMatch(/^\d{4}-\d{2}-\d{2}$/);
@@ -52,7 +52,7 @@ describe("AdminPlatformReport", () => {
     downloadPlatformReportCsv.mockResolvedValue(true);
 
     render(<AdminPlatformReport />);
-    await screen.findByText("Estimated value of completed jobs");
+    await screen.findByText("Jobs by barangay");
     fireEvent.click(screen.getByRole("button", { name: "Export CSV" }));
 
     await waitFor(() => expect(downloadPlatformReportCsv).toHaveBeenCalledTimes(1));

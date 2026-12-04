@@ -1,36 +1,6 @@
 import React, { useCallback, useEffect, useState } from "react";
 
 import { downloadPlatformReportCsv, fetchPlatformReport } from "../services/backendDataService";
-import { formatMoney } from "../utils/adminReportFormatting";
-
-// Label and format for each platform-report summary key (apps.reports.services).
-const SUMMARY_FIELDS = [
-  ["totalAccounts", "Member accounts"],
-  ["totalWorkers", "Workers"],
-  ["totalHouseholds", "Households"],
-  ["jobsPosted", "Jobs posted"],
-  ["completedJobs", "Completed jobs"],
-  ["cancelledJobs", "Cancelled jobs"],
-  ["activeApplications", "Applications awaiting a decision"],
-  ["hiringSuccessRate", "Hiring success rate", "percent"],
-  ["jobMatchRate", "Job match rate", "percent"],
-  ["verifiedUsers", "Verified users"],
-  ["pendingVerifications", "Pending verifications"],
-  ["rejectedVerifications", "Rejected verifications"],
-  ["averageWorkerRating", "Average worker rating", "rating"],
-  ["completedJobValue", "Estimated value of completed jobs", "money"],
-  ["completedHourlyJobs", "Completed hourly jobs (not valued)"],
-];
-
-function formatValue(value, kind) {
-  if (value === null || value === undefined || value === "") {
-    return kind === "rating" ? "No ratings yet" : "—";
-  }
-  if (kind === "percent") return `${Number(value).toFixed(1)}%`;
-  if (kind === "rating") return Number(value).toFixed(2);
-  if (kind === "money") return formatMoney(value);
-  return String(value);
-}
 
 function isoDaysAgo(days) {
   const date = new Date();
@@ -84,16 +54,16 @@ export default function AdminPlatformReport() {
     }
   }
 
-  const summary = report?.summary || {};
   return (
     <div className="admin-reports-page admin-platform-report">
       <div className="admin-reports-header">
         <div>
           <h2>Platform Activity Report</h2>
           <p>
-            What happened over a period, across all households and workers. The value of completed jobs is estimated
-            from their agreed rates: a day rate times its working days and workers, a fixed rate times its workers.
-            Hourly jobs are counted but not valued, since hours aren't recorded. GawaGo does not process payments.
+            What happened over a period, across all households and workers. The CSV export also carries the period's
+            totals, where the value of completed jobs is estimated from their agreed rates: a day rate times its
+            working days and workers, a fixed rate times its workers. Hourly jobs are counted but not valued, since
+            hours aren't recorded. GawaGo does not process payments.
           </p>
         </div>
         <div className="admin-reports-header-actions">
@@ -117,14 +87,6 @@ export default function AdminPlatformReport() {
         <div className="admin-reports-empty">Loading report…</div>
       ) : report ? (
         <>
-          <div className="admin-platform-report-summary">
-            {SUMMARY_FIELDS.map(([key, label, kind]) => (
-              <div className="admin-report-stat-card" key={key}>
-                <p className="admin-report-stat-label">{label}</p>
-                <p className="admin-report-stat-value">{formatValue(summary[key], kind)}</p>
-              </div>
-            ))}
-          </div>
           {(report.sections || []).map((section) => (
             <div className="admin-reports-table-card" key={section.title}>
               <div className="admin-platform-report-section-head">

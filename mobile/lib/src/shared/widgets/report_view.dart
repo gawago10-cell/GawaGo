@@ -8,7 +8,6 @@ import '../utils/display_formatters.dart';
 import '../../features/reports/data/report_models.dart';
 import '../../features/reports/data/report_repository.dart';
 import 'async_state.dart';
-import 'responsive_metric_grid.dart';
 
 /// Platform-wide activity report for administrators. The household/worker
 /// activity summary was removed; only the admin-facing platform report
@@ -139,16 +138,6 @@ class _ReportViewState extends State<ReportView> {
                 ),
               ),
               const SizedBox(height: 12),
-              ResponsiveMetricGrid(
-                children: report.summary.entries
-                    .map(
-                      (entry) => _SummaryCard(
-                        label: _humanize(entry.key),
-                        value: _formatValue(entry.key, entry.value),
-                      ),
-                    )
-                    .toList(),
-              ),
               for (final section in report.sections) ...[
                 const SizedBox(height: 12),
                 _SectionCard(section: section),
@@ -251,48 +240,6 @@ class _PeriodFilter extends StatelessWidget {
   }
 }
 
-class _SummaryCard extends StatelessWidget {
-  const _SummaryCard({required this.label, required this.value});
-
-  final String label;
-  final String value;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: GawaGoColors.surface,
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: GawaGoColors.border),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            label,
-            style: const TextStyle(
-              color: GawaGoColors.textMuted,
-              fontSize: 12,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-          const SizedBox(height: 6),
-          Text(
-            value,
-            style: const TextStyle(
-              fontFamily: GawaGoColors.fontHeading,
-              color: GawaGoColors.ink,
-              fontSize: 20,
-              fontWeight: FontWeight.w700,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
 class _SectionCard extends StatelessWidget {
   const _SectionCard({required this.section});
 
@@ -369,44 +316,4 @@ String _isoDate(DateTime value) {
   final month = value.month.toString().padLeft(2, '0');
   final day = value.day.toString().padLeft(2, '0');
   return '${value.year}-$month-$day';
-}
-
-/// jobsPosted -> Jobs posted
-// Summary keys whose plain humanized name would mislead.
-const _summaryLabels = {
-  'completedJobValue': 'Estimated value of completed jobs',
-  'completedHourlyJobs': 'Completed hourly jobs (not valued)',
-};
-
-String _humanize(String key) {
-  final override = _summaryLabels[key];
-  if (override != null) return override;
-  final buffer = StringBuffer();
-  for (final rune in key.runes) {
-    final char = String.fromCharCode(rune);
-    if (char.toUpperCase() == char && char.toLowerCase() != char) {
-      buffer.write(' ${char.toLowerCase()}');
-    } else {
-      buffer.write(char);
-    }
-  }
-  final spaced = buffer.toString().trim();
-  if (spaced.isEmpty) return key;
-  return spaced[0].toUpperCase() + spaced.substring(1);
-}
-
-String _formatValue(String key, dynamic value) {
-  if (value == null || value.toString().isEmpty) return 'No data yet';
-  final lowerKey = key.toLowerCase();
-  if (lowerKey.endsWith('rate') || lowerKey.contains('percent')) {
-    return '$value%';
-  }
-  // Money: agreed rates of completed jobs (GawaGo processes no payments).
-  if (lowerKey.contains('spend') ||
-      lowerKey.contains('earnings') ||
-      lowerKey.endsWith('value')) {
-    final amount = double.tryParse(value.toString());
-    return amount == null ? 'PHP $value' : 'PHP ${amount.toStringAsFixed(2)}';
-  }
-  return value.toString();
 }
