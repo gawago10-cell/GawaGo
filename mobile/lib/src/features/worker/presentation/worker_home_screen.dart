@@ -365,8 +365,6 @@ class _WorkerHomeScreenState extends State<WorkerHomeScreen>
           backLabel: 'Back to My Complaints',
           refreshPage: _WorkerPage.myReports,
         ),
-        onGoToMyJobs: () => _select(_WorkerPage.myJobs),
-        onGoToApplications: () => _select(_WorkerPage.applications),
       ),
       _WorkerPage.profile => _WorkerProfile(
         repository: _repository,
@@ -3394,17 +3392,10 @@ class _WorkerPhotosCard extends StatelessWidget {
 }
 
 class _WorkerMyReports extends StatefulWidget {
-  const _WorkerMyReports({
-    required this.repository,
-    required this.onOpenJob,
-    required this.onGoToMyJobs,
-    required this.onGoToApplications,
-  });
+  const _WorkerMyReports({required this.repository, required this.onOpenJob});
 
   final WorkerRepository repository;
   final ValueChanged<int> onOpenJob;
-  final VoidCallback onGoToMyJobs;
-  final VoidCallback onGoToApplications;
 
   @override
   State<_WorkerMyReports> createState() => _WorkerMyReportsState();
@@ -3420,13 +3411,6 @@ class _WorkerMyReportsState extends State<_WorkerMyReports> {
       builder: (context, snapshot) {
         return MyComplaintsView(
           currentUsername: snapshot.data?.username,
-          emptyMessage:
-              'To file one, open the job from My Jobs or My Applications '
-              'and choose File a Complaint.',
-          emptyActions: [
-            ('Go to My Jobs', widget.onGoToMyJobs),
-            ('Go to My Applications', widget.onGoToApplications),
-          ],
           onOpenJob: widget.onOpenJob,
         );
       },

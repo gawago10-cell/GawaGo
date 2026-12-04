@@ -319,11 +319,7 @@ class _HouseholdHomeScreenState extends State<HouseholdHomeScreen>
         onChanged: _changed,
         onOpenDashboard: () => _select(_Page.dashboard),
       ),
-      _Page.myReports => _HouseholdMyReports(
-        repository: _repository,
-        onGoToDashboard: () => _select(_Page.dashboard),
-        onGoToMyJobs: () => _select(_Page.jobs),
-      ),
+      _Page.myReports => _HouseholdMyReports(repository: _repository),
       _Page.profile => _Profile(
         repository: _repository,
         // The Dashboard greets the household by name; this page keeps its
@@ -3861,15 +3857,9 @@ class _JobImagePreview extends StatelessWidget {
 }
 
 class _HouseholdMyReports extends StatelessWidget {
-  const _HouseholdMyReports({
-    required this.repository,
-    required this.onGoToDashboard,
-    required this.onGoToMyJobs,
-  });
+  const _HouseholdMyReports({required this.repository});
 
   final HouseholdRepository repository;
-  final VoidCallback onGoToDashboard;
-  final VoidCallback onGoToMyJobs;
 
   @override
   Widget build(BuildContext context) {
@@ -3878,13 +3868,7 @@ class _HouseholdMyReports extends StatelessWidget {
       builder: (context, snapshot) {
         return MyComplaintsView(
           currentUsername: snapshot.data?.username,
-          emptyMessage:
-              'To file one, open the job on your Dashboard or in My Jobs '
-              'and choose File a Complaint.',
-          emptyActions: [
-            ('Go to Dashboard', onGoToDashboard),
-            ('Go to My Jobs', onGoToMyJobs),
-          ],
+          isHousehold: true,
         );
       },
     );

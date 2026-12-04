@@ -29,12 +29,19 @@ class ComplaintReport {
     this.jobName = '',
     this.jobLocation = '',
     this.adminNotes = '',
+    this.warnings = const [],
+    this.respondentWarningCount = 0,
   });
 
   final int id;
 
   /// Superadmin-only staff notes; the filer never sees these.
   final String adminNotes;
+
+  /// Warnings a superadmin sent the person named (admin queue only), and how
+  /// many that person has been sent across every complaint.
+  final List<ComplaintWarning> warnings;
+  final int respondentWarningCount;
   final String complainantUsername;
   final String respondentUsername;
   final int? jobId;
@@ -96,9 +103,9 @@ class ComplaintReport {
     if (!respondentIsBlocked) return '';
     final until = respondentBlockedUntil;
     if (until == null) return 'Account blocked (permanent)';
-    // "Nov 25, 2026", as the app writes dates (mobile admin audit,
-    // 2026-11-22).
-    return 'Suspended until ${formatJobDate(until.toIso8601String())}';
+    // With the time, as the web does: a five-minute suspension is over the
+    // same day it starts.
+    return 'Suspended until ${formatLocalDateTime(until.toIso8601String())}';
   }
 
   factory ComplaintReport.fromJson(Map<String, dynamic> json) {
@@ -134,6 +141,98 @@ class ComplaintReport {
       jobName: _text(json['job_name']),
       jobLocation: _text(json['job_barangay']),
       adminNotes: _text(json['admin_notes']),
+      warnings: (json['warnings'] as List<dynamic>? ?? const [])
+          .map(
+            (item) => ComplaintWarning.fromJson(item as Map<String, dynamic>),
+          )
+          .toList(),
+      respondentWarningCount: _integer(json['respondent_warning_count']),
+    );
+  }
+}
+
+/// A warning a superadmin sent the person a complaint names.
+class ComplaintWarning {
+  const ComplaintWarning({
+    required this.id,
+    required this.message,
+    required this.issuedByName,
+    required this.createdAt,
+  });
+
+  final int id;
+  final String message;
+  final String issuedByName;
+  final String createdAt;
+
+  factory ComplaintWarning.fromJson(Map<String, dynamic> json) {
+    return ComplaintWarning(
+      id: _integer(json['id']),
+      message: _text(json['message']),
+      issuedByName: _text(json['issued_by_name']),
+      createdAt: _text(json['created_at']),
+    );
+  }
+}
+
+/// One job the signed-in household or worker can file a complaint about
+/// (`GET /complaints/fileable-jobs/`), with who the complaint could name.
+class FileableJob {
+  const FileableJob({
+    required this.id,
+    required this.title,
+    required this.locationLabel,
+    required this.statusLabel,
+    required this.people,
+  });
+
+  final int id;
+  final String title;
+  final String locationLabel;
+  final String statusLabel;
+
+  /// A household's applicants for the job, or the job's household for a
+  /// worker (always one).
+  final List<FileablePerson> people;
+
+  /// "Cook for a party · Calumpang · Completed", as the web's picker words it.
+  String get label => [
+    title,
+    locationLabel,
+    statusLabel,
+  ].where((part) => part.isNotEmpty).join(' · ');
+
+  factory FileableJob.fromJson(Map<String, dynamic> json) {
+    return FileableJob(
+      id: _integer(json['job']),
+      title: _text(json['title']),
+      locationLabel: _text(json['location_label']),
+      statusLabel: _text(json['status_label']),
+      people: (json['people'] as List<dynamic>? ?? const [])
+          .map((item) => FileablePerson.fromJson(item as Map<String, dynamic>))
+          .toList(),
+    );
+  }
+}
+
+class FileablePerson {
+  const FileablePerson({
+    required this.id,
+    required this.username,
+    required this.name,
+  });
+
+  final int id;
+  final String username;
+  final String name;
+
+  factory FileablePerson.fromJson(Map<String, dynamic> json) {
+    final username = _text(json['username']);
+    final name = _text(json['name']);
+    return FileablePerson(
+      id: _integer(json['id']),
+      username: username,
+      name: name.isEmpty ? username : name,
     );
   }
 }

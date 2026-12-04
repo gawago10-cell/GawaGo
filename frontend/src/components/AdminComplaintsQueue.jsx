@@ -4,6 +4,7 @@ import {
   downloadComplaintsCsv,
   fetchAdminComplaints,
   setComplaintRespondentBlocked,
+  warnComplaintRespondent,
   updateComplaintAdmin,
 } from "../services/backendDataService";
 import { formatJobDate } from "../utils/formatters";
@@ -180,6 +181,9 @@ export default function AdminComplaintsQueue({
   const [resolutionDraft, setResolutionDraft] = useState("");
   const [resolutionError, setResolutionError] = useState("");
   const [suspendRequest, setSuspendRequest] = useState(null);
+  const [warningDraft, setWarningDraft] = useState("");
+  const [warningError, setWarningError] = useState("");
+  const [warningSent, setWarningSent] = useState(false);
   const [savingId, setSavingId] = useState(null);
   const [profileTarget, setProfileTarget] = useState(null);
   const [downloading, setDownloading] = useState(false);
@@ -216,6 +220,9 @@ export default function AdminComplaintsQueue({
     setStaffNotesDraft(complaint.adminNotes || "");
     setResolutionDraft(complaint.resolution || "");
     setResolutionError("");
+    setWarningDraft("");
+    setWarningError("");
+    setWarningSent(false);
   }
 
   function openUserProfile(username, detail, roleHint) {
@@ -243,21 +250,23 @@ export default function AdminComplaintsQueue({
     }
   }
 
-  function suspendRespondent(complaint, durationDays) {
-    setSuspendRequest({ complaint, durationDays });
+  // A length is { days } (7), { minutes } (5), or {} for a permanent block.
+  function suspendRespondent(complaint, length = {}) {
+    setSuspendRequest({ complaint, durationDays: length.days ?? null, durationMinutes: length.minutes ?? null });
   }
 
   // Throws on failure so the dialog stays open with the server's message.
   // User Management reads the same accounts, so it is refreshed too rather
   // than showing the person as Active until a reload.
   async function confirmSuspend(reason) {
-    const { complaint, durationDays } = suspendRequest;
+    const { complaint, durationDays, durationMinutes } = suspendRequest;
     setSavingId(complaint.id);
     try {
       const updated = await setComplaintRespondentBlocked(complaint.id, {
         blocked: true,
         reason,
         durationDays,
+        durationMinutes,
       });
       setComplaints((prev) => prev.map((item) => (item.id === complaint.id ? updated : item)));
       setSuspendRequest(null);
@@ -280,15 +289,18 @@ export default function AdminComplaintsQueue({
     }
   }
 
+  // Staff notes save themselves when the box loses focus, so there is no
+  // separate Save button to forget; resolving or closing sends them too.
   async function saveNotes(complaint) {
-    setSavingId(complaint.id);
+    if (staffNotesDraft.trim() === (complaint.adminNotes || "").trim()) return;
+    // No savingId here: it runs on blur, and disabling the buttons between
+    // mouse-down and mouse-up would swallow the click that caused the blur
+    // (Mark Resolved, Close Complaint).
     try {
       const updated = await updateComplaintAdmin(complaint.id, { adminNotes: staffNotesDraft.trim() });
       setComplaints((prev) => prev.map((item) => (item.id === complaint.id ? updated : item)));
     } catch (error) {
       window.alert(error.message || "Unable to save notes.");
-    } finally {
-      setSavingId(null);
     }
   }
 
@@ -300,6 +312,28 @@ export default function AdminComplaintsQueue({
     setResolutionError("Write the resolution the complainant will see first.");
     document.getElementById("admin-report-resolution")?.focus();
     return true;
+  }
+
+  async function sendWarning(complaint) {
+    const message = warningDraft.replace(/\s+/g, " ").trim();
+    if (!message) {
+      setWarningError("Write the warning the person will read.");
+      document.getElementById("admin-report-warning")?.focus();
+      return;
+    }
+    setSavingId(complaint.id);
+    setWarningError("");
+    setWarningSent(false);
+    try {
+      const updated = await warnComplaintRespondent(complaint.id, message);
+      setComplaints((prev) => prev.map((item) => (item.id === complaint.id ? updated : item)));
+      setWarningDraft("");
+      setWarningSent(true);
+    } catch (error) {
+      setWarningError(error.message || "Unable to send this warning.");
+    } finally {
+      setSavingId(null);
+    }
   }
 
   async function markResolved(complaint) {
@@ -525,6 +559,71 @@ export default function AdminComplaintsQueue({
                 )}
               </div>
 
+              <div className="admin-report-info-card admin-report-warning-card">
+                <label className="admin-report-info-kicker d-block" htmlFor="admin-report-warning">
+                  Warning &mdash; a notice before any suspension
+                </label>
+                <p className="small text-muted">
+                  {selected.respondentName || selected.respondentUsername || "The person"} is sent this as a notice
+                  and an email. It never says a complaint was filed or who filed it, so leave that out.
+                </p>
+                <textarea
+                  id="admin-report-warning"
+                  className={`form-control${warningError ? " is-invalid" : ""}`}
+                  rows={3}
+                  maxLength={500}
+                  value={warningDraft}
+                  onChange={(event) => {
+                    setWarningDraft(event.target.value);
+                    setWarningError("");
+                    setWarningSent(false);
+                  }}
+                  aria-invalid={warningError ? true : undefined}
+                  aria-describedby={warningError ? "admin-report-warning-error" : undefined}
+                  disabled={!selected.respondentUsername}
+                  placeholder="e.g. Please keep a respectful tone with the people you work with."
+                />
+                {warningError && (
+                  <div id="admin-report-warning-error" className="invalid-feedback d-block" role="alert">
+                    {warningError}
+                  </div>
+                )}
+                <div className="d-flex align-items-center gap-2 flex-wrap mt-2">
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-outline-warning"
+                    disabled={savingId === selected.id || !selected.respondentUsername}
+                    onClick={() => sendWarning(selected)}
+                  >
+                    Send Warning
+                  </button>
+                  {warningSent && (
+                    <span className="small text-success" role="status">
+                      Warning sent.
+                    </span>
+                  )}
+                  {selected.respondentWarningCount > 0 && (
+                    <span className="badge text-bg-warning">
+                      {selected.respondentWarningCount}{" "}
+                      {selected.respondentWarningCount === 1 ? "warning" : "warnings"} sent to this account
+                    </span>
+                  )}
+                </div>
+                {selected.warnings?.length > 0 && (
+                  <ul className="admin-report-warning-history list-unstyled mb-0 mt-3">
+                    {selected.warnings.map((warning) => (
+                      <li key={warning.id}>
+                        <p className="mb-0">{warning.message}</p>
+                        <small className="text-muted">
+                          {warning.issuedByName ? `${warning.issuedByName} · ` : ""}
+                          {warning.createdAt ? new Date(warning.createdAt).toLocaleString() : ""}
+                        </small>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+
               <div className="admin-report-info-card">
                 <p className="admin-report-info-kicker">Account Action</p>
                 <div className="d-flex align-items-center gap-2 flex-wrap">
@@ -550,15 +649,15 @@ export default function AdminComplaintsQueue({
                         type="button"
                         className="btn btn-sm btn-outline-warning"
                         disabled={savingId === selected.id || !selected.respondentUsername}
-                        onClick={() => suspendRespondent(selected, 3)}
+                        onClick={() => suspendRespondent(selected, { minutes: 5 })}
                       >
-                        Suspend {selected.respondentUsername || "user"} 3 Days
+                        Suspend {selected.respondentUsername || "user"} 5 Minutes
                       </button>
                       <button
                         type="button"
                         className="btn btn-sm btn-outline-warning"
                         disabled={savingId === selected.id || !selected.respondentUsername}
-                        onClick={() => suspendRespondent(selected, 7)}
+                        onClick={() => suspendRespondent(selected, { days: 7 })}
                       >
                         Suspend 7 Days
                       </button>
@@ -566,7 +665,7 @@ export default function AdminComplaintsQueue({
                         type="button"
                         className="btn btn-sm btn-outline-danger"
                         disabled={savingId === selected.id || !selected.respondentUsername}
-                        onClick={() => suspendRespondent(selected, null)}
+                        onClick={() => suspendRespondent(selected)}
                       >
                         Block Permanently
                       </button>
@@ -606,7 +705,7 @@ export default function AdminComplaintsQueue({
 
               <div className="admin-report-info-card">
                 <label className="admin-report-info-kicker d-block" htmlFor="admin-report-staff-notes">
-                  Staff notes &mdash; only superadmins see these
+                  Staff notes &mdash; only superadmins see these (saved automatically)
                 </label>
                 <textarea
                   id="admin-report-staff-notes"
@@ -614,6 +713,7 @@ export default function AdminComplaintsQueue({
                   rows={3}
                   value={staffNotesDraft}
                   onChange={(event) => setStaffNotesDraft(event.target.value)}
+                  onBlur={() => saveNotes(selected)}
                   placeholder="Internal notes about what action was taken..."
                 />
               </div>
@@ -624,14 +724,6 @@ export default function AdminComplaintsQueue({
                 Close
               </button>
               <div className="d-flex gap-2">
-                <button
-                  type="button"
-                  className="btn btn-outline-secondary"
-                  disabled={savingId === selected.id}
-                  onClick={() => saveNotes(selected)}
-                >
-                  Save Staff Notes
-                </button>
                 <button
                   type="button"
                   className="btn admin-report-resolve-btn"
@@ -762,6 +854,7 @@ export default function AdminComplaintsQueue({
         <SuspendAccountDialog
           username={suspendRequest.complaint.respondentUsername || "this user"}
           durationDays={suspendRequest.durationDays}
+          durationMinutes={suspendRequest.durationMinutes}
           banCredentials={suspendRequest.complaint.respondentDetail}
           onConfirm={confirmSuspend}
           onCancel={() => setSuspendRequest(null)}

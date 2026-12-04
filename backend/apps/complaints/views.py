@@ -12,11 +12,17 @@ from rest_framework.views import APIView
 
 from apps.accounts.models import UserProfile
 from apps.accounts.services import SuspensionValidationError, apply_account_suspension, parse_blocked_flag
-from apps.complaints.models import Complaint, ComplaintEvidence
-from apps.complaints.serializers import ComplaintAdminSerializer, ComplaintSerializer
+from apps.complaints.models import Complaint, ComplaintEvidence, ComplaintWarning
+from apps.complaints.serializers import (
+    ComplaintAdminSerializer,
+    ComplaintSerializer,
+    FileableJobSerializer,
+)
 from apps.common.audit import log_admin_action
 from apps.common.models import AdminActionLog
 from apps.common.pagination import paginated_response
+from apps.common.sanitize import sanitize_text
+from apps.common.support import support_sentence
 from apps.common.permissions import IsPlatformSuperAdmin, is_platform_superadmin
 from apps.common.uploads import UploadRejected, validate_image_upload
 from apps.jobs.models import JobApplication, JobPosting
@@ -235,7 +241,7 @@ class ComplaintListAdminView(APIView):
     def get(self, request):
         queryset = Complaint.objects.select_related(
             "complainant__profile", "respondent__profile", "job"
-        ).all()
+        ).prefetch_related("warnings").all()
 
         status_filter = request.query_params.get("status")
         if status_filter:
@@ -423,6 +429,8 @@ class ComplaintRespondentBlockAdminView(APIView):
       reason (str) -- shown to the user, only stored when blocking.
       duration_days (int, optional) -- 3 or 7 for a timed suspension that
         lifts itself automatically; omitted/null means a permanent block.
+      duration_minutes (int, optional) -- 5 for a short suspension that lifts
+        itself after five minutes (used instead of duration_days).
     """
 
     permission_classes = [IsAuthenticated, IsPlatformSuperAdmin]
@@ -455,6 +463,7 @@ class ComplaintRespondentBlockAdminView(APIView):
                 blocked=blocked,
                 reason=reason,
                 duration_days=request.data.get("duration_days"),
+                duration_minutes=request.data.get("duration_minutes"),
             )
         except SuspensionValidationError as error:
             return Response({"detail": str(error)}, status=status.HTTP_400_BAD_REQUEST)
@@ -469,3 +478,101 @@ class ComplaintRespondentBlockAdminView(APIView):
         )
 
         return Response(ComplaintAdminSerializer(complaint, context={"request": request}).data)
+
+
+MAX_WARNING_LENGTH = 500
+
+
+class ComplaintRespondentWarnAdminView(APIView):
+    """POST /api/complaints/admin/<pk>/warn/ -- send the person a complaint
+    names a formal warning, a step short of a suspension.
+
+    Body: message (str, required, up to 500 characters) -- what the person is
+    told. They get that wording and nothing else: the notification never says
+    a complaint exists or who filed it (AGENTS.md II.D), so the superadmin
+    must not write the complainant into it either -- the screen says so.
+    """
+
+    permission_classes = [IsAuthenticated, IsPlatformSuperAdmin]
+
+    def post(self, request, pk):
+        complaint = get_object_or_404(Complaint, pk=pk)
+        if not complaint.respondent_id:
+            return Response(
+                {"detail": "This complaint has no respondent to warn."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if complaint.respondent.is_staff or complaint.respondent.is_superuser:
+            return Response(
+                {"detail": "Admin accounts cannot be warned from the complaints queue."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        message = " ".join(sanitize_text(str(request.data.get("message") or "")).split())
+        if not message:
+            return Response(
+                {"detail": "Write the warning the person will read."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if len(message) > MAX_WARNING_LENGTH:
+            return Response(
+                {"detail": f"Keep the warning under {MAX_WARNING_LENGTH} characters."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        issuer = request.user
+        ComplaintWarning.objects.create(
+            complaint=complaint,
+            issued_by=issuer,
+            issued_by_name=issuer.get_full_name().strip() or issuer.username,
+            message=message,
+        )
+        create_notification(
+            recipient=complaint.respondent,
+            notification_type=Notification.TYPE_ACCOUNT_ACTIVITY,
+            title="Warning from GawaGo",
+            message=f"A GawaGo administrator has sent you a warning: {message}" + support_sentence(),
+        )
+        log_admin_action(
+            request.user,
+            AdminActionLog.ACTION_COMPLAINT_RESPONDENT_WARNED,
+            target_label=complaint.respondent.username,
+            target_type="user",
+            target_id=complaint.respondent_id,
+            detail=f"{message} (from complaint #{complaint.id})",
+        )
+        return Response(
+            ComplaintAdminSerializer(complaint, context={"request": request}).data,
+            status=status.HTTP_201_CREATED,
+        )
+
+
+class FileableJobListView(APIView):
+    """GET /api/complaints/fileable-jobs/ -- the jobs the caller can file a
+    complaint about, for the picker on My Complaints: a household's own jobs
+    that someone applied to (each with those applicants), a worker's jobs
+    they applied to (each with the job's household). The same rule the create
+    endpoint enforces, so a job listed here is always accepted there."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        user = request.user
+        profile = UserProfile.objects.filter(user=user).first()
+        if profile is not None and profile.role == UserProfile.ROLE_HOUSEHOLD:
+            queryset = (
+                JobPosting.objects.filter(household=user, applications__isnull=False)
+                .select_related("household")
+                .prefetch_related("applications__worker")
+                .distinct()
+                .order_by("-created_at", "-id")
+            )
+        else:
+            queryset = (
+                JobPosting.objects.filter(applications__worker=user)
+                .select_related("household")
+                .prefetch_related("applications")
+                .distinct()
+                .order_by("-created_at", "-id")
+            )
+        return paginated_response(request, queryset, FileableJobSerializer, context={"request": request})
+

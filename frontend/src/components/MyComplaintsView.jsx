@@ -4,6 +4,8 @@ import { formatJobDate } from "../utils/formatters";
 
 import { fetchMyComplaints } from "../services/backendDataService";
 import AuthImage from "./AuthImage";
+import ComplaintJobPicker from "./ComplaintJobPicker";
+import ComplaintModal from "./ComplaintModal";
 import { getUserRole, ROLES } from "../utils/roles";
 import { DashboardSidebar, MobileDashboardTopbar } from "./DashboardLayout";
 
@@ -179,10 +181,16 @@ export default function MyComplaintsView({
   const [complaints, setComplaints] = useState(null);
   const [status, setStatus] = useState("loading");
   const [statusFilter, setStatusFilter] = useState("all");
+  // "File a Complaint" from this page: pick the job, then fill the form.
+  const [picking, setPicking] = useState(false);
+  const [filingJob, setFilingJob] = useState(null);
+  const [filedNotice, setFiledNotice] = useState(false);
+  const [reloadCount, setReloadCount] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
-    setStatus("loading");
+    // A reload after filing keeps the list on screen rather than blanking it.
+    if (reloadCount === 0) setStatus("loading");
     fetchMyComplaints().then((data) => {
       if (cancelled) return;
       if (data === null) {
@@ -195,7 +203,7 @@ export default function MyComplaintsView({
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [reloadCount]);
 
   // Households and workers only (the App-level role guard keeps admins out);
   // an unknown role gets no menu rather than falling back to the worker one.
@@ -264,14 +272,30 @@ export default function MyComplaintsView({
             <div className="my-reports-header-icon">
               <TypeIcon type="other" />
             </div>
-            <div>
+            <div className="my-reports-header-text">
               <h1 className="h4 mb-1">My Complaints</h1>
               <p className="text-muted small mb-0">
                 Complaints you have filed. Our admin team reviews each one confidentially and updates its status
                 here.
               </p>
             </div>
+            <button
+              type="button"
+              className="btn btn-success my-reports-file-btn"
+              onClick={() => {
+                setFiledNotice(false);
+                setPicking(true);
+              }}
+            >
+              File a Complaint
+            </button>
           </div>
+
+          {filedNotice && (
+            <div className="alert alert-success mt-3 mb-0" role="status">
+              Complaint submitted. Our admin team will review it, and you can follow its status below.
+            </div>
+          )}
 
           {status === "ready" && complaints.length > 0 && (
             <div className="my-reports-filters">
@@ -302,32 +326,9 @@ export default function MyComplaintsView({
 
           {status === "ready" && complaints.length === 0 && (
             <div className="profile-card p-4 mt-3 text-center text-muted my-reports-empty">
-              <p className="mb-3">
-                {isHousehold
-                  ? "You haven't filed any complaints. To file one, open the job on your Dashboard or in My Jobs and choose File a Complaint."
-                  : "You haven't filed any complaints. To file one, open the job from My Jobs or My Applications and choose File a Complaint."}
+              <p className="mb-0">
+                You haven&apos;t filed any complaints. Choose File a Complaint to report a problem with a job.
               </p>
-              <div className="d-flex gap-2 justify-content-center flex-wrap">
-                {isHousehold ? (
-                  <>
-                    <button type="button" className="btn btn-outline-secondary btn-sm" onClick={openHouseholdDashboard}>
-                      Go to Dashboard
-                    </button>
-                    <button type="button" className="btn btn-outline-secondary btn-sm" onClick={openHouseholdMyJobs}>
-                      Go to My Jobs
-                    </button>
-                  </>
-                ) : (
-                  <>
-                    <button type="button" className="btn btn-outline-secondary btn-sm" onClick={openWorkerMyJobs}>
-                      Go to My Jobs
-                    </button>
-                    <button type="button" className="btn btn-outline-secondary btn-sm" onClick={openWorkerApplications}>
-                      Go to My Applications
-                    </button>
-                  </>
-                )}
-              </div>
             </div>
           )}
 
@@ -421,6 +422,30 @@ export default function MyComplaintsView({
         </div>
       </div>
     </section>
+    {picking && (
+      <ComplaintJobPicker
+        role={isHousehold ? "household" : "worker"}
+        onClose={() => setPicking(false)}
+        onPick={(job) => {
+          setPicking(false);
+          setFilingJob(job);
+        }}
+      />
+    )}
+    {filingJob && (
+      <ComplaintModal
+        isOpen
+        role={isHousehold ? "household" : "worker"}
+        job={{ id: filingJob.id, jobTitle: filingJob.title, serviceType: filingJob.jobType }}
+        applicants={filingJob.people}
+        onClose={() => setFilingJob(null)}
+        onSubmitted={() => {
+          setFiledNotice(true);
+          setStatusFilter("all");
+          setReloadCount((count) => count + 1);
+        }}
+      />
+    )}
     </>
   );
 }

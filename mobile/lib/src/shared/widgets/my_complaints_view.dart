@@ -6,7 +6,9 @@ import '../../features/complaints/data/complaint_repository.dart';
 import '../utils/display_formatters.dart';
 import 'authenticated_image.dart';
 import 'authenticated_shell.dart';
+import 'complaint_job_picker_dialog.dart';
 import 'feather_icon.dart';
+import 'report_issue_dialog.dart';
 
 /// "My Complaints" -- issues the signed-in user has filed. Reports about the
 /// user are never shown: a report stays confidential from the person it
@@ -20,18 +22,16 @@ class MyComplaintsView extends StatefulWidget {
     super.key,
     this.repository = const ComplaintRepository(),
     this.currentUsername,
-    this.emptyMessage = 'Complaints you file will appear here.',
-    this.emptyActions = const [],
+    this.isHousehold = false,
     this.onOpenJob,
   });
 
   final ComplaintRepository repository;
   final String? currentUsername;
 
-  /// Where to go to file one, with buttons there: the empty page used to
-  /// say nothing about how to file.
-  final String emptyMessage;
-  final List<(String, VoidCallback)> emptyActions;
+  /// Which side is filing: a household reports a worker, a worker reports a
+  /// household (the complaint types and wording differ).
+  final bool isHousehold;
 
   /// Opens the complaint's job (workers); null hides the link.
   final ValueChanged<int>? onOpenJob;
@@ -81,10 +81,41 @@ class _MyComplaintsViewState extends State<MyComplaintsView> {
   late Future<List<ComplaintReport>> _future = widget.repository
       .getMyComplaints();
   String _filter = 'all';
+  bool _filedNotice = false;
+
+  /// "File a Complaint" from this page: pick the job, then fill the form.
+  Future<void> _fileComplaint() async {
+    setState(() => _filedNotice = false);
+    final job = await showComplaintJobPicker(
+      context: context,
+      isHousehold: widget.isHousehold,
+      repository: widget.repository,
+    );
+    if (job == null || !mounted) return;
+    final filed = await showReportIssueDialog(
+      context: context,
+      jobId: job.id,
+      jobTitle: job.title,
+      isHousehold: widget.isHousehold,
+      applicants: [
+        for (final person in job.people)
+          ReportApplicantOption(workerId: person.id, label: person.name),
+      ],
+      repository: widget.repository,
+    );
+    if (!filed || !mounted) return;
+    setState(() {
+      _filedNotice = true;
+      _filter = 'all';
+    });
+    await _reload();
+  }
 
   Future<void> _reload() async {
     final next = widget.repository.getMyComplaints();
-    setState(() => _future = next);
+    setState(() {
+      _future = next;
+    });
     await next.then((_) {}, onError: (_) {});
   }
 
@@ -93,7 +124,11 @@ class _MyComplaintsViewState extends State<MyComplaintsView> {
     return FutureBuilder<List<ComplaintReport>>(
       future: _future,
       builder: (context, snapshot) {
-        final children = <Widget>[const _Header()];
+        final children = <Widget>[
+          const _Header(),
+          _FileComplaintButton(onPressed: _fileComplaint),
+          if (_filedNotice) const _FiledNotice(),
+        ];
         if (snapshot.hasError) {
           children.add(_loadError());
         } else if (!snapshot.hasData) {
@@ -210,44 +245,69 @@ class _MyComplaintsViewState extends State<MyComplaintsView> {
       margin: const EdgeInsets.only(top: 16),
       padding: const EdgeInsets.all(25),
       decoration: _card(),
-      child: Column(
-        children: [
-          Text(
-            "You haven't filed any complaints. ${widget.emptyMessage}",
-            textAlign: TextAlign.center,
-            style: _text(16),
+      child: Text(
+        "You haven't filed any complaints. Choose File a Complaint to report "
+        'a problem with a job.',
+        textAlign: TextAlign.center,
+        style: _text(16),
+      ),
+    );
+  }
+}
+
+/// File a Complaint, under the heading: the complaint list used to be
+/// read-only, and filing meant finding the job in My Jobs first.
+class _FileComplaintButton extends StatelessWidget {
+  const _FileComplaintButton({required this.onPressed});
+
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 4),
+      child: SizedBox(
+        width: double.infinity,
+        child: FilledButton.icon(
+          onPressed: onPressed,
+          icon: const FeatherIcon(
+            FeatherIcons.flag,
+            size: 16,
+            color: GawaGoColors.onPrimary,
           ),
-          if (widget.emptyActions.isNotEmpty) ...[
-            const SizedBox(height: 16),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              alignment: WrapAlignment.center,
-              children: [
-                for (final (label, onPressed) in widget.emptyActions)
-                  OutlinedButton(
-                    onPressed: onPressed,
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: GawaGoColors.ink,
-                      side: const BorderSide(color: GawaGoColors.lineStrong),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 9,
-                        vertical: 5,
-                      ),
-                      minimumSize: const Size(0, 31),
-                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                      visualDensity: VisualDensity.standard,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      textStyle: _text(14, weight: FontWeight.w700),
-                    ),
-                    child: Text(label),
-                  ),
-              ],
+          label: const Text('File a Complaint'),
+          style: FilledButton.styleFrom(
+            backgroundColor: GawaGoColors.primary,
+            foregroundColor: GawaGoColors.onPrimary,
+            padding: const EdgeInsets.symmetric(vertical: 13),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(10),
             ),
-          ],
-        ],
+            textStyle: _text(14.4, weight: FontWeight.w700),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _FiledNotice extends StatelessWidget {
+  const _FiledNotice();
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      margin: const EdgeInsets.only(top: 12),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: const Color(0xFFE6F4D9),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: const Color(0xFFB9DB9B)),
+      ),
+      child: Text(
+        'Complaint submitted. Our admin team will review it, and you can '
+        'follow its status below.',
+        style: _text(14, color: GawaGoColors.leafDeep),
       ),
     );
   }

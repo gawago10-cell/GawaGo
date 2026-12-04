@@ -40,7 +40,7 @@ Future<void> _open(
   required bool isHousehold,
   required ComplaintRepository repository,
 }) async {
-  tester.view.physicalSize = const Size(900, 2400);
+  tester.view.physicalSize = const Size(360, 2400);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
   await tester.pumpWidget(

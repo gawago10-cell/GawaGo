@@ -609,17 +609,64 @@ export async function updateComplaintAdmin(complaintId, { status: nextStatus, re
   return normalizeBackendComplaint(data);
 }
 
-export async function setComplaintRespondentBlocked(complaintId, { blocked, reason = "", durationDays = null }) {
+// durationDays (3 or 7) or durationMinutes (5) makes a timed suspension that
+// lifts itself; neither means a permanent block.
+export async function setComplaintRespondentBlocked(
+  complaintId,
+  { blocked, reason = "", durationDays = null, durationMinutes = null },
+) {
+  const body = { blocked, reason, duration_days: durationDays };
+  if (durationMinutes) body.duration_minutes = durationMinutes;
   const response = await apiRequest(`complaints/admin/${complaintId}/block/`, {
     method: "POST",
     auth: true,
-    body: { blocked, reason, duration_days: durationDays },
+    body,
   });
   const data = await readResponseData(response);
   if (!response.ok) {
     throw new Error(getApiErrorMessage(data, "Unable to update this account."));
   }
   return normalizeBackendComplaint(data);
+}
+
+/** Sends the person a complaint names a warning (superadmin only). */
+export async function warnComplaintRespondent(complaintId, message) {
+  const response = await apiRequest(`complaints/admin/${complaintId}/warn/`, {
+    method: "POST",
+    auth: true,
+    body: { message },
+  });
+  const data = await readResponseData(response);
+  if (!response.ok) {
+    throw new Error(getApiErrorMessage(data, "Unable to send this warning."));
+  }
+  return normalizeBackendComplaint(data);
+}
+
+/**
+ * The jobs the signed-in household or worker can file a complaint about,
+ * each with who it could name (the backend applies the create rule).
+ */
+export async function fetchFileableJobs() {
+  const records = await fetchAllRecords("complaints/fileable-jobs/", { auth: true, suppressUnauthorized: true });
+  if (!records) {
+    return null;
+  }
+  return records.map((job) => ({
+    id: job.job,
+    title: job.title || "",
+    jobType: job.job_type || "",
+    locationLabel: job.location_label || "",
+    startDate: job.job_start_date || "",
+    endDate: job.job_end_date || "",
+    status: job.status || "",
+    statusLabel: job.status_label || "",
+    people: (job.people || []).map((person) => ({
+      id: person.id,
+      username: person.username || "",
+      name: person.name || person.username || "",
+    })),
+  }));
 }
 
 /**

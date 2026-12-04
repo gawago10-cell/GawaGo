@@ -11,11 +11,21 @@ import React, { useState } from "react";
  * phone, idNumber, idTypeLabel }) lists them so the superadmin sees what
  * that covers before confirming.
  */
-export default function SuspendAccountDialog({ username, durationDays, banCredentials, onConfirm, onCancel }) {
+export default function SuspendAccountDialog({
+  username,
+  durationDays,
+  durationMinutes,
+  banCredentials,
+  onConfirm,
+  onCancel,
+}) {
   const [reason, setReason] = useState("");
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
-  const durationLabel = durationDays ? `for ${durationDays} days` : "permanently";
+  // "7 days", "5 minutes", or nothing for a permanent block.
+  const length = durationMinutes ? `${durationMinutes} minutes` : durationDays ? `${durationDays} days` : "";
+  const timed = Boolean(length);
+  const durationLabel = timed ? `for ${length}` : "permanently";
 
   const submit = async (event) => {
     event.preventDefault();
@@ -46,21 +56,21 @@ export default function SuspendAccountDialog({ username, durationDays, banCreden
       >
         <div className="gg-modal-head">
           <div>
-            <p className="gg-modal-kicker">{durationDays ? `Suspend ${durationDays} days` : "Block permanently"}</p>
+            <p className="gg-modal-kicker">{timed ? `Suspend ${length}` : "Block permanently"}</p>
             {/* The permanent one asked "Suspend ... permanently?" under a
                 "Block permanently" button (full audit, 2026-11-16). */}
             <h2 id="suspend-account-title">
-              {durationDays ? `Suspend ${username} ${durationLabel}?` : `Block ${username} permanently?`}
+              {timed ? `Suspend ${username} ${durationLabel}?` : `Block ${username} permanently?`}
             </h2>
           </div>
         </div>
         <div className="gg-modal-body">
           <p className="small text-muted">
             They are signed out at once and can't log in until{" "}
-            {durationDays ? "the suspension ends or you restore them" : "you restore them"}. They will be told the
+            {timed ? "the suspension ends or you restore them" : "you restore them"}. They will be told the
             reason below.
           </p>
-          {!durationDays && (
+          {!timed && (
             <div className="suspend-ban-credentials" id="suspend-ban-credentials">
               <p className="fw-semibold mb-1">These can&apos;t be used for a new GawaGo account:</p>
               <dl className="mb-1">
@@ -104,7 +114,7 @@ export default function SuspendAccountDialog({ username, durationDays, banCreden
             Cancel
           </button>
           <button type="submit" className="btn btn-danger" disabled={saving}>
-            {saving ? (durationDays ? "Suspending..." : "Blocking...") : durationDays ? `Suspend ${durationDays} days` : "Block permanently"}
+            {saving ? (timed ? "Suspending..." : "Blocking...") : timed ? `Suspend ${length}` : "Block permanently"}
           </button>
         </div>
       </form>

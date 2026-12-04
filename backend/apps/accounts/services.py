@@ -7,7 +7,7 @@ from django.utils import timezone
 
 from apps.accounts.banned import sync_banned_credentials
 from apps.accounts.models import PasswordResetRequest, SignupVerificationRequest, UserProfile, WorkerSkill
-from apps.common.support import readable_date, support_sentence
+from apps.common.support import readable_date, readable_datetime, support_sentence
 from apps.notifications.models import Notification
 from apps.notifications.services import create_notification
 
@@ -46,6 +46,9 @@ MAX_RESET_ATTEMPTS = 5
 
 # 3 or 7 days lifts itself automatically; omitted/None means a permanent block.
 SUSPENSION_DURATION_DAYS_CHOICES = {3, 7}
+# The complaint queue's short suspension: 5 minutes, so a superadmin can watch
+# a suspension begin, the person get told, and the account come back.
+SUSPENSION_DURATION_MINUTES_CHOICES = {5}
 
 
 class SuspensionValidationError(ValueError):
@@ -61,7 +64,9 @@ def parse_blocked_flag(value) -> bool:
     return bool(value)
 
 
-def apply_account_suspension(profile: UserProfile, *, blocked=True, reason="", duration_days=None) -> None:
+def apply_account_suspension(
+    profile: UserProfile, *, blocked=True, reason="", duration_days=None, duration_minutes=None
+) -> None:
     """Suspend (timed or permanent) or restore an account, and notify the
     user. Shared by the complaint-review "block this respondent" action and
     the User Management "suspend this account" action so both stay in sync
@@ -74,7 +79,8 @@ def apply_account_suspension(profile: UserProfile, *, blocked=True, reason="", d
     login.
 
     Raises SuspensionValidationError if duration_days isn't 3, 7, or omitted,
-    or if a suspension is given no reason.
+    if duration_minutes isn't 5 or omitted, if both are given, or if a
+    suspension is given no reason.
     """
     blocked = parse_blocked_flag(blocked)
 
@@ -93,7 +99,22 @@ def apply_account_suspension(profile: UserProfile, *, blocked=True, reason="", d
         raise SuspensionValidationError("Give a reason for the suspension; the user will see it.")
 
     blocked_until = None
-    if blocked and duration_days not in (None, "", "null"):
+    duration_text = ""
+    has_days = duration_days not in (None, "", "null")
+    has_minutes = duration_minutes not in (None, "", "null")
+    if blocked and has_days and has_minutes:
+        raise SuspensionValidationError("Give either duration_days or duration_minutes, not both.")
+    if blocked and has_minutes:
+        try:
+            numeric = float(duration_minutes)
+        except (TypeError, ValueError):
+            raise SuspensionValidationError("duration_minutes must be an integer.")
+        if numeric != int(numeric) or int(numeric) not in SUSPENSION_DURATION_MINUTES_CHOICES:
+            raise SuspensionValidationError("duration_minutes must be: 5.")
+        duration_minutes = int(numeric)
+        blocked_until = timezone.now() + timezone.timedelta(minutes=duration_minutes)
+        duration_text = f"{duration_minutes} minutes"
+    if blocked and has_days:
         try:
             # A float like 3.5 used to be silently truncated to 3 days.
             numeric = float(duration_days)
@@ -105,6 +126,7 @@ def apply_account_suspension(profile: UserProfile, *, blocked=True, reason="", d
         if duration_days not in SUSPENSION_DURATION_DAYS_CHOICES:
             raise SuspensionValidationError("duration_days must be one of: 3, 7.")
         blocked_until = timezone.now() + timezone.timedelta(days=duration_days)
+        duration_text = f"{duration_days} days"
 
     profile.is_blocked = blocked
     profile.blocked_at = timezone.now() if blocked else None
@@ -121,10 +143,12 @@ def apply_account_suspension(profile: UserProfile, *, blocked=True, reason="", d
         release_suspended_account(profile.user)
 
     if blocked:
-        title = f"Account suspended for {duration_days} days" if blocked_until else "Account blocked"
+        title = f"Account suspended for {duration_text}" if blocked_until else "Account blocked"
         message = f"Your account has been {'suspended' if blocked_until else 'blocked'} by an administrator."
         if blocked_until:
-            message += f" It will be restored automatically on {readable_date(blocked_until)}."
+            # A minutes-long suspension needs the time of day, not just the date.
+            restored = readable_datetime(blocked_until) if has_minutes else readable_date(blocked_until)
+            message += f" It will be restored automatically on {restored}."
         # Say plainly that no reason was recorded rather than leaving the
         # notice looking truncated.
         if profile.blocked_reason:

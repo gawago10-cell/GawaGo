@@ -3,7 +3,7 @@ from rest_framework import serializers
 
 from apps.accounts.banned import latest_id_number
 from apps.common.sanitize import sanitize_text
-from apps.complaints.models import Complaint, ComplaintEvidence
+from apps.complaints.models import Complaint, ComplaintEvidence, ComplaintWarning
 from apps.common.barangays import barangay_from_location_label
 from apps.jobs.privacy import masked_location_label
 
@@ -23,6 +23,13 @@ class ComplaintEvidenceSerializer(serializers.ModelSerializer):
         request = self.context.get("request")
         url = reverse("complaint-evidence", args=[obj.complaint_id, obj.id])
         return request.build_absolute_uri(url) if request else url
+
+
+class ComplaintWarningSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = ComplaintWarning
+        fields = ["id", "message", "issued_by_name", "created_at"]
+        read_only_fields = fields
 
 
 def _party_detail(user):
@@ -173,9 +180,13 @@ class ComplaintAdminSerializer(ComplaintSerializer):
     respondent_detail = serializers.SerializerMethodField()
     respondent_is_blocked = serializers.SerializerMethodField()
     respondent_blocked_until = serializers.SerializerMethodField()
+    warnings = ComplaintWarningSerializer(many=True, read_only=True)
+    respondent_warning_count = serializers.SerializerMethodField()
 
     class Meta(ComplaintSerializer.Meta):
         fields = ComplaintSerializer.Meta.fields + [
+            "warnings",
+            "respondent_warning_count",
             "admin_notes",
             "job_name",
             "job_barangay",
@@ -185,6 +196,8 @@ class ComplaintAdminSerializer(ComplaintSerializer):
             "respondent_blocked_until",
         ]
         read_only_fields = ComplaintSerializer.Meta.read_only_fields + [
+            "warnings",
+            "respondent_warning_count",
             "admin_notes",
             "job_name",
             "job_barangay",
@@ -193,6 +206,12 @@ class ComplaintAdminSerializer(ComplaintSerializer):
             "respondent_is_blocked",
             "respondent_blocked_until",
         ]
+
+    def get_respondent_warning_count(self, obj):
+        """Every warning this person has been sent, across all complaints."""
+        if not obj.respondent_id:
+            return 0
+        return ComplaintWarning.objects.filter(complaint__respondent_id=obj.respondent_id).count()
 
     def get_respondent_is_blocked(self, obj):
         profile = getattr(obj.respondent, "profile", None)
@@ -217,3 +236,66 @@ class ComplaintAdminSerializer(ComplaintSerializer):
 
     def get_respondent_detail(self, obj):
         return _party_detail(obj.respondent)
+
+
+def _person(user):
+    return {
+        "id": user.id,
+        "username": user.username,
+        "name": user.get_full_name().strip() or user.username,
+    }
+
+
+class FileableJobSerializer(serializers.Serializer):
+    """One row of the "which job is this about?" picker on My Complaints: the
+    job, its stage in the app's own words, and who a complaint about it could
+    name (a household's applicants, or a worker's job household)."""
+
+    job = serializers.IntegerField(source="id", read_only=True)
+    title = serializers.CharField(read_only=True)
+    job_type = serializers.CharField(read_only=True)
+    location_label = serializers.SerializerMethodField()
+    job_start_date = serializers.DateField(read_only=True)
+    job_end_date = serializers.DateField(read_only=True)
+    status = serializers.SerializerMethodField()
+    status_label = serializers.SerializerMethodField()
+    people = serializers.SerializerMethodField()
+
+    def _user(self):
+        return self.context["request"].user
+
+    def _own_application(self, obj):
+        user = self._user()
+        return next((a for a in obj.applications.all() if a.worker_id == user.id), None)
+
+    def _stage(self, obj):
+        from apps.jobs.statuses import get_application_stage, get_job_stage
+
+        application = None if obj.household_id == self._user().id else self._own_application(obj)
+        if application is not None:
+            return get_application_stage(application.status, obj.status, obj, application)
+        return get_job_stage(obj.status, obj)
+
+    def get_location_label(self, obj):
+        # The barangay only, as the complaint screens show it.
+        return barangay_from_location_label(obj.location_label) or ""
+
+    def get_status(self, obj):
+        return self._stage(obj)
+
+    def get_status_label(self, obj):
+        from apps.jobs.statuses import get_stage_label
+
+        return get_stage_label(self._stage(obj), viewer_is_worker=obj.household_id != self._user().id)
+
+    def get_people(self, obj):
+        if obj.household_id != self._user().id:
+            return [_person(obj.household)]
+        seen, people = set(), []
+        for application in obj.applications.all():
+            if application.worker_id in seen:
+                continue
+            seen.add(application.worker_id)
+            people.append(_person(application.worker))
+        return people
+

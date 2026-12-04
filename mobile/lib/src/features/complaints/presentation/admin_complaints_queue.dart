@@ -307,10 +307,17 @@ class _ReviewSheetState extends State<_ReviewSheet> {
   String? _error;
   String? _resolutionError;
 
+  /// The warning being written (sent apart from Save, which is for the
+  /// decision on the complaint).
+  final _warning = TextEditingController();
+  String? _warningError;
+  bool _warningSent = false;
+
   @override
   void dispose() {
     _resolution.dispose();
     _staffNotes.dispose();
+    _warning.dispose();
     super.dispose();
   }
 
@@ -319,20 +326,51 @@ class _ReviewSheetState extends State<_ReviewSheet> {
     await _applyBlock(blocked: false);
   }
 
-  /// [durationDays] of 3 or 7 is a timed suspension that lifts itself;
-  /// null is a permanent block.
-  Future<void> _suspend(int? durationDays) async {
+  Future<void> _sendWarning() async {
+    final message = _warning.text.trim().replaceAll(RegExp(r'\s+'), ' ');
+    if (message.isEmpty) {
+      setState(() => _warningError = 'Write the warning the person will read.');
+      return;
+    }
+    setState(() {
+      _saving = true;
+      _warningError = null;
+      _warningSent = false;
+    });
+    try {
+      final updated = await widget.repository.warnRespondent(
+        _current.id,
+        message: message,
+      );
+      if (mounted) {
+        setState(() {
+          _current = updated;
+          _warning.clear();
+          _warningSent = true;
+        });
+      }
+    } catch (error) {
+      if (mounted) setState(() => _warningError = friendlyApiError(error));
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  /// [durationDays] of 7 or [durationMinutes] of 5 is a timed suspension that
+  /// lifts itself; neither is a permanent block.
+  Future<void> _suspend({int? durationDays, int? durationMinutes}) async {
     final complaint = _current;
     if (complaint.respondentUsername.isEmpty) return;
 
     // Worded like the web dialog: a permanent block says so, and the button
     // names the action. The reason is required here rather than refused by
     // the server after the dialog closed (mobile admin audit, 2026-11-22).
-    final permanent = durationDays == null;
+    final permanent = durationDays == null && durationMinutes == null;
+    final length = durationMinutes != null
+        ? '$durationMinutes minutes'
+        : '$durationDays days';
     final username = complaint.respondentUsername;
-    final actionLabel = permanent
-        ? 'Block permanently'
-        : 'Suspend $durationDays days';
+    final actionLabel = permanent ? 'Block permanently' : 'Suspend $length';
     String reason = '';
     final confirmed = await showDialog<bool>(
       context: context,
@@ -343,7 +381,7 @@ class _ReviewSheetState extends State<_ReviewSheet> {
             title: Text(
               permanent
                   ? 'Block $username permanently?'
-                  : 'Suspend $username for $durationDays days?',
+                  : 'Suspend $username for $length?',
             ),
             content: SingleChildScrollView(
               child: Column(
@@ -355,7 +393,7 @@ class _ReviewSheetState extends State<_ReviewSheet> {
                               'back in until you restore them. They will be '
                               'told the reason below.'
                         : 'They will be signed out immediately and cannot log '
-                              'back in for $durationDays days. They will be '
+                              'back in for $length. They will be '
                               'told the reason below.',
                   ),
                   if (permanent) ...[
@@ -402,6 +440,7 @@ class _ReviewSheetState extends State<_ReviewSheet> {
       blocked: true,
       reason: reason,
       durationDays: durationDays,
+      durationMinutes: durationMinutes,
     );
   }
 
@@ -409,6 +448,7 @@ class _ReviewSheetState extends State<_ReviewSheet> {
     required bool blocked,
     String reason = '',
     int? durationDays,
+    int? durationMinutes,
   }) async {
     setState(() {
       _saving = true;
@@ -420,6 +460,7 @@ class _ReviewSheetState extends State<_ReviewSheet> {
         blocked: blocked,
         reason: reason,
         durationDays: durationDays,
+        durationMinutes: durationMinutes,
       );
       if (mounted) setState(() => _current = updated);
     } catch (error) {
@@ -539,6 +580,27 @@ class _ReviewSheetState extends State<_ReviewSheet> {
                 ),
               ),
             const SizedBox(height: 16),
+            _WarningSection(
+              controller: _warning,
+              respondentName:
+                  widget.complaint.respondentDetail?.displayName ??
+                  widget.complaint.respondentUsername,
+              enabled: !_saving && _current.respondentUsername.isNotEmpty,
+              error: _warningError,
+              sent: _warningSent,
+              warnings: _current.warnings,
+              count: _current.respondentWarningCount,
+              onChanged: () {
+                if (_warningError != null || _warningSent) {
+                  setState(() {
+                    _warningError = null;
+                    _warningSent = false;
+                  });
+                }
+              },
+              onSend: _sendWarning,
+            ),
+            const SizedBox(height: 16),
             const Text(
               'Account action',
               style: TextStyle(fontWeight: FontWeight.w700),
@@ -565,15 +627,17 @@ class _ReviewSheetState extends State<_ReviewSheet> {
                         onPressed:
                             _saving || _current.respondentUsername.isEmpty
                             ? null
-                            : () => _suspend(3),
+                            : () => _suspend(durationMinutes: 5),
                         icon: const Icon(Icons.schedule, size: 18),
-                        label: const Text('Suspend 3 Days'),
+                        label: Text(
+                          'Suspend ${_current.respondentUsername} 5 Minutes',
+                        ),
                       ),
                       OutlinedButton.icon(
                         onPressed:
                             _saving || _current.respondentUsername.isEmpty
                             ? null
-                            : () => _suspend(7),
+                            : () => _suspend(durationDays: 7),
                         icon: const Icon(Icons.schedule, size: 18),
                         label: const Text('Suspend 7 Days'),
                       ),
@@ -581,7 +645,7 @@ class _ReviewSheetState extends State<_ReviewSheet> {
                         onPressed:
                             _saving || _current.respondentUsername.isEmpty
                             ? null
-                            : () => _suspend(null),
+                            : () => _suspend(),
                         icon: const Icon(Icons.block, size: 18),
                         label: const Text('Block Permanently'),
                       ),
@@ -668,6 +732,119 @@ class _ReviewSheetState extends State<_ReviewSheet> {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// "Warning" above Account action: a notice to the person a complaint names,
+/// a step short of a suspension. Mirrors the web's Warning section.
+class _WarningSection extends StatelessWidget {
+  const _WarningSection({
+    required this.controller,
+    required this.respondentName,
+    required this.enabled,
+    required this.error,
+    required this.sent,
+    required this.warnings,
+    required this.count,
+    required this.onChanged,
+    required this.onSend,
+  });
+
+  final TextEditingController controller;
+  final String respondentName;
+  final bool enabled;
+  final String? error;
+  final bool sent;
+  final List<ComplaintWarning> warnings;
+  final int count;
+  final VoidCallback onChanged;
+  final VoidCallback onSend;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text(
+          'Warning — a notice before any suspension',
+          style: TextStyle(fontWeight: FontWeight.w700),
+        ),
+        const SizedBox(height: 4),
+        Text(
+          '${respondentName.isEmpty ? "The person" : respondentName} is sent '
+          'this as a notice and an email. It never says a complaint was filed '
+          'or who filed it, so leave that out.',
+          style: const TextStyle(color: GawaGoColors.textMuted, fontSize: 12),
+        ),
+        const SizedBox(height: 8),
+        TextField(
+          key: const Key('complaint-warning'),
+          controller: controller,
+          enabled: enabled,
+          maxLines: 3,
+          maxLength: 500,
+          onChanged: (_) => onChanged(),
+          decoration: InputDecoration(
+            hintText:
+                'e.g. Please keep a respectful tone with the people you work with.',
+            errorText: error,
+          ),
+        ),
+        Wrap(
+          spacing: 8,
+          runSpacing: 4,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            OutlinedButton.icon(
+              onPressed: enabled ? onSend : null,
+              icon: const Icon(Icons.warning_amber_rounded, size: 18),
+              label: const Text('Send Warning'),
+            ),
+            if (sent)
+              const Text(
+                'Warning sent.',
+                style: TextStyle(color: GawaGoColors.leafDeep, fontSize: 12),
+              ),
+            if (count > 0)
+              Chip(
+                label: Text(
+                  '$count ${count == 1 ? "warning" : "warnings"} sent to this account',
+                ),
+                backgroundColor: const Color(0xFFFFF1CC),
+              ),
+          ],
+        ),
+        for (final warning in warnings) ...[
+          const SizedBox(height: 8),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+            decoration: const BoxDecoration(
+              color: Color(0x14D9A521),
+              border: Border(
+                left: BorderSide(color: Color(0xFFD9A521), width: 3),
+              ),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(warning.message),
+                Text(
+                  [
+                    if (warning.issuedByName.isNotEmpty) warning.issuedByName,
+                    formatLocalDateTime(warning.createdAt, fallback: ''),
+                  ].where((part) => part.isNotEmpty).join(' · '),
+                  style: const TextStyle(
+                    color: GawaGoColors.textMuted,
+                    fontSize: 11.5,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ],
     );
   }
 }

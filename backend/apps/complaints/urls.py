@@ -7,12 +7,15 @@ from apps.complaints.views import (
     ComplaintListView,
     ComplaintListAdminView,
     ComplaintRespondentBlockAdminView,
+    ComplaintRespondentWarnAdminView,
+    FileableJobListView,
     ComplaintUpdateAdminView,
 )
 
 urlpatterns = [
     path("", ComplaintListView.as_view(), name="complaint-list"),
     path("create/", ComplaintCreateView.as_view(), name="complaint-create"),
+    path("fileable-jobs/", FileableJobListView.as_view(), name="complaint-fileable-jobs"),
     path("<int:pk>/", ComplaintDetailView.as_view(), name="complaint-detail"),
     path(
         "<int:pk>/evidence/<int:evidence_id>/",
@@ -25,5 +28,10 @@ urlpatterns = [
         "admin/<int:pk>/block/",
         ComplaintRespondentBlockAdminView.as_view(),
         name="complaint-block-admin",
+    ),
+    path(
+        "admin/<int:pk>/warn/",
+        ComplaintRespondentWarnAdminView.as_view(),
+        name="complaint-warn-admin",
     ),
 ]

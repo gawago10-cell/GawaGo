@@ -57,23 +57,10 @@ void main() {
 
   tearDown(GawaGoApi.resetClient);
 
-  testWidgets('with none filed: the web sentence and two buttons', (
-    tester,
-  ) async {
+  testWidgets('with none filed: the web sentence and a File a Complaint '
+      'button', (tester) async {
     GawaGoApi.setClient(MockClient((request) async => _json([])));
-    var opened = '';
-    await _pump(
-      tester,
-      MyComplaintsView(
-        emptyMessage:
-            'To file one, open the job on your Dashboard or in My Jobs and '
-            'choose File a Complaint.',
-        emptyActions: [
-          ('Go to Dashboard', () => opened = 'dashboard'),
-          ('Go to My Jobs', () => opened = 'jobs'),
-        ],
-      ),
-    );
+    await _pump(tester, const MyComplaintsView());
 
     expect(find.text('My Complaints'), findsOneWidget);
     expect(
@@ -85,13 +72,116 @@ void main() {
     );
     expect(
       find.text(
-        "You haven't filed any complaints. To file one, open the job on your "
-        'Dashboard or in My Jobs and choose File a Complaint.',
+        "You haven't filed any complaints. Choose File a Complaint to report "
+        'a problem with a job.',
       ),
       findsOneWidget,
     );
-    await tester.tap(find.text('Go to My Jobs'));
-    expect(opened, 'jobs');
+    expect(find.text('File a Complaint'), findsOneWidget);
+    expect(find.text('Go to My Jobs'), findsNothing);
+  });
+
+  testWidgets('File a Complaint: pick the job, then the form for that side, '
+      'and the new complaint lands in the list', (tester) async {
+    final posted = <Map<String, dynamic>>[];
+    var filed = false;
+    GawaGoApi.setClient(
+      MockClient((request) async {
+        final path = request.url.path;
+        if (path.endsWith('/complaints/fileable-jobs/')) {
+          return _json([
+            {
+              'job': 4,
+              'title': 'Cook for a party',
+              'location_label': 'Calumpang',
+              'status_label': 'Completed',
+              'people': [
+                {'id': 3, 'username': 'hazel', 'name': 'Hazel Detera'},
+                {'id': 5, 'username': 'ivy', 'name': 'Ivy Mendoza'},
+              ],
+            },
+            {
+              'job': 8,
+              'title': 'Fix the sink',
+              'location_label': 'Isabang',
+              'status_label': 'Open',
+              'people': [
+                {'id': 6, 'username': 'jun', 'name': 'Jun Reyes'},
+              ],
+            },
+          ]);
+        }
+        if (path.endsWith('/complaints/create/')) {
+          posted.add(jsonDecode(request.body) as Map<String, dynamic>);
+          filed = true;
+          return _json(_complaint(9, type: 'no_show', status: 'submitted'));
+        }
+        return _json(
+          filed ? [_complaint(9, type: 'no_show', status: 'submitted')] : [],
+        );
+      }),
+    );
+    await _pump(tester, const MyComplaintsView(isHousehold: true));
+
+    await tester.tap(find.text('File a Complaint'));
+    await tester.pumpAndSettle();
+    // The picker lists the jobs; Continue needs one chosen.
+    await tester.tap(find.text('Continue'));
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Choose the job this complaint is about.'),
+      findsOneWidget,
+    );
+
+    await tester.tap(find.byType(DropdownButtonFormField<int>));
+    await tester.pumpAndSettle();
+    expect(find.text('Fix the sink · Isabang · Open'), findsOneWidget);
+    await tester.tap(
+      find.text('Cook for a party · Calumpang · Completed').last,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Continue'));
+    await tester.pumpAndSettle();
+
+    // The form is about that job, with that job's applicants and the
+    // household's own types.
+    expect(find.textContaining('Cook for a party'), findsWidgets);
+    await tester.tap(find.byType(DropdownButtonFormField<int>));
+    await tester.pumpAndSettle();
+    expect(find.text('Hazel Detera'), findsOneWidget);
+    expect(find.text('Ivy Mendoza'), findsOneWidget);
+    expect(find.text('Jun Reyes'), findsNothing);
+    await tester.tap(find.text('Ivy Mendoza').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(DropdownButtonFormField<String>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('No Show').last);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).last, 'She never came.');
+    await tester.tap(find.text('Submit Complaint'));
+    await tester.pumpAndSettle();
+
+    expect(posted.single['job'], 4);
+    expect(posted.single['respondent'], 5);
+    expect(posted.single['complaint_type'], 'no_show');
+    expect(
+      find.textContaining('Complaint submitted. Our admin team will review it'),
+      findsOneWidget,
+    );
+    expect(find.text('No Show'), findsOneWidget);
+  });
+
+  testWidgets('with nothing to file about the picker says why', (tester) async {
+    GawaGoApi.setClient(MockClient((request) async => _json([])));
+    await _pump(tester, const MyComplaintsView());
+
+    await tester.tap(find.text('File a Complaint'));
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining("You haven't applied to any job yet"),
+      findsOneWidget,
+    );
+    expect(find.text('Continue'), findsNothing);
   });
 
   testWidgets('filters with counts; each card names who, status, the '

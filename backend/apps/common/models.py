@@ -95,6 +95,7 @@ class AdminActionLog(models.Model):
     ACTION_USER_RESTORED = "user_restored"
     ACTION_COMPLAINT_STATUS_CHANGED = "complaint_status_changed"
     ACTION_COMPLAINT_RESPONDENT_BLOCKED = "complaint_respondent_blocked"
+    ACTION_COMPLAINT_RESPONDENT_WARNED = "complaint_respondent_warned"
     ACTION_VERIFICATION_APPROVED = "verification_approved"
     ACTION_VERIFICATION_REJECTED = "verification_rejected"
     ACTION_CERTIFICATE_APPROVED = "certificate_approved"
@@ -109,6 +110,7 @@ class AdminActionLog(models.Model):
         (ACTION_USER_RESTORED, "Restored a user"),
         (ACTION_COMPLAINT_STATUS_CHANGED, "Changed a complaint's status"),
         (ACTION_COMPLAINT_RESPONDENT_BLOCKED, "Blocked a complaint's respondent"),
+        (ACTION_COMPLAINT_RESPONDENT_WARNED, "Warned a complaint's respondent"),
         (ACTION_VERIFICATION_APPROVED, "Approved a verification request"),
         (ACTION_VERIFICATION_REJECTED, "Rejected a verification request"),
         (ACTION_CERTIFICATE_APPROVED, "Approved a certificate"),

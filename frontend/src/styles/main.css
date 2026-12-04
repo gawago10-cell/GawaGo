@@ -12140,6 +12140,39 @@ a,
   gap: 0.85rem;
 }
 
+.my-reports-header-text {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* File a Complaint sits at the right of the heading and drops under it on a
+   narrow screen, rather than squeezing the title. */
+.my-reports-file-btn {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+@media (max-width: 575.98px) {
+  .my-reports-header {
+    flex-wrap: wrap;
+  }
+
+  .my-reports-file-btn {
+    width: 100%;
+  }
+}
+
+.admin-report-warning-history li {
+  padding: 0.55rem 0.75rem;
+  border-left: 3px solid #d9a521;
+  background: rgba(217, 165, 33, 0.08);
+  border-radius: 0 8px 8px 0;
+}
+
+.admin-report-warning-history li + li {
+  margin-top: 0.5rem;
+}
+
 .my-reports-header-icon {
   width: 44px;
   height: 44px;

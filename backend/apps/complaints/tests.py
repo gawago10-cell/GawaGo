@@ -12,7 +12,8 @@ from django.utils import timezone
 
 from apps.accounts.models import UserProfile
 from apps.common.authentication import create_jwt_token
-from apps.complaints.models import Complaint, ComplaintEvidence
+from apps.complaints.models import Complaint, ComplaintEvidence, ComplaintWarning
+from apps.notifications.models import Notification
 from apps.jobs.models import JobApplication, JobPosting
 
 User = get_user_model()
@@ -775,3 +776,176 @@ class ComplaintConfidentialityTests(TestCase):
         authenticate(self.client, self.worker)
         notifications = self.client.get(reverse("notification-list")).json()["results"]
         self.assertEqual(notifications, [])
+
+
+class ComplaintWarningAndShortSuspensionTests(TestCase):
+    """The warning step, the five-minute suspension and the My Complaints job
+    picker (a "File a Complaint" button no longer lives only behind View job)."""
+
+    def setUp(self):
+        self.household = User.objects.create_user(username="wn-household", password="testpass", first_name="Marga")
+        UserProfile.objects.create(user=self.household, role=UserProfile.ROLE_HOUSEHOLD)
+        self.worker = User.objects.create_user(username="wn-worker", password="testpass", first_name="Hazel", last_name="D")
+        self.worker_profile = UserProfile.objects.create(user=self.worker, role=UserProfile.ROLE_WORKER)
+        self.other_worker = User.objects.create_user(username="wn-other", password="testpass")
+        UserProfile.objects.create(user=self.other_worker, role=UserProfile.ROLE_WORKER)
+        self.admin = User.objects.create_superuser(username="wn-admin", password="testpass")
+        self.job = JobPosting.objects.create(
+            household=self.household,
+            title="Cook for a party",
+            job_type="Cooking",
+            required_skill="Cooking",
+            schedule="One-Time",
+            location_label="Calumpang, Tayabas City",
+            latitude=Decimal("13.98"),
+            longitude=Decimal("121.56"),
+            service_rate=Decimal("500.00"),
+        )
+        JobApplication.objects.create(job=self.job, worker=self.worker)
+        self.complaint = Complaint.objects.create(
+            complainant=self.household,
+            respondent=self.worker,
+            job=self.job,
+            complaint_type=Complaint.TYPE_BEHAVIOR,
+            description="Attitude",
+        )
+
+    def test_a_five_minute_suspension_lifts_itself(self):
+        authenticate(self.client, self.admin)
+        url = reverse("complaint-block-admin", kwargs={"pk": self.complaint.id})
+        response = self.client.post(
+            url, {"reason": "Cooling off.", "duration_minutes": 5}, content_type="application/json"
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.json()["respondent_is_blocked"])
+        self.worker_profile.refresh_from_db()
+        self.assertAlmostEqual(
+            (self.worker_profile.blocked_until - timezone.now()).total_seconds(), 300, delta=30
+        )
+        notice = Notification.objects.filter(recipient=self.worker).latest("id")
+        self.assertEqual(notice.title, "Account suspended for 5 minutes")
+        # A short suspension names the time of day, not only the date.
+        self.assertIn(" at ", notice.message)
+
+        UserProfile.objects.filter(pk=self.worker_profile.pk).update(
+            blocked_until=timezone.now() - timedelta(seconds=1)
+        )
+        self.worker_profile.refresh_from_db()
+        self.assertFalse(self.worker_profile.refresh_block_status())
+
+    def test_only_five_minutes_is_accepted_and_not_alongside_days(self):
+        authenticate(self.client, self.admin)
+        url = reverse("complaint-block-admin", kwargs={"pk": self.complaint.id})
+        for body in (
+            {"reason": "x", "duration_minutes": 10},
+            {"reason": "x", "duration_minutes": 5, "duration_days": 7},
+        ):
+            self.assertEqual(self.client.post(url, body, content_type="application/json").status_code, 400)
+        self.worker_profile.refresh_from_db()
+        self.assertFalse(self.worker_profile.is_blocked)
+
+    def test_a_warning_tells_the_person_the_wording_and_nothing_about_a_complaint(self):
+        authenticate(self.client, self.admin)
+        url = reverse("complaint-warn-admin", kwargs={"pk": self.complaint.id})
+        response = self.client.post(
+            url, {"message": "Please keep a respectful tone with households."}, content_type="application/json"
+        )
+        self.assertEqual(response.status_code, 201)
+        body = response.json()
+        self.assertEqual(len(body["warnings"]), 1)
+        self.assertEqual(body["warnings"][0]["message"], "Please keep a respectful tone with households.")
+        self.assertEqual(body["respondent_warning_count"], 1)
+        self.assertEqual(ComplaintWarning.objects.count(), 1)
+
+        notice = Notification.objects.filter(recipient=self.worker).latest("id")
+        self.assertEqual(notice.title, "Warning from GawaGo")
+        self.assertIn("respectful tone", notice.message)
+        lowered = notice.message.lower()
+        self.assertNotIn("complaint", lowered)
+        self.assertNotIn("marga", lowered)
+        # The complainant is not told anything.
+        self.assertFalse(Notification.objects.filter(recipient=self.household, title="Warning from GawaGo").exists())
+        # A warning is not a suspension.
+        self.worker_profile.refresh_from_db()
+        self.assertFalse(self.worker_profile.is_blocked)
+
+    def test_a_warning_needs_wording_and_a_superadmin(self):
+        url = reverse("complaint-warn-admin", kwargs={"pk": self.complaint.id})
+        authenticate(self.client, self.admin)
+        for message in ("", "   ", "x" * 501):
+            self.assertEqual(self.client.post(url, {"message": message}, content_type="application/json").status_code, 400)
+        authenticate(self.client, self.household)
+        self.assertEqual(self.client.post(url, {"message": "Hi"}, content_type="application/json").status_code, 403)
+        authenticate(self.client, self.worker)
+        self.assertEqual(self.client.post(url, {"message": "Hi"}, content_type="application/json").status_code, 403)
+        self.assertEqual(ComplaintWarning.objects.count(), 0)
+
+    def test_warnings_are_never_shown_to_the_filer(self):
+        ComplaintWarning.objects.create(complaint=self.complaint, message="Be polite.")
+        authenticate(self.client, self.household)
+        listing = self.client.get(reverse("complaint-list")).json()
+        row = listing["results"][0]
+        self.assertNotIn("warnings", row)
+        self.assertNotIn("respondent_warning_count", row)
+
+    def test_the_warning_count_spans_every_complaint_about_the_person(self):
+        second_job = JobPosting.objects.create(
+            household=self.household,
+            title="Second",
+            job_type="Cooking",
+            required_skill="Cooking",
+            schedule="One-Time",
+            location_label="Calumpang, Tayabas City",
+            latitude=Decimal("13.98"),
+            longitude=Decimal("121.56"),
+            service_rate=Decimal("500.00"),
+        )
+        other = Complaint.objects.create(
+            complainant=self.household,
+            respondent=self.worker,
+            job=second_job,
+            complaint_type=Complaint.TYPE_NO_SHOW,
+            description="Late again.",
+        )
+        ComplaintWarning.objects.create(complaint=self.complaint, message="One.")
+        ComplaintWarning.objects.create(complaint=other, message="Two.")
+        authenticate(self.client, self.admin)
+        rows = self.client.get(reverse("complaint-list-admin")).json()["results"]
+        self.assertEqual({row["respondent_warning_count"] for row in rows}, {2})
+
+    def test_a_household_lists_its_jobs_with_applicants_to_file_about(self):
+        JobApplication.objects.create(job=self.job, worker=self.other_worker)
+        JobPosting.objects.create(
+            household=self.household,
+            title="No applicants yet",
+            job_type="Cooking",
+            required_skill="Cooking",
+            schedule="One-Time",
+            location_label="Calumpang, Tayabas City",
+            latitude=Decimal("13.98"),
+            longitude=Decimal("121.56"),
+            service_rate=Decimal("500.00"),
+        )
+        authenticate(self.client, self.household)
+        rows = self.client.get(reverse("complaint-fileable-jobs")).json()["results"]
+        self.assertEqual([row["job"] for row in rows], [self.job.id])
+        self.assertEqual(rows[0]["title"], "Cook for a party")
+        self.assertEqual(rows[0]["location_label"], "Calumpang")
+        self.assertEqual({p["username"] for p in rows[0]["people"]}, {"wn-worker", "wn-other"})
+        self.assertTrue(rows[0]["status_label"])
+
+    def test_a_worker_lists_only_jobs_they_applied_to_with_the_household(self):
+        authenticate(self.client, self.worker)
+        rows = self.client.get(reverse("complaint-fileable-jobs")).json()["results"]
+        self.assertEqual([row["job"] for row in rows], [self.job.id])
+        self.assertEqual([p["username"] for p in rows[0]["people"]], ["wn-household"])
+        # A listed job is one the create endpoint accepts.
+        created = self.client.post(
+            reverse("complaint-create"),
+            {"job": rows[0]["job"], "complaint_type": "payment_issue", "description": "Not paid yet."},
+            content_type="application/json",
+        )
+        self.assertEqual(created.status_code, 201)
+        authenticate(self.client, self.other_worker)
+        self.assertEqual(self.client.get(reverse("complaint-fileable-jobs")).json()["results"], [])
+

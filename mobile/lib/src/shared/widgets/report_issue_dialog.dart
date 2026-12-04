@@ -279,6 +279,9 @@ class _ReportIssueDialogState extends State<_ReportIssueDialog> {
                 _requiredLabel('Who is this about?'),
                 DropdownButtonFormField<int>(
                   initialValue: _respondentId,
+                  // Fill the dialog and ellipsize, so a long name or type
+                  // can't overflow at phone width.
+                  isExpanded: true,
                   decoration: const InputDecoration(
                     hintText: 'Select a worker...',
                   ),
@@ -286,7 +289,10 @@ class _ReportIssueDialogState extends State<_ReportIssueDialog> {
                       .map(
                         (applicant) => DropdownMenuItem(
                           value: applicant.workerId,
-                          child: Text(applicant.label),
+                          child: Text(
+                            applicant.label,
+                            overflow: TextOverflow.ellipsis,
+                          ),
                         ),
                       )
                       .toList(),
@@ -308,12 +314,16 @@ class _ReportIssueDialogState extends State<_ReportIssueDialog> {
               _requiredLabel('Complaint Type'),
               DropdownButtonFormField<String>(
                 initialValue: _complaintType,
+                isExpanded: true,
                 decoration: const InputDecoration(hintText: 'Select a type...'),
                 items: _types
                     .map(
                       (type) => DropdownMenuItem(
                         value: type,
-                        child: Text(complaintTypeLabels[type] ?? type),
+                        child: Text(
+                          complaintTypeLabels[type] ?? type,
+                          overflow: TextOverflow.ellipsis,
+                        ),
                       ),
                     )
                     .toList(),

@@ -155,3 +155,25 @@ class ComplaintEvidence(models.Model):
 
     def __str__(self) -> str:
         return f"Evidence for complaint #{self.complaint_id}"
+
+
+class ComplaintWarning(models.Model):
+    """A formal warning a superadmin sends the person a complaint names, short
+    of a suspension. The respondent is told the warning's wording only -- never
+    that a complaint exists or who filed it (AGENTS.md II.D) -- so the text is
+    what the superadmin chose to say, and the link back to the complaint is
+    for staff alone."""
+
+    complaint = models.ForeignKey(Complaint, on_delete=models.CASCADE, related_name="warnings")
+    issued_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+    issued_by_name = models.CharField(max_length=150, blank=True, default="")
+    message = models.TextField(max_length=500)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["created_at", "id"]
+
+    def __str__(self) -> str:
+        return f"Warning on complaint #{self.complaint_id}"

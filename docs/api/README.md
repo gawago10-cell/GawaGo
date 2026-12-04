@@ -764,6 +764,15 @@ Every report must be tied to a job the filer has a real stake in, at **any** job
 | `blocked` | `true` suspends, `false` restores. Defaults to `true`. |
 | `reason` | Shown to the suspended user in their notification. Cleared on restore. |
 | `duration_days` | Optional, **3 or 7**. A timed suspension that lifts itself. Omit (or send `null`) for a permanent block. Any other value returns 400. |
+| `duration_minutes` | Optional, **5**. A five-minute suspension that lifts itself, so a superadmin can watch one begin and end (the complaint queue offers this and 7 days; User Management still offers 3 and 7 days). Not allowed together with `duration_days`. The notice says "Account suspended for 5 minutes" and the time it ends. |
+
+### Warn The Reported Account
+
+`POST /api/complaints/admin/<id>/warn/` — Auth: `IsPlatformSuperAdmin`. Body: `{"message": "Please keep a respectful tone with the workers you hire."}` (required, up to 500 characters; a blank or longer one returns 400). Records a warning on the complaint and sends the respondent an `account_activity` notification (mirrored by email) titled "Warning from GawaGo" that carries only that wording: it never says a complaint exists or who filed it, and the complainant is told nothing. Returns 201 with the admin complaint, whose `warnings` array (`{id, message, issued_by_name, created_at}`) lists every warning on it and whose `respondent_warning_count` counts the warnings the person has been sent across all complaints. Neither field is ever returned to the filer. Admin accounts can't be warned (403), and a report with no respondent returns 400.
+
+### Jobs The Caller Can File A Complaint About
+
+`GET /api/complaints/fileable-jobs/` — Auth: Bearer required. Paginated like the other lists. For the "File a Complaint" button on My Complaints: a household gets its own jobs that have an applicant, each with those applicants in `people`; a worker gets the jobs they applied to, each with the job's household as the one `people` entry. Each row is `{job, title, job_type, location_label (barangay), job_start_date, job_end_date, status, status_label, people: [{id, username, name}]}`; `status_label` comes from `apps/jobs/statuses.py` (a worker reads the stage of their own application). `POST complaints/create/` accepts every job listed here, with a `people[].id` as the `respondent`.
 
 Works identically whether the respondent is a worker or a household — the view only ever acts on the report's `respondent`. Admin accounts cannot be suspended from this queue (403), and a report with no respondent returns 400.
 

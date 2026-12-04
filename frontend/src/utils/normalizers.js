@@ -577,6 +577,14 @@ export function normalizeBackendComplaint(complaint) {
       .filter((item) => item.imageUrl),
     respondentIsBlocked: Boolean(complaint.respondent_is_blocked),
     respondentBlockedUntil: complaint.respondent_blocked_until || null,
+    // Warnings a superadmin sent the person; only in the admin queue.
+    warnings: (complaint.warnings || []).map((item) => ({
+      id: item.id,
+      message: item.message || "",
+      issuedByName: item.issued_by_name || "",
+      createdAt: item.created_at || "",
+    })),
+    respondentWarningCount: complaint.respondent_warning_count || 0,
     status: complaint.status || "submitted",
     resolution: complaint.resolution || "",
     adminNotes: complaint.admin_notes || "",

@@ -70,6 +70,7 @@ class ComplaintRepository {
     required bool blocked,
     String reason = '',
     int? durationDays,
+    int? durationMinutes,
   }) async {
     final response = await GawaGoApi.post(
       '/complaints/admin/$complaintId/block/',
@@ -77,9 +78,32 @@ class ComplaintRepository {
         'blocked': blocked,
         'reason': reason,
         'duration_days': durationDays,
+        'duration_minutes': ?durationMinutes,
       },
     );
     return ComplaintReport.fromJson(response);
+  }
+
+  /// Sends the person a complaint names a warning (superadmin only). They are
+  /// told the wording and nothing about a complaint.
+  Future<ComplaintReport> warnRespondent(
+    int complaintId, {
+    required String message,
+  }) async {
+    final response = await GawaGoApi.post(
+      '/complaints/admin/$complaintId/warn/',
+      body: {'message': message},
+    );
+    return ComplaintReport.fromJson(response);
+  }
+
+  /// The jobs the caller can file a complaint about, each with who it could
+  /// name; the backend applies the same rule as creating one.
+  Future<List<FileableJob>> getFileableJobs() async {
+    final data = await GawaGoApi.getList('/complaints/fileable-jobs/');
+    return data
+        .map((item) => FileableJob.fromJson(item as Map<String, dynamic>))
+        .toList();
   }
 
   Future<List<ComplaintReport>> getAdminComplaints({
