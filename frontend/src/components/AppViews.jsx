@@ -6185,13 +6185,6 @@ export default function AppViews({
                             onChange={handleHouseholdProfileChange}
                           />
                           <p className="form-text mb-0">Accepted: JPG, PNG. Use a clear profile photo.</p>
-                          {householdProfileForm.profilePhotoPreview && (
-                            <img
-                              src={householdProfileForm.profilePhotoPreview}
-                              alt="Household profile preview"
-                              className="img-fluid rounded border mt-2"
-                            />
-                          )}
                         </div>
                         <div className="profile-form-grid">
                           <div className="profile-form-field">

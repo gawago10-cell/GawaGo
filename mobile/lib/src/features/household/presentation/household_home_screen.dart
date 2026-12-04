@@ -6933,31 +6933,6 @@ class _ProfileFormState extends State<_ProfileForm> {
                   color: GawaGoColors.inkMuted,
                 ),
               ),
-              if (_photoPath != null || profile.profilePhotoUrl.isNotEmpty) ...[
-                const SizedBox(height: 8),
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(6),
-                  child: DecoratedBox(
-                    position: DecorationPosition.foreground,
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(6),
-                      border: Border.all(color: GawaGoColors.inputBorder),
-                    ),
-                    child: _photoPath != null
-                        ? (kIsWeb
-                              ? Image.network(_photoPath!, fit: BoxFit.cover)
-                              : Image.file(
-                                  File(_photoPath!),
-                                  fit: BoxFit.cover,
-                                ))
-                        : Image.network(
-                            profile.profilePhotoUrl,
-                            fit: BoxFit.cover,
-                            errorBuilder: (_, _, _) => const SizedBox.shrink(),
-                          ),
-                  ),
-                ),
-              ],
               const SizedBox(height: 16),
               ..._spacedFields([
                 _ProfileFormField(
