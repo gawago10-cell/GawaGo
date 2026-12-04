@@ -17,7 +17,7 @@ the notifications in SMS_NOTIFICATION_TYPES plus a few account notices that
 opt in (suspension, restore, password or contact change). Never job-match
 alerts, reviews, reminders to review, or admin alerts (admins: email only).
 
-Demo accounts (emails starting gawago10+demo.) are never texted: their phone
+Demo accounts (emails starting gawago10+demo) are never texted: their phone
 numbers are made up, and a made-up 09xx number can belong to a real person.
 """
 
@@ -30,7 +30,12 @@ from django.conf import settings
 
 logger = logging.getLogger(__name__)
 
-DEMO_EMAIL_PREFIX = "gawago10+demo."
+# Every demo alias of the project inbox, whatever follows "demo": the seeded
+# set uses "gawago10+demo.<username>@gmail.com", while the batch imported on
+# 2026-12-04 uses "gawago10+demo50.<username>@gmail.com". With the dot in the
+# prefix the second batch missed the guard, and their made-up 0917 000 00xx
+# numbers would have been texted for real (2026-12-04).
+DEMO_EMAIL_PREFIX = "gawago10+demo"
 # One SMS is 160 characters; a few joined parts are fine, an essay is not.
 MAX_TEXT_LENGTH = 300
 

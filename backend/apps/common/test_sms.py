@@ -83,11 +83,16 @@ class SenderTests(TestCase):
     def test_demo_accounts_and_missing_numbers_are_never_texted(self):
         demo = User.objects.create_user("demo.person", email="gawago10+demo.person@gmail.com", password="x-12345678")
         UserProfile.objects.create(user=demo, role=UserProfile.ROLE_HOUSEHOLD, phone="9990001000")
+        # The live batch imported 2026-12-04 numbers the alias ("demo50."),
+        # which the old "gawago10+demo." prefix did not match.
+        batch = User.objects.create_user("demo50.person", email="gawago10+demo50.liza.mendoza@gmail.com", password="x-12345678")
+        UserProfile.objects.create(user=batch, role=UserProfile.ROLE_HOUSEHOLD, phone="9170000001")
         no_phone = make_user("nophone", UserProfile.ROLE_HOUSEHOLD, phone="")
         real = make_user("real", UserProfile.ROLE_HOUSEHOLD, phone="9171234567")
         fake, patch = gateway()
         with patch:
             self.assertEqual(sms.text_user(demo, "hi"), "")
+            self.assertEqual(sms.text_user(batch, "hi"), "")
             self.assertEqual(sms.text_user(no_phone, "hi"), "")
             self.assertEqual(sms.text_user(real, "hi"), "+63 9•• ••• 4567")
         self.assertEqual([s["to"] for s in fake.sent], [["+639171234567"]])
