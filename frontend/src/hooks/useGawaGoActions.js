@@ -556,10 +556,13 @@ export function useGawaGoActions({
       }
     });
   }
-  function handleLoginSubmit(event) {
-    event.preventDefault();
+  // `role` is only sent when the email has both a Worker and a Household
+  // account with the same password and the person has picked one.
+  function handleLoginSubmit(event, role = "") {
+    event?.preventDefault?.();
     const username = loginForm.username.trim();
     setLoginError("");
+    setLoginForm((prev) => (prev.accountChoices?.length ? { ...prev, accountChoices: [] } : prev));
     if (!username || !loginForm.password) {
       setLoginError("Please enter your username and password.");
       return;
@@ -572,9 +575,17 @@ export function useGawaGoActions({
           body: {
             username,
             password: loginForm.password,
+            ...(role ? { role } : {}),
           },
         });
         const data = await readResponseData(response);
+        if (!response.ok && data?.code === "choose_account" && Array.isArray(data.accounts)) {
+          // One email, two accounts, one password: ask which one to open
+          // instead of guessing. Not a wrong password.
+          setLoginForm((prev) => ({ ...prev, accountChoices: data.accounts }));
+          setLoginError(data.detail || "Which account do you want to sign in to?");
+          return;
+        }
         if (!response.ok && data?.verification_required) {
           setPendingSignup?.({ accountRef: data.account_ref || "", options: data.options || [] });
           setView("confirm-email");

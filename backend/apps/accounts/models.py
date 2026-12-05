@@ -106,9 +106,44 @@ class UserProfile(models.Model):
     # Null means the block is permanent (or the account isn't blocked at all).
     # A future datetime means a timed suspension that should lift on its own.
     blocked_until = models.DateTimeField(null=True, blank=True)
+    # The account's email in lower case, kept in step with User.email (see
+    # save() and signals.py). It exists only so the database can enforce "one
+    # account per email per role": the role lives here, the email on auth_user,
+    # and a unique constraint can't span two tables. Every lookup by email
+    # still goes through User.email__iexact; this column is never read for
+    # anything else.
+    email_key = models.CharField(max_length=254, blank=True, default="", editable=False)
+
+    class Meta:
+        constraints = [
+            # An email may belong to one Worker and one Household account,
+            # never two of the same role (2026-12-05). Blank emails (a
+            # superuser made without one) don't collide.
+            models.UniqueConstraint(
+                fields=["email_key", "role"],
+                condition=~models.Q(email_key=""),
+                name="accounts_profile_one_email_per_role",
+            ),
+        ]
 
     def __str__(self) -> str:
         return f"{self.user.username} ({self.role})"
+
+    @staticmethod
+    def email_key_for(email) -> str:
+        return str(email or "").strip().lower()
+
+    def save(self, *args, **kwargs):
+        # A save that names its fields (profile.save(update_fields=[...]),
+        # used all over) leaves email_key alone unless it asks for it; a full
+        # save, which is how a profile is first created, copies the user's
+        # email in.
+        update_fields = kwargs.get("update_fields")
+        if update_fields is None:
+            self.email_key = self.email_key_for(getattr(self.user, "email", ""))
+        elif "email_key" in update_fields:
+            self.email_key = self.email_key_for(getattr(self.user, "email", ""))
+        super().save(*args, **kwargs)
 
     def refresh_block_status(self) -> bool:
         """Returns whether the account is currently blocked right now, lazily

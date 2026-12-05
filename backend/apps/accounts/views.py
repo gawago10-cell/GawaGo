@@ -67,14 +67,22 @@ from apps.accounts.otp import (
     OtpError,
     account_summary,
     find_accounts,
-    find_pending_signup_account,
+    find_pending_signup_accounts,
     load_account,
+    load_reset_token,
+    lookup_heading,
+    make_reset_token,
+    other_accounts_note,
+    role_label,
     send_code,
     verify_signup_code,
 )
 from apps.accounts.services import (
+    ROLE_LABELS,
     SuspensionValidationError,
     apply_account_suspension,
+    email_signup_problem,
+    email_signup_status,
     ensure_portfolio_skills,
     parse_blocked_flag,
     skill_key,
@@ -332,9 +340,12 @@ class RegisterView(APIView):
                 {"detail": "Username already exists.", "username": ["That username is already taken."]},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        if User.objects.filter(email__iexact=email).exists():
+        # One email can hold a Worker and a Household account; the refusal
+        # is only for a role it already has (or an email an admin holds).
+        email_problem = email_signup_problem(email, data["role"])
+        if email_problem:
             return Response(
-                {"detail": "Email already exists.", "email": ["An account already uses this email."]},
+                {"detail": email_problem, "email": [email_problem]},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -430,6 +441,38 @@ def _login_failure_cache_key(identifier: str) -> str:
     return f"accounts:login_failures:{identifier.strip().lower()}"
 
 
+def login_candidates(identifier, role="") -> list:
+    """The accounts a sign-in name could mean. A username names one account
+    exactly. An email can name two (a Worker and a Household account); `role`,
+    when the person has already picked, keeps just that one."""
+    by_username = User.objects.filter(username__iexact=identifier).select_related("profile").first()
+    if by_username:
+        return [by_username]
+    users = list(User.objects.filter(email__iexact=identifier).select_related("profile").order_by("pk"))
+    if role:
+        users = [user for user in users if getattr(getattr(user, "profile", None), "role", "") == role]
+    return users
+
+
+class CheckEmailView(APIView):
+    """POST /api/accounts/check-email/ {email} -- what the sign-up form shows
+    once the email is typed: which roles it already has accounts for and
+    which are still free. An admin's or a blocked person's email gets the same
+    plain "already used" wording the sign-up itself gives, never the reason."""
+
+    permission_classes = [AllowAny]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "check_email"
+
+    def post(self, request):
+        email = str(request.data.get("email", "")).strip().lower()
+        if "@" not in email or len(email) > 254:
+            return Response({"taken": [], "available": ["worker", "household"], "message": ""})
+        if banned_match(BannedCredential.KIND_EMAIL, email):
+            return Response({"taken": [], "available": [], "message": EMAIL_BLOCKED_MESSAGE})
+        return Response(email_signup_status(email))
+
+
 class LoginView(APIView):
     permission_classes = [AllowAny]
     throttle_classes = [ScopedRateThrottle]
@@ -458,10 +501,32 @@ class LoginView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        matched_user = (
-            User.objects.filter(username__iexact=username).first()
-            or User.objects.filter(email__iexact=username).first()
-        )
+        candidates = login_candidates(username, serializer.validated_data.get("role") or "")
+        matched_user = candidates[0] if candidates else None
+        if len(candidates) > 1:
+            # One email, two accounts (a Worker and a Household). The password
+            # says which one is meant; only when both have the same password
+            # does the person have to say. That is not a wrong password, so it
+            # doesn't count towards the lockout.
+            right_password = [candidate for candidate in candidates if candidate.check_password(password)]
+            if len(right_password) == 1:
+                matched_user = right_password[0]
+            elif len(right_password) > 1:
+                return Response(
+                    {
+                        "detail": "This email has a Worker and a Household account. Which one do you want to sign in to?",
+                        "code": "choose_account",
+                        "accounts": [
+                            {
+                                "role": getattr(candidate.profile, "role", ""),
+                                "role_label": ROLE_LABELS.get(getattr(candidate.profile, "role", ""), "Account"),
+                                "username": candidate.username,
+                            }
+                            for candidate in right_password
+                        ],
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
         user = authenticate(
             request,
             username=matched_user.username if matched_user else username,
@@ -567,8 +632,8 @@ class SignupCodeOptionsView(APIView):
     def post(self, request):
         serializer = AccountLookupSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        user = find_pending_signup_account(serializer.validated_data["identifier"])
-        if user is None:
+        users = find_pending_signup_accounts(serializer.validated_data["identifier"])
+        if not users:
             return Response(
                 {
                     "detail": "No account with that email or username is waiting for a code. Check it for typos, or sign in.",
@@ -576,7 +641,17 @@ class SignupCodeOptionsView(APIView):
                 },
                 status=status.HTTP_404_NOT_FOUND,
             )
-        return Response(signup_pending_payload(user), status=status.HTTP_200_OK)
+        if len(users) == 1:
+            return Response(signup_pending_payload(users[0]), status=status.HTTP_200_OK)
+        # A Worker and a Household account signed up on one email and both
+        # wait: the person says which to confirm first.
+        return Response(
+            {
+                "verification_required": True,
+                "accounts": [account_summary(user, PURPOSE_SIGNUP) for user in users],
+            },
+            status=status.HTTP_200_OK,
+        )
 
 
 class SendSignupCodeView(APIView):
@@ -652,20 +727,24 @@ class ForgotPasswordLookupView(APIView):
     def post(self, request):
         serializer = AccountLookupSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        users = find_accounts(serializer.validated_data["identifier"])
+        identifier = serializer.validated_data["identifier"]
+        users = find_accounts(identifier)
         if not users:
-            # Said plainly (2026-12-01). The old "if an account uses that
-            # email, a code has been sent" moved people on to the code step
-            # for an address with no account, and they waited for an email
-            # that was never going to come.
+            # A notice, not an error (2026-12-05). This is wording only: a
+            # match returns its accounts, so the answers still differ. The
+            # lookup's rate limit is what slows testing addresses in bulk.
             return Response(
                 {
-                    "detail": "No GawaGo account uses that email, username or mobile number. Check it for typos, or sign up for a new account.",
-                    "code": "no_account",
-                },
-                status=status.HTTP_404_NOT_FOUND,
+                    "accounts": [],
+                    "detail": "If an account exists for that, we'll send a code. Check the spelling if nothing comes up.",
+                }
             )
-        return Response({"accounts": [account_summary(user, PURPOSE_RESET) for user in users]})
+        return Response(
+            {
+                "accounts": [account_summary(user, PURPOSE_RESET) for user in users],
+                "heading": lookup_heading(identifier, users),
+            }
+        )
 
 
 class ForgotPasswordRequestView(APIView):
@@ -687,14 +766,11 @@ class ForgotPasswordRequestView(APIView):
             return otp_error_response(error)
 
 
-def _reset_request_for(data):
-    """The account a reset code was issued for, and its live request if
-    `token` is that code. The account is the one in the signed reference."""
-    user = load_account(data["account_ref"], PURPOSE_RESET)
-    return user, validate_latest_reset_request(user, data["token"].strip())
-
-
 class VerifyResetTokenView(APIView):
+    """POST {account_ref, token}: check the code sent to this one account.
+    A right code earns a short-lived reset token for it (and the role and
+    username to show on the next screen); only that token can set a password."""
+
     permission_classes = [AllowAny]
     throttle_classes = [ScopedRateThrottle]
     throttle_scope = "password_reset"
@@ -703,15 +779,28 @@ class VerifyResetTokenView(APIView):
         serializer = VerifyResetTokenSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         try:
-            _user, reset_request = _reset_request_for(serializer.validated_data)
+            user = load_account(serializer.validated_data["account_ref"], PURPOSE_RESET)
         except OtpError as error:
             return otp_error_response(error)
+        reset_request = validate_latest_reset_request(user, serializer.validated_data["token"].strip())
         if not reset_request:
             return Response({"detail": "Invalid or expired reset code."}, status=status.HTTP_400_BAD_REQUEST)
-        return Response({"detail": "Code verified.", "expires_at": reset_request.expires_at}, status=status.HTTP_200_OK)
+        return Response(
+            {
+                "detail": "Code verified.",
+                "reset_token": make_reset_token(user, reset_request),
+                "username": user.username,
+                "role": getattr(getattr(user, "profile", None), "role", ""),
+                "role_label": role_label(user),
+            },
+            status=status.HTTP_200_OK,
+        )
 
 
 class ResetPasswordView(APIView):
+    """POST {reset_token, new_password}: set the password of the one account
+    the token was issued for, and spend the code and token."""
+
     permission_classes = [AllowAny]
     throttle_classes = [ScopedRateThrottle]
     throttle_scope = "password_reset"
@@ -722,16 +811,22 @@ class ResetPasswordView(APIView):
         new_password = serializer.validated_data["new_password"]
 
         try:
-            user, reset_request = _reset_request_for(serializer.validated_data)
+            user, reset_request = load_reset_token(serializer.validated_data["reset_token"])
         except OtpError as error:
             return otp_error_response(error)
-        if not reset_request:
-            return Response({"detail": "Invalid or expired reset code."}, status=status.HTTP_400_BAD_REQUEST)
 
         try:
             validate_password(new_password, user=user)
         except ValidationError as exc:
             return Response({"detail": exc.messages[0]}, status=status.HTTP_400_BAD_REQUEST)
+
+        # Claim the code before using it: two requests with the same token
+        # can't both get past this.
+        claimed = PasswordResetRequest.objects.filter(pk=reset_request.pk, used_at__isnull=True).update(
+            used_at=timezone.now()
+        )
+        if not claimed:
+            return otp_error_response(OtpError("This page timed out. Ask for a new code.", code="reset_expired"))
 
         user.set_password(new_password)
         user.save(update_fields=["password"])
@@ -739,7 +834,8 @@ class ResetPasswordView(APIView):
         if profile:
             profile.credentials_updated_at = timezone.now()
             profile.save(update_fields=["credentials_updated_at"])
-        # This code is spent, and so is any other still open for the account.
+        # The code and the token are spent, and so is any other code still
+        # open for the account.
         PasswordResetRequest.objects.filter(user=user, used_at__isnull=True).update(used_at=timezone.now())
         # A reset ends a wrong-password lockout: before, the new password
         # was refused for the rest of the 15 minutes as well.
@@ -747,7 +843,13 @@ class ResetPasswordView(APIView):
             if identifier:
                 cache.delete(_login_failure_cache_key(identifier))
         return Response(
-            {"detail": "Password reset successful. Sign in with your new password.", "username": user.username},
+            {
+                "detail": "Password reset successful. Sign in with your new password.",
+                "username": user.username,
+                "role": getattr(getattr(user, "profile", None), "role", ""),
+                "role_label": role_label(user),
+                "note": other_accounts_note(user),
+            },
             status=status.HTTP_200_OK,
         )
 
@@ -884,19 +986,27 @@ class MeProfileView(APIView):
         # save from a copy read earlier used to put back whatever a concurrent
         # write had just changed (a portfolio skill, a verification approval,
         # a suspension, a recalculated rating).
-        with transaction.atomic():
-            profile = UserProfile.objects.select_for_update().get(pk=profile.pk)
-            if user_fields:
-                user.save(update_fields=user_fields)
-            profile_fields = []
-            for field in ["phone", "bio", "years_experience", "skills", "hourly_rate", "daily_rate", "location_label", "latitude", "longitude", "profile_photo"]:
-                if field in data:
-                    setattr(profile, field, data[field])
-                    profile_fields.append(field)
-            if profile_fields:
-                profile.save(update_fields=profile_fields)
-            if "skills" in data and profile.role == UserProfile.ROLE_WORKER:
-                ensure_portfolio_skills(user, profile.skills)
+        try:
+            with transaction.atomic():
+                profile = UserProfile.objects.select_for_update().get(pk=profile.pk)
+                if user_fields:
+                    user.save(update_fields=user_fields)
+                profile_fields = []
+                for field in ["phone", "bio", "years_experience", "skills", "hourly_rate", "daily_rate", "location_label", "latitude", "longitude", "profile_photo"]:
+                    if field in data:
+                        setattr(profile, field, data[field])
+                        profile_fields.append(field)
+                if profile_fields:
+                    profile.save(update_fields=profile_fields)
+                if "skills" in data and profile.role == UserProfile.ROLE_WORKER:
+                    ensure_portfolio_skills(user, profile.skills)
+        except IntegrityError:
+            # Another account took this email between the check above and the
+            # save; the database's one-email-per-role rule caught it.
+            return Response(
+                {"detail": "Email already exists.", "email": ["Email already exists."]},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
         # Same "every previously issued token is now stale" guard used by
         # password reset -- an email change is just as credential-sensitive.
         # It used to stale this session's token too, signing the worker out

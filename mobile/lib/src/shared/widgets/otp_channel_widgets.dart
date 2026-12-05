@@ -45,17 +45,23 @@ class OtpChannelPicker extends StatelessWidget {
   }
 }
 
-/// "Choose your account": the accounts that share a mobile number, each with
-/// its role and masked email. Tapping one picks it.
+/// "Which account?": the accounts a lookup found, each a radio card with its
+/// display name, @username and a Worker / Household badge. Mirrors the web's
+/// OtpAccountPicker. The masked email or number is in the heading the backend
+/// sends, never a whole one.
 class OtpAccountPicker extends StatelessWidget {
   const OtpAccountPicker({
     super.key,
     required this.accounts,
-    required this.onPicked,
+    required this.selectedRef,
+    required this.onChanged,
+    this.enabled = true,
   });
 
   final List<OtpAccount> accounts;
-  final ValueChanged<OtpAccount> onPicked;
+  final String selectedRef;
+  final ValueChanged<OtpAccount> onChanged;
+  final bool enabled;
 
   @override
   Widget build(BuildContext context) {
@@ -67,11 +73,12 @@ class OtpAccountPicker extends StatelessWidget {
             padding: const EdgeInsets.only(bottom: 10),
             child: _ChoiceCard(
               key: ValueKey('otp-account-${account.accountRef}'),
-              title: account.label,
-              subtitle: account.hint,
-              selected: false,
-              radio: false,
-              onTap: () => onPicked(account),
+              title: account.displayName,
+              subtitle: '@${account.username}',
+              badge: account.label,
+              selected: account.accountRef == selectedRef,
+              radio: true,
+              onTap: enabled ? () => onChanged(account) : null,
             ),
           ),
       ],
@@ -87,10 +94,12 @@ class _ChoiceCard extends StatelessWidget {
     required this.selected,
     required this.radio,
     required this.onTap,
+    this.badge = '',
   });
 
   final String title;
   final String subtitle;
+  final String badge;
   final bool selected;
   final bool radio;
   final VoidCallback? onTap;
@@ -103,7 +112,7 @@ class _ChoiceCard extends StatelessWidget {
       checked: radio ? selected : null,
       selected: radio ? selected : null,
       enabled: onTap != null,
-      label: '$title, $subtitle',
+      label: badge.isEmpty ? '$title, $subtitle' : '$title, $subtitle, $badge',
       excludeSemantics: true,
       onTap: onTap,
       child: Material(
@@ -161,6 +170,25 @@ class _ChoiceCard extends StatelessWidget {
                     ],
                   ),
                 ),
+                if (badge.isNotEmpty)
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 3,
+                    ),
+                    decoration: BoxDecoration(
+                      color: GawaGoColors.primary.withValues(alpha: 0.22),
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      badge,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
                 if (!radio)
                   const Icon(
                     Icons.chevron_right,
@@ -176,9 +204,16 @@ class _ChoiceCard extends StatelessWidget {
   }
 }
 
-/// Under the code boxes: "Resend code" (same channel) and, when the account
-/// has another way to get a code, "Send to email instead" / "Send by text
-/// message instead". Both wait out the backend's cooldown, shown as a count.
+/// 75 -> "1:15", 300 -> "5:00": the form the code timers use.
+String formatClock(int totalSeconds) {
+  final seconds = totalSeconds < 0 ? 0 : totalSeconds;
+  return '${seconds ~/ 60}:${(seconds % 60).toString().padLeft(2, '0')}';
+}
+
+/// Under the code boxes: "Didn't get a code? Resend in 0:30", which becomes a
+/// "Resend code" button (same channel) when the wait is over, and, when the
+/// account has another way to get a code, "Send to email instead" / "Send by
+/// text message instead". Both wait out the backend's cooldown.
 class OtpResendControls extends StatefulWidget {
   const OtpResendControls({
     super.key,
@@ -255,12 +290,24 @@ class _OtpResendControlsState extends State<OtpResendControls> {
     }
     return Column(
       children: [
-        TextButton(
-          onPressed: blocked ? null : () => widget.onSend(widget.channel),
-          child: Text(
-            secondsLeft > 0 ? 'Resend code in ${secondsLeft}s' : 'Resend code',
+        if (secondsLeft > 0)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 10),
+            child: Text(
+              "Didn't get a code? Resend in ${formatClock(secondsLeft)}",
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                color: GawaGoColors.mutedText,
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          )
+        else
+          TextButton(
+            onPressed: blocked ? null : () => widget.onSend(widget.channel),
+            child: const Text("Didn't get a code? Resend code"),
           ),
-        ),
         if (other != null)
           TextButton(
             onPressed: blocked ? null : () => widget.onSend(other!.channel),
@@ -272,5 +319,75 @@ class _OtpResendControlsState extends State<OtpResendControls> {
           ),
       ],
     );
+  }
+}
+
+/// "We emailed it to jo***@gmail.com. Expires in 5:00.", counting down once a
+/// second; "This code has expired." after. The backend decides when the code
+/// really dies.
+class OtpExpiresLine extends StatefulWidget {
+  const OtpExpiresLine({
+    super.key,
+    required this.sentLine,
+    required this.expiresAt,
+    this.style,
+  });
+
+  final String sentLine;
+  final DateTime? expiresAt;
+  final TextStyle? style;
+
+  @override
+  State<OtpExpiresLine> createState() => _OtpExpiresLineState();
+}
+
+class _OtpExpiresLineState extends State<OtpExpiresLine> {
+  Timer? _timer;
+
+  int get _secondsLeft {
+    final at = widget.expiresAt;
+    if (at == null) return 0;
+    final millis = at.difference(DateTime.now()).inMilliseconds;
+    return millis <= 0 ? 0 : (millis / 1000).ceil();
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _syncTimer();
+  }
+
+  @override
+  void didUpdateWidget(covariant OtpExpiresLine oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _syncTimer();
+  }
+
+  void _syncTimer() {
+    if (_secondsLeft > 0 && _timer == null) {
+      _timer = Timer.periodic(const Duration(seconds: 1), (_) {
+        if (!mounted) return;
+        setState(() {});
+        if (_secondsLeft == 0) {
+          _timer?.cancel();
+          _timer = null;
+        }
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final left = _secondsLeft;
+    final tail = left > 0
+        ? 'Expires in ${formatClock(left)}.'
+        : 'This code has expired. Ask for a new one below.';
+    return Text('${widget.sentLine} $tail', style: widget.style);
   }
 }

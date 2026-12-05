@@ -79,6 +79,13 @@ REST_FRAMEWORK = {
         # legitimate burst -- it exists to make testing addresses in bulk
         # impractical, not to ration signups.
         "signup": os.environ.get("SIGNUP_THROTTLE_RATE", "20/min"),
+        # The sign-up form asks which roles an email has as it is typed (one
+        # call per pause), so it has its own bucket: it must never use up the
+        # "signup" allowance the Create Account button needs.
+        "check_email": os.environ.get("CHECK_EMAIL_THROTTLE_RATE", "120/min"),
+        # A text blast (or a retry of one): a superadmin action that texts
+        # many real phones, so it is rationed well below anything routine.
+        "sms_blast": os.environ.get("SMS_BLAST_THROTTLE_RATE", "10/hour"),
     },
     # Proxies in front of Django. Left unset, DRF trusts the whole
     # client-supplied X-Forwarded-For header, so a random value per request
@@ -377,6 +384,14 @@ SMSGATE_USERNAME = os.environ.get("SMSGATE_USERNAME", "").strip()
 SMSGATE_PASSWORD = os.environ.get("SMSGATE_PASSWORD", "").strip()
 SMSGATE_URL = os.environ.get("SMSGATE_URL", "https://api.sms-gate.app/3rdparty/v1/messages").strip()
 SMSGATE_TIMEOUT = int(os.environ.get("SMSGATE_TIMEOUT_SECONDS", "10"))
+# A text blast sends one text at a time with this pause between them, so the
+# SMS Gate phone isn't flooded, and works through at most this many per
+# background task before queueing the rest as a new one (a long blast must
+# not hold the one worker, or outlive Q_CLUSTER's timeout).
+SMS_BLAST_DELAY_SECONDS = float(os.environ.get("SMS_BLAST_DELAY_SECONDS", "2"))
+SMS_BLAST_CHUNK_SIZE = int(os.environ.get("SMS_BLAST_CHUNK_SIZE", "25"))
+# Most people one blast may text.
+SMS_BLAST_MAX_RECIPIENTS = int(os.environ.get("SMS_BLAST_MAX_RECIPIENTS", "500"))
 if RUNNING_TESTS:
     # A local .env with real credentials must never text anyone from the
     # test suite; tests that need SMS turn it on with override_settings.

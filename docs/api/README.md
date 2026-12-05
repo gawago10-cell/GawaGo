@@ -66,6 +66,8 @@ Auth: Public
 
 Creates an active account that can log in immediately. Email verification is not required in the current development flow.
 
+One email can hold **one Worker and one Household account** (not two of the same role). A second account of a role the email already has is refused with 400 and the message `{"detail": ..., "email": [...]}` ("This email already has a Worker account. You can still create 1 Household account."). Usernames stay unique. `POST /api/accounts/check-email/` with `{"email": ...}` (public, its own `check_email` rate limit, 120/min per IP, so typing in the form can't use up sign-up's) returns `{"taken": ["worker"], "available": ["household"], "message": "..."}` so a form can say so before submit; for an admin or banned address it gives the same generic message as the refusal.
+
 ```json
 {
   "username": "maria",
@@ -96,8 +98,8 @@ Auth: Public
 
 Used when `REQUIRE_SIGNUP_EMAIL_CODE=True`: the new account stays inactive until a 6-digit code is entered here. Registration (and a sign-in that gets the 403 below) answers `verification_required` with a signed `account_ref` and `options`, the masked ways to send the code (`[{"channel":"email","label":"Email","masked":"jo***@gmail.com"},{"channel":"sms","label":"Text message","masked":"0999****1"}]`); **no code has been sent yet**. The text option is listed only when SMS is set up and the account has a mobile number. Nothing returns a whole email or number.
 
-- `POST /api/accounts/send-signup-code/` (also served at the older `resend-signup-code/`) with `{"account_ref": ..., "channel": "email"|"sms"}` sends one code through that one channel to the account's own email or number, and replaces any earlier code. The reply has `channel`, the masked `sent_to`, `resend_in` and `expires_in` (seconds) and `options`. A second code for the account is refused with 400, `code: "cooldown"` and `retry_after` seconds (60 s between codes, on either channel). A channel the account doesn't have is refused with `code: "channel_unavailable"`; a send that fails answers 503 and changes nothing.
-- `POST /api/accounts/signup-code-options/` with `{"identifier": <email or username>}` returns the `account_ref` and `options` again for an account still waiting (404 otherwise), for when a refresh lost them. It sends nothing.
+- `POST /api/accounts/send-signup-code/` (also served at the older `resend-signup-code/`) with `{"account_ref": ..., "channel": "email"|"sms"}` sends one code through that one channel to the account's own email or number, and replaces any earlier code. The reply has `channel`, the masked `sent_to`, `resend_in` and `expires_in` (seconds) and `options`. A second code for the account is refused with 400, `code: "cooldown"` and `retry_after` seconds (30 s between codes, on either channel). A channel the account doesn't have is refused with `code: "channel_unavailable"`; a send that fails answers 503 and changes nothing.
+- `POST /api/accounts/signup-code-options/` with `{"identifier": <email or username>}` returns the `account_ref` and `options` again for an account still waiting (404 otherwise), for when a refresh lost them. It sends nothing. When a Worker and a Household account on one email are both waiting it returns `{"verification_required": true, "accounts": [...]}` to pick from instead (each with its own `account_ref`). While an email is shared the code goes by email only; the text option is hidden.
 - Verify with `{"account_ref": ..., "token": "123456"}`. A code lasts 5 minutes and stops working after 5 wrong tries; send another to get a fresh one.
 
 ```json
@@ -127,6 +129,8 @@ Auth: Public
   "password": "strong-password"
 }
 ```
+
+`username` may be a username or an email. An email that names two accounts is matched by password; when the password fits both, the answer is 400 with `"code": "choose_account"` and `"accounts": [{"role","role_label","username"}]` (no failed-login is counted), and the client sends the same login again with `"role": "worker"|"household"`.
 
 Response `200`:
 
@@ -263,13 +267,28 @@ The former second identity system (`/api/accounts/me/verification-documents/` an
 
 | Method | Endpoint | Auth | Body | Description |
 | --- | --- | --- | --- | --- |
-| POST | `/api/accounts/forgot-password/lookup/` | Public | `{"identifier":"maria@example.com"}` (an email, a username or a mobile number) | Finds the account(s) and **sends nothing**. Returns `{"accounts":[{"account_ref","role","label","title","masked_email","masked_phone","options"}]}`: one account for an email or username, and every account on a shared mobile number (the "Choose your account" list; `title` reads like `Household - fe***@gmail.com`). Returns 404 (`code: "no_account"`) when nothing matches. |
-| POST | `/api/accounts/forgot-password/` | Public | `{"account_ref":"...","channel":"email"}` or `"sms"` | Sends one reset code to that one account, through that one channel, to its own email or number. The reply has `channel`, the masked `sent_to`, `resend_in`, `expires_in` and `options`. A new code replaces any earlier one; a second code within 60 s is refused with 400 and `code: "cooldown"`, `retry_after`. |
-| POST | `/api/accounts/verify-reset-token/` | Public | `{"account_ref":"...","token":"123456"}` | Checks the code against that account's own latest code. It lasts 5 minutes and stops working after 5 wrong tries. |
-| POST | `/api/accounts/reset-password/` | Public | `{"account_ref":"...","token":"123456","new_password":"new-strong-password"}` | Sets a new password for that account only, lifts any wrong-password lockout, and returns the account's `username`. |
+| POST | `/api/accounts/forgot-password/lookup/` | Public, rate limited | `{"identifier":"maria@example.com"}` (an email, a username or a mobile number) | Finds the account(s) and **sends nothing**. Returns `{"accounts":[{"account_ref","role","label","display_name","username","masked_email","masked_phone","options"}],"heading":"2 accounts use jo***@gmail.com. Pick the one you want to reset."}`: up to two accounts for an email (a Worker and a Household), one for a username, and every account on a shared mobile number. When nothing matches it answers **200** with `"accounts": []` and a neutral `detail` ("If an account exists for that, we'll send a code. Check the spelling if nothing comes up."): a notice instead of a "no such account" error. This is wording only, not secrecy: a match lists its accounts (display name and username), so the two answers differ, and the rate limit (`password_reset`, 20/min per IP) is what slows testing addresses in bulk. Typing a mobile number also shows the display names and usernames of the accounts on it. |
+| POST | `/api/accounts/forgot-password/` | Public | `{"account_ref":"...","channel":"email"}` or `"sms"` | Sends one reset code to that one account, through that one channel, to its own email or number. The reply has `channel`, the masked `sent_to`, `resend_in`, `expires_in` and `options`. A new code replaces any earlier one; a second code within 30 s is refused with 400 and `code: "cooldown"`, `retry_after`. |
+| POST | `/api/accounts/verify-reset-token/` | Public | `{"account_ref":"...","token":"123456"}` | Checks the code against that account's own latest code. It lasts 5 minutes and stops working after 5 wrong tries. A right code answers with a short-lived (10 minutes), single-use `reset_token` plus the account's `username`, `role` and `role_label`. |
+| POST | `/api/accounts/reset-password/` | Public | `{"reset_token":"...","new_password":"new-strong-password"}` | Sets a new password for the one account the token was issued for (nothing else is changed), lifts any wrong-password lockout, and returns `username`, `role`, `role_label` and a `note` ("Your Household account was not changed.") when another account shares the email or number. A used or expired token is refused (`code: "reset_expired"` when it ran out, so the client goes back to "Send the code to"). |
 | GET | `/api/common/sms-status/` | Public (ignores any token) | — | `{"enabled": true\|false}`: whether SMS is set up. The code screens no longer need it: the options come from the lookup. |
 
 `account_ref` is a signed token for one account and one purpose (reset or sign-up) that expires after an hour; it replaces sending an email or number, and a code only ever works for the account it was issued for. A reply never contains a whole email address or phone number.
+
+### Text Blast (superadmin)
+
+Admin Management > Text Messages. All endpoints are under `/api/admin/sms/` and need a superadmin; staff and everyone else get 403. Nothing is sent inside the request: `POST blast/` records a blast and one row per recipient, and a background task texts them one at a time with a pause between texts (`SMS_BLAST_DELAY_SECONDS`, default 2; a new task takes over every `SMS_BLAST_CHUNK_SIZE`, default 25). Rows are claimed with a conditional update first, so a re-delivered task can't text anyone twice.
+
+| Method | Endpoint | Description |
+| --- | --- | --- |
+| GET | `/api/admin/sms/limits/` | `{enabled, segment_length, max_length, max_recipients, delay_seconds}` for the form's counter (`enabled` is whether SMS Gate is set up). |
+| GET | `/api/admin/sms/recipients/?role=&verified=&q=` | Who can be texted: active, non-staff, non-suspended Worker and Household accounts with a real Philippine mobile number, never demo accounts, one entry per number, 20 a page. `{id, name, first_name, username, role, role_label, verified, phone}` (`phone` is shown as `0994 727 6312`). |
+| POST | `/api/admin/sms/blast/` | `{"recipient_ids": [..]}` or `{"filter": {"role","verified","q"}}`, plus `{"message": "Hi {name}, ..."}`. With neither key it goes to everyone eligible. `{name}` becomes the first name (username as a fallback). The recipients are re-derived on the server whatever the client sends; the reply's `skipped` says how many asked-for accounts couldn't be texted. The message may be at most 300 characters once filled in; up to `SMS_BLAST_MAX_RECIPIENTS` (500) people. Refused with 400 while SMS Gate isn't set up. Rate limited (`SMS_BLAST_THROTTLE_RATE`, default 10/hour). Returns 201 with the blast. Writes an Audit Log entry. |
+| GET | `/api/admin/sms/blasts/` | Blast history, newest first, with `total`, `sent`, `failed` and `pending` counts (20 a page). |
+| GET | `/api/admin/sms/blasts/<id>/` and `.../recipients/` | One blast, and its recipients with `queued` / `sending` / `sent` / `failed` and the gateway's reason for a failure (20 a page, optional `?status=`). A row stuck in `sending` for 10 minutes shows as failed ("may have been sent; check before retrying"). |
+| POST | `/api/admin/sms/blasts/<id>/retry/` | Queues the failed texts again (400 when none failed or SMS isn't set up); the reply has `retried`. Rate limited, audit logged. |
+
+"sent" means the gateway accepted the text, not that the phone received it.
 
 ## Jobs And Applications
 

@@ -20,3 +20,9 @@ export function useCountdown(untilMs) {
 
   return remaining;
 }
+
+/** 75 -> "1:15", 300 -> "5:00", 0 -> "0:00": the form the code timers use. */
+export function formatClock(totalSeconds) {
+  const seconds = Math.max(0, Math.floor(Number(totalSeconds) || 0));
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+}

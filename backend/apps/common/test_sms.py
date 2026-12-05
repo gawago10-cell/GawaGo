@@ -221,7 +221,7 @@ class CodeTextTests(TestCase):
         self.assertEqual(wrong.status_code, 400)
         ok = self.client.post(reverse("verify-reset-token"), {"account_ref": ref, "token": code}, format="json")
         self.assertEqual(ok.status_code, 200, ok.data)
-        done = self.client.post(reverse("reset-password"), {"account_ref": ref, "token": code, "new_password": "Fresh#Pass2026"}, format="json")
+        done = self.client.post(reverse("reset-password"), {"reset_token": ok.data["reset_token"], "new_password": "Fresh#Pass2026"}, format="json")
         self.assertEqual(done.status_code, 200, done.data)
         user.refresh_from_db()
         self.assertTrue(user.check_password("Fresh#Pass2026"))
@@ -235,13 +235,16 @@ class CodeTextTests(TestCase):
         self.assertEqual(fake.sent, [])
         self.assertEqual(len(mail.outbox), 1)
 
-    def test_unknown_number_is_told_so_and_a_known_one_is_shown_masked(self):
+    def test_unknown_number_gets_a_neutral_answer_and_a_known_one_is_shown_masked(self):
         make_user("known", UserProfile.ROLE_WORKER, phone="9171234567")
         unknown = self.client.post(reverse("forgot-password-lookup"), {"identifier": "09180000000"}, format="json")
         cache.clear()
         known = self.client.post(reverse("forgot-password-lookup"), {"identifier": "09171234567"}, format="json")
-        self.assertEqual(unknown.status_code, 404)
-        self.assertIn("No GawaGo account uses that email, username or mobile number", unknown.data["detail"])
+        # Neutral: nothing tells an unregistered number from a registered one
+        # except the empty list.
+        self.assertEqual(unknown.status_code, 200)
+        self.assertEqual(unknown.data["accounts"], [])
+        self.assertIn("If an account exists", unknown.data["detail"])
         self.assertEqual(known.status_code, 200)
         account = known.data["accounts"][0]
         self.assertEqual(account["masked_email"], "kn***@example.com")

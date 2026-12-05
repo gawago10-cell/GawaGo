@@ -35,6 +35,8 @@ export function useGawaGoFormHandlers({
     setLoginForm((prev) => ({
       ...prev,
       [name]: value,
+      // Typing again withdraws a "which account?" question.
+      accountChoices: [],
     }));
   }
 

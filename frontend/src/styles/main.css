@@ -8321,6 +8321,98 @@ button.otp-channel-card {
   opacity: 0.85;
 }
 
+.otp-channel-card .otp-channel-text {
+  flex: 1 1 auto;
+}
+
+.otp-role-badge {
+  flex: none;
+  margin-left: auto;
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: rgba(158, 191, 94, 0.22);
+  color: var(--gg-moss-text);
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+
+.otp-role-badge.is-household {
+  background: rgba(214, 168, 90, 0.28);
+}
+
+.otp-resend-wait {
+  font-size: 0.9rem;
+  opacity: 0.8;
+}
+
+.otp-account-heading {
+  margin: 0 0 10px;
+  font-size: 0.95rem;
+  opacity: 0.9;
+}
+
+/* Text blast (superadmin > Admin Management > Text Messages) */
+.sms-blast-step {
+  margin-bottom: 8px;
+  font-weight: 700;
+  opacity: 0.8;
+}
+
+.sms-blast-chip {
+  padding: 6px 16px;
+  border: 1px solid #d8cdbb;
+  border-radius: 999px;
+  background: #f5f0e8;
+  color: inherit;
+  font: inherit;
+  font-size: 0.9rem;
+}
+
+.sms-blast-chip.is-active {
+  border-color: #6f9b3d;
+  background: #c9e0a2;
+  font-weight: 700;
+}
+
+.sms-blast-list {
+  max-height: 320px;
+  overflow-y: auto;
+  border: 1px solid #d8cdbb;
+  border-radius: 12px;
+  background: #fffdf8;
+}
+
+.sms-blast-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 0;
+  padding: 10px 14px;
+  border-bottom: 1px solid #ece4d4;
+  cursor: pointer;
+}
+
+.sms-blast-row:last-child {
+  border-bottom: 0;
+}
+
+.sms-blast-person {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.sms-blast-bubble {
+  display: inline-block;
+  max-width: 100%;
+  padding: 12px 16px;
+  border-radius: 16px;
+  background: #ece4d4;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
 /* Worker dashboard market cards: match sample card colors only. */
 .worker-dashboard .worker-market-panel {
   border: 1px solid #d8cdbb !important;

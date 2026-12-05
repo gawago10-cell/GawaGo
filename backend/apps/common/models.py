@@ -105,6 +105,8 @@ class AdminActionLog(models.Model):
     ACTION_ADMIN_CREATED = "admin_created"
     ACTION_ADMIN_DEACTIVATED = "admin_deactivated"
     ACTION_ADMIN_REACTIVATED = "admin_reactivated"
+    ACTION_SMS_BLAST_SENT = "sms_blast_sent"
+    ACTION_SMS_BLAST_RETRIED = "sms_blast_retried"
     ACTION_CHOICES = [
         (ACTION_USER_SUSPENDED, "Suspended a user"),
         (ACTION_USER_RESTORED, "Restored a user"),
@@ -120,6 +122,8 @@ class AdminActionLog(models.Model):
         (ACTION_ADMIN_CREATED, "Created an admin account"),
         (ACTION_ADMIN_DEACTIVATED, "Deactivated an admin account"),
         (ACTION_ADMIN_REACTIVATED, "Reactivated an admin account"),
+        (ACTION_SMS_BLAST_SENT, "Sent a text blast"),
+        (ACTION_SMS_BLAST_RETRIED, "Retried a text blast's failed texts"),
     ]
 
     actor = models.ForeignKey(
@@ -155,3 +159,67 @@ class RevokedToken(models.Model):
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="revoked_tokens")
     expires_at = models.DateTimeField()
     revoked_at = models.DateTimeField(auto_now_add=True)
+
+
+class SmsBlast(models.Model):
+    """One text sent to many people at once by a superadmin (Admin Management
+    > Text Messages). The request only records it and its recipients; a
+    background task sends the texts one by one (apps/common/sms_blast.py)."""
+
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="sms_blasts"
+    )
+    # Snapshotted like AdminActionLog.actor_username, so the history still
+    # reads after the account is gone.
+    created_by_username = models.CharField(max_length=150, blank=True, default="")
+    # The text as typed, with {name} still in it.
+    message = models.TextField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+
+    def __str__(self) -> str:
+        return f"Text blast {self.pk} by {self.created_by_username}"
+
+
+class SmsBlastRecipient(models.Model):
+    """One number a blast texts, and how that text went. `sent` means the
+    SMS Gate phone accepted it, not that it reached the person."""
+
+    STATUS_QUEUED = "queued"
+    STATUS_SENDING = "sending"
+    STATUS_SENT = "sent"
+    STATUS_FAILED = "failed"
+    STATUS_CHOICES = [
+        (STATUS_QUEUED, "Queued"),
+        (STATUS_SENDING, "Sending"),
+        (STATUS_SENT, "Sent"),
+        (STATUS_FAILED, "Failed"),
+    ]
+
+    blast = models.ForeignKey(SmsBlast, on_delete=models.CASCADE, related_name="recipients")
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="sms_blast_texts"
+    )
+    # Snapshots: what the list showed when the blast was made.
+    name = models.CharField(max_length=255, blank=True, default="")
+    role = models.CharField(max_length=20, blank=True, default="")
+    phone = models.CharField(max_length=20)  # +639XXXXXXXXX
+    # The text this person gets, {name} filled in, so a retry sends the same.
+    text = models.TextField()
+    status = models.CharField(max_length=10, choices=STATUS_CHOICES, default=STATUS_QUEUED)
+    error = models.CharField(max_length=255, blank=True, default="")
+    sent_at = models.DateTimeField(null=True, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["id"]
+        constraints = [
+            # A number gets one text per blast, however many accounts share it.
+            models.UniqueConstraint(fields=["blast", "phone"], name="common_smsblast_one_text_per_number"),
+        ]
+        indexes = [models.Index(fields=["blast", "status"])]
+
+    def __str__(self) -> str:
+        return f"{self.name or self.phone}: {self.status}"

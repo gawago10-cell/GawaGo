@@ -51,7 +51,60 @@ SIGNUP_TOKEN_TTL_MINUTES = OTP_TTL_MINUTES
 # for the next one (AGENTS.md III.A).
 MAX_RESET_ATTEMPTS = 5
 MAX_SIGNUP_CODE_ATTEMPTS = 5
-OTP_RESEND_COOLDOWN_SECONDS = 60
+OTP_RESEND_COOLDOWN_SECONDS = 30
+
+# --- one email, up to two accounts ------------------------------------------
+#
+# An email may belong to one Worker and one Household account (2026-12-05).
+# Two of the same role is refused, and so is an email an admin account holds
+# (admins have no role, and must never share an address). The database backs
+# the role rule up with UserProfile's accounts_profile_one_email_per_role.
+
+ROLE_LABELS = {UserProfile.ROLE_WORKER: "Worker", UserProfile.ROLE_HOUSEHOLD: "Household"}
+EMAIL_TAKEN_MESSAGE = "An account already uses this email."
+
+
+def email_roles(email) -> tuple[set, bool]:
+    """(the roles accounts with this email already hold, whether an account
+    that holds none -- an admin -- has it)."""
+    roles = set()
+    has_other = False
+    if not str(email or "").strip():
+        return roles, has_other
+    for user in User.objects.filter(email__iexact=str(email).strip()).select_related("profile"):
+        role = getattr(getattr(user, "profile", None), "role", "")
+        if user.is_staff or role not in ROLE_LABELS:
+            has_other = True
+        else:
+            roles.add(role)
+    return roles, has_other
+
+
+def email_signup_status(email) -> dict:
+    """What signing up with this email allows: the roles still free, and the
+    sentence to show when some are taken. An admin's email, and any other
+    account that has no role, gets the plain "already used" wording, so the
+    form can't be used to tell who the admins are."""
+    roles, has_other = email_roles(email)
+    if has_other:
+        return {"taken": [], "available": [], "message": EMAIL_TAKEN_MESSAGE}
+    available = [role for role in (UserProfile.ROLE_WORKER, UserProfile.ROLE_HOUSEHOLD) if role not in roles]
+    if not roles:
+        message = ""
+    elif not available:
+        message = "This email already has a Worker and a Household account."
+    else:
+        have = ROLE_LABELS[next(iter(roles))]
+        free = ROLE_LABELS[available[0]]
+        message = f"This email already has a {have} account. You can still create 1 {free} account."
+    return {"taken": sorted(roles), "available": available, "message": message}
+
+
+def email_signup_problem(email, role) -> str:
+    """Why `role` can't be created with this email, or "" when it can."""
+    status = email_signup_status(email)
+    return "" if role in status["available"] else status["message"]
+
 
 # 3 or 7 days lifts itself automatically; omitted/None means a permanent block.
 SUSPENSION_DURATION_DAYS_CHOICES = {3, 7}

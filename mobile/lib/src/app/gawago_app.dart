@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:geolocator/geolocator.dart';
@@ -903,6 +905,35 @@ class _SignupFormPanelState extends State<_SignupFormPanel> {
   LatLng? _selectedLocation;
   bool _isSubmitting = false;
 
+  /// Which roles the email typed already has accounts for (one Worker and one
+  /// Household can share an email). Only trusted for the very email it was
+  /// fetched for; the server refuses a taken role at sign-up either way.
+  EmailRoleStatus? _emailStatus;
+  Timer? _emailCheck;
+  static final _looksLikeEmail = RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$');
+
+  String get _role => isWorker ? 'worker' : 'household';
+
+  String get _emailKey => _emailController.text.trim().toLowerCase();
+
+  EmailRoleStatus? get _currentEmailStatus {
+    final status = _emailStatus;
+    return status != null && status.email == _emailKey ? status : null;
+  }
+
+  bool get _roleBlocked => _currentEmailStatus?.blocks(_role) ?? false;
+
+  void _scheduleEmailCheck() {
+    _emailCheck?.cancel();
+    final key = _emailKey;
+    if (!_looksLikeEmail.hasMatch(key)) return;
+    _emailCheck = Timer(const Duration(milliseconds: 400), () async {
+      final status = await GawaGoApi.checkEmailRoles(key);
+      if (!mounted || status == null) return;
+      setState(() => _emailStatus = status);
+    });
+  }
+
   /// Problems found on the last submit, by [SignupField]. A field's entry is
   /// dropped as soon as it is edited, so its red box goes away while fixing.
   Map<String, String> _errors = const {};
@@ -931,6 +962,7 @@ class _SignupFormPanelState extends State<_SignupFormPanel> {
     for (final entry in _fieldControllers.entries) {
       entry.value.addListener(() => _clearError(entry.key));
     }
+    _emailController.addListener(_scheduleEmailCheck);
   }
 
   void _clearError(String key) {
@@ -949,6 +981,7 @@ class _SignupFormPanelState extends State<_SignupFormPanel> {
 
   @override
   void dispose() {
+    _emailCheck?.cancel();
     _firstNameController.dispose();
     _lastNameController.dispose();
     _usernameController.dispose();
@@ -966,7 +999,7 @@ class _SignupFormPanelState extends State<_SignupFormPanel> {
   }
 
   Future<void> _submit() async {
-    if (_isSubmitting) return;
+    if (_isSubmitting || _roleBlocked) return;
     final errors = signupFieldErrors(
       isWorker: isWorker,
       text: {
@@ -1331,12 +1364,27 @@ class _SignupFormPanelState extends State<_SignupFormPanel> {
                     ),
                   ],
                 ),
+                if (_currentEmailStatus?.message.isNotEmpty ?? false) ...[
+                  const SizedBox(height: 14),
+                  Text(
+                    _currentEmailStatus!.message,
+                    key: const Key('register-email-note'),
+                    style: TextStyle(
+                      color: _roleBlocked
+                          ? const Color(0xFFFFB4AB)
+                          : GawaGoColors.mutedText,
+                      fontSize: 12.5,
+                      height: 1.4,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 24),
                 SizedBox(
                   width: double.infinity,
                   height: 48,
                   child: TextButton(
-                    onPressed: _isSubmitting ? null : _submit,
+                    onPressed: (_isSubmitting || _roleBlocked) ? null : _submit,
                     style: TextButton.styleFrom(
                       backgroundColor: GawaGoColors.primary,
                       foregroundColor: Colors.white,
@@ -2088,6 +2136,11 @@ class _LoginPanelState extends State<_LoginPanel> {
   /// admin audit, 2026-11-22).
   String? _loginError;
 
+  /// Set when one email's Worker and Household accounts share this password:
+  /// the person picks which one to log in to, then the same login is sent
+  /// again with that role.
+  List<LoginChoice> _choices = const [];
+
   @override
   void initState() {
     super.initState();
@@ -2096,7 +2149,13 @@ class _LoginPanelState extends State<_LoginPanel> {
   }
 
   void _clearLoginError() {
-    if (_loginError != null && mounted) setState(() => _loginError = null);
+    if (!mounted) return;
+    if (_loginError != null || _choices.isNotEmpty) {
+      setState(() {
+        _loginError = null;
+        _choices = const [];
+      });
+    }
   }
 
   @override
@@ -2106,7 +2165,7 @@ class _LoginPanelState extends State<_LoginPanel> {
     super.dispose();
   }
 
-  Future<void> _login() async {
+  Future<void> _login([String role = '']) async {
     if (_isSubmitting) return;
     if (_usernameController.text.trim().isEmpty ||
         _passwordController.text.isEmpty) {
@@ -2123,6 +2182,7 @@ class _LoginPanelState extends State<_LoginPanel> {
       await GawaGoApi.login(
         username: _usernameController.text,
         password: _passwordController.text,
+        role: role,
       );
       if (!mounted) return;
       Navigator.of(context).pushAndRemoveUntil(
@@ -2144,6 +2204,16 @@ class _LoginPanelState extends State<_LoginPanel> {
           _showMessage('Account confirmed. You can log in now.');
         }
         return;
+      }
+      if (error.code == 'choose_account') {
+        final choices = LoginChoice.listFrom(error.data?['accounts']);
+        if (choices.isNotEmpty) {
+          setState(() {
+            _choices = choices;
+            _loginError = null;
+          });
+          return;
+        }
       }
       setState(() => _loginError = friendlyApiError(error));
     } catch (error) {
@@ -2275,6 +2345,57 @@ class _LoginPanelState extends State<_LoginPanel> {
               ),
             ),
           ],
+          if (_choices.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Container(
+              key: const Key('login-choose-account'),
+              width: double.infinity,
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: GawaGoColors.primary.withValues(alpha: 0.12),
+                border: Border.all(
+                  color: GawaGoColors.primary.withValues(alpha: 0.4),
+                ),
+                borderRadius: BorderRadius.circular(7),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const Text(
+                    'Two accounts use this email and password. Which one do you want to log in to?',
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 13,
+                      height: 1.4,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  for (final choice in _choices)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 6),
+                      child: OutlinedButton(
+                        key: ValueKey('login-as-${choice.role}'),
+                        onPressed: _isSubmitting
+                            ? null
+                            : () => _login(choice.role),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: Colors.white,
+                          side: const BorderSide(
+                            color: GawaGoColors.borderGreen,
+                          ),
+                          padding: const EdgeInsets.symmetric(vertical: 12),
+                        ),
+                        child: Text(
+                          'Log in as ${choice.roleLabel} (@${choice.username})',
+                          style: const TextStyle(fontWeight: FontWeight.w800),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ],
           const SizedBox(height: 16),
           SizedBox(
             width: double.infinity,
@@ -2336,12 +2457,15 @@ class ConfirmEmailScreen extends StatefulWidget {
   State<ConfirmEmailScreen> createState() => _ConfirmEmailScreenState();
 }
 
-enum _ConfirmStage { find, channel, verify }
+enum _ConfirmStage { find, account, channel, verify }
 
 class _ConfirmEmailScreenState extends State<ConfirmEmailScreen> {
   static const _codeLength = 6;
 
   final _identifier = TextEditingController();
+  // Two accounts on one email can both be waiting: pick which one to confirm.
+  List<OtpAccount> _waiting = const [];
+  String _pickedRef = '';
   late String _accountRef = widget.accountRef;
   late List<OtpOption> _options = widget.options;
   late String _channel = widget.options.isEmpty
@@ -2351,7 +2475,7 @@ class _ConfirmEmailScreenState extends State<ConfirmEmailScreen> {
       ? _ConfirmStage.find
       : _ConfirmStage.channel;
   String _sentTo = '';
-  int _expiresIn = 0;
+  DateTime? _expiresAt;
   DateTime? _resendAt;
   // Changes with every send so the code boxes start empty again.
   int _sendCount = 0;
@@ -2375,19 +2499,39 @@ class _ConfirmEmailScreenState extends State<ConfirmEmailScreen> {
       _error = null;
     });
     try {
-      final account = await GawaGoApi.findSignupAccount(_identifier.text);
+      final found = await GawaGoApi.findSignupAccount(_identifier.text);
       if (!mounted) return;
       setState(() {
-        _accountRef = account.accountRef;
-        _options = account.options;
-        _channel = account.options.isEmpty ? '' : account.options.first.channel;
-        _stage = _ConfirmStage.channel;
+        if (found.accounts.length > 1) {
+          _waiting = found.accounts;
+          _pickedRef = '';
+          _stage = _ConfirmStage.account;
+        } else {
+          _accountRef = found.accountRef;
+          _options = found.options;
+          _channel = found.options.isEmpty ? '' : found.options.first.channel;
+          _stage = _ConfirmStage.channel;
+        }
       });
     } catch (error) {
       if (mounted) setState(() => _error = friendlyApiError(error));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
+  }
+
+  void _confirmAccount() {
+    final account = _waiting.firstWhere(
+      (item) => item.accountRef == _pickedRef,
+      orElse: () => _waiting.first,
+    );
+    setState(() {
+      _error = null;
+      _accountRef = account.accountRef;
+      _options = account.options;
+      _channel = account.options.isEmpty ? '' : account.options.first.channel;
+      _stage = _ConfirmStage.channel;
+    });
   }
 
   // The picked card, "Resend code" (same channel) or "Send to ... instead".
@@ -2410,7 +2554,7 @@ class _ConfirmEmailScreenState extends State<ConfirmEmailScreen> {
       setState(() {
         _channel = sent.channel.isEmpty ? chosen : sent.channel;
         _sentTo = sent.sentTo;
-        _expiresIn = sent.expiresIn;
+        _expiresAt = _expiryFrom(sent.expiresIn);
         if (sent.options.isNotEmpty) _options = sent.options;
         _resendAt = DateTime.now().add(Duration(seconds: sent.resendIn));
         _code = '';
@@ -2479,6 +2623,40 @@ class _ConfirmEmailScreenState extends State<ConfirmEmailScreen> {
             onPressed: _busy ? null : _find,
           ),
         ];
+      case _ConfirmStage.account:
+        return [
+          const Text(
+            'Which account?',
+            style: TextStyle(
+              color: Colors.white,
+              fontSize: 15,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+          const SizedBox(height: 6),
+          const Text(
+            'Two accounts on that email are waiting for a code. Pick the one to confirm.',
+            style: TextStyle(
+              color: GawaGoColors.mutedText,
+              fontSize: 12.5,
+              height: 1.4,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          const SizedBox(height: 18),
+          OtpAccountPicker(
+            accounts: _waiting,
+            selectedRef: _pickedRef,
+            enabled: !_busy,
+            onChanged: (account) =>
+                setState(() => _pickedRef = account.accountRef),
+          ),
+          const SizedBox(height: 4),
+          _PrimaryButton(
+            label: 'Continue',
+            onPressed: (_busy || _pickedRef.isEmpty) ? null : _confirmAccount,
+          ),
+        ];
       case _ConfirmStage.channel:
         return [
           const Text(
@@ -2530,8 +2708,9 @@ class _ConfirmEmailScreenState extends State<ConfirmEmailScreen> {
             ),
           ),
           const SizedBox(height: 6),
-          Text(
-            _sentLine(_channel, _sentTo, _expiresIn),
+          OtpExpiresLine(
+            sentLine: _sentLine(_channel, _sentTo),
+            expiresAt: _expiresAt,
             style: const TextStyle(
               color: GawaGoColors.mutedText,
               fontSize: 12.5,
@@ -2625,16 +2804,18 @@ class _ConfirmEmailScreenState extends State<ConfirmEmailScreen> {
   }
 }
 
-/// "We emailed it to jo***@gmail.com. It expires in 5 minutes." -- where the
-/// backend says the code went, not a guess.
-String _sentLine(String channel, String sentTo, int expiresIn) {
+/// "We emailed it to jo***@gmail.com." -- where the backend says the code
+/// went, not a guess. The live "Expires in 5:00." follows it ([OtpExpiresLine]).
+String _sentLine(String channel, String sentTo) {
   final verb = channel == 'sms' ? 'texted' : 'emailed';
-  final where = sentTo.isEmpty
+  return sentTo.isEmpty
       ? 'We sent it the way you picked.'
       : 'We $verb it to $sentTo.';
-  final minutes = (expiresIn / 60).round();
-  return expiresIn > 0 ? '$where It expires in $minutes minutes.' : where;
 }
+
+/// When a code the backend said lasts [expiresIn] seconds stops working.
+DateTime? _expiryFrom(int expiresIn) =>
+    expiresIn > 0 ? DateTime.now().add(Duration(seconds: expiresIn)) : null;
 
 /// Password reset, matching the web's forgot-password page: say which
 /// account (email, username or mobile number), pick one account if a number
@@ -2659,17 +2840,22 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
   // The accounts a lookup found, the one picked (as the backend's signed
   // reference) and the ways it can be sent a code.
   List<OtpAccount> _accounts = const [];
+  String _heading = '';
   String _accountRef = '';
   List<OtpOption> _options = const [];
   String _channel = '';
   // Where the backend sent the code (masked), and the account's username
   // once reset.
   String _sentTo = '';
-  int _expiresIn = 0;
+  DateTime? _expiresAt;
   DateTime? _resendAt;
   // Changes with every send so the code boxes start empty again.
   int _sendCount = 0;
+  // Earned by a right code; the only thing that can set the password.
+  String _resetToken = '';
   String _username = '';
+  String _roleLabel = '';
+  String _note = '';
   _ResetStep _step = _ResetStep.identify;
   bool _busy = false;
   String? _notice;
@@ -2683,16 +2869,27 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
     super.dispose();
   }
 
+  /// "Household account", or just "account" before one is known.
+  String get _who => _roleLabel.isEmpty ? 'account' : '$_roleLabel account';
+
   void _applyAccount(OtpAccount account) {
     _accountRef = account.accountRef;
+    _roleLabel = account.label;
+    _username = account.username;
+    _resetToken = '';
     _options = account.options;
     _channel = account.options.isEmpty ? '' : account.options.first.channel;
     _code = '';
   }
 
-  // A stale reference can't be used again: back to the first step.
+  // A stale reference can't be used again: back to the first step. A reset
+  // token that ran out (10 minutes) needs a new code: back to where to send it.
   void _restartIfStale(ApiException error) {
     if (error.code == 'account_expired') _step = _ResetStep.identify;
+    if (error.code == 'reset_expired') {
+      _resetToken = '';
+      _step = _ResetStep.channel;
+    }
   }
 
   void _restart() {
@@ -2718,19 +2915,27 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
       _notice = null;
     });
     try {
-      final accounts = await GawaGoApi.lookupResetAccounts(_identifier.text);
+      final lookup = await GawaGoApi.lookupResetAccounts(_identifier.text);
       if (!mounted) return;
+      final accounts = lookup.accounts;
       setState(() {
         _accounts = accounts;
+        _heading = lookup.heading;
         if (accounts.isEmpty) {
-          _error = 'No GawaGo account uses that email, username or mobile number.';
+          // The same neutral answer whether or not an account exists.
+          _notice = lookup.detail.isNotEmpty
+              ? lookup.detail
+              : "If an account exists for that, we'll send a code. Check the spelling if nothing comes up.";
         } else if (accounts.length == 1) {
           _applyAccount(accounts.first);
           _step = _ResetStep.channel;
         } else {
-          _accountRef = '';
+          // The first card starts picked, like the web's radio list.
+          _accountRef = accounts.first.accountRef;
           _options = const [];
           _channel = '';
+          _roleLabel = '';
+          _username = '';
           _step = _ResetStep.account;
         }
       });
@@ -2741,10 +2946,20 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
     }
   }
 
-  void _chooseAccount(OtpAccount account) {
+  // The radio card only marks the pick; Continue moves on.
+  void _pickAccount(OtpAccount account) {
     setState(() {
       _error = null;
-      _applyAccount(account);
+      _accountRef = account.accountRef;
+    });
+  }
+
+  void _chooseAccount() {
+    final account = _accounts.where((item) => item.accountRef == _accountRef);
+    if (account.isEmpty) return;
+    setState(() {
+      _error = null;
+      _applyAccount(account.first);
       _step = _ResetStep.channel;
     });
   }
@@ -2771,7 +2986,7 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
       setState(() {
         _channel = sent.channel.isEmpty ? chosen : sent.channel;
         _sentTo = sent.sentTo;
-        _expiresIn = sent.expiresIn;
+        _expiresAt = _expiryFrom(sent.expiresIn);
         if (sent.options.isNotEmpty) _options = sent.options;
         _resendAt = DateTime.now().add(Duration(seconds: sent.resendIn));
         _code = '';
@@ -2805,14 +3020,16 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
       _notice = null;
     });
     try {
-      await GawaGoApi.verifyPasswordResetToken(
+      final verified = await GawaGoApi.verifyPasswordResetToken(
         accountRef: _accountRef,
         token: _code,
       );
       if (!mounted) return;
       setState(() {
+        _resetToken = verified.resetToken;
+        if (verified.username.isNotEmpty) _username = verified.username;
+        if (verified.roleLabel.isNotEmpty) _roleLabel = verified.roleLabel;
         _step = _ResetStep.reset;
-        _notice = 'Code verified.';
       });
     } on ApiException catch (error) {
       if (!mounted) return;
@@ -2842,18 +3059,19 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
       _notice = null;
     });
     try {
-      final username = await GawaGoApi.resetPassword(
-        accountRef: _accountRef,
-        token: _code,
+      final done = await GawaGoApi.resetPassword(
+        resetToken: _resetToken,
         newPassword: _newPassword.text,
       );
       if (!mounted) return;
       setState(() {
-        _username = username;
+        _username = done.username.isNotEmpty ? done.username : _username;
+        if (done.roleLabel.isNotEmpty) _roleLabel = done.roleLabel;
+        _note = done.note;
+        _resetToken = '';
         _newPassword.clear();
         _confirmPassword.clear();
         _step = _ResetStep.done;
-        _notice = 'Password reset successful.';
       });
     } on ApiException catch (error) {
       if (!mounted) return;
@@ -2960,7 +3178,7 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
       case _ResetStep.account:
         return [
           const Text(
-            'Choose your account',
+            'Which account?',
             style: TextStyle(
               color: Colors.white,
               fontSize: 15,
@@ -2968,9 +3186,11 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
             ),
           ),
           const SizedBox(height: 6),
-          const Text(
-            'More than one account uses that number. Pick the one you want to reset.',
-            style: TextStyle(
+          Text(
+            _heading.isNotEmpty
+                ? _heading
+                : 'More than one account matches. Pick the one you want to reset.',
+            style: const TextStyle(
               color: GawaGoColors.mutedText,
               fontSize: 12.5,
               height: 1.4,
@@ -2978,7 +3198,17 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
             ),
           ),
           const SizedBox(height: 18),
-          OtpAccountPicker(accounts: _accounts, onPicked: _chooseAccount),
+          OtpAccountPicker(
+            accounts: _accounts,
+            selectedRef: _accountRef,
+            enabled: !_busy,
+            onChanged: _pickAccount,
+          ),
+          const SizedBox(height: 4),
+          _PrimaryButton(
+            label: 'Continue',
+            onPressed: (_busy || _accountRef.isEmpty) ? null : _chooseAccount,
+          ),
           Center(
             child: TextButton(
               onPressed: _restart,
@@ -2989,7 +3219,7 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
       case _ResetStep.channel:
         return [
           const Text(
-            'Where should we send your code?',
+            'Send the code to',
             style: TextStyle(
               color: Colors.white,
               fontSize: 15,
@@ -2997,9 +3227,9 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
             ),
           ),
           const SizedBox(height: 6),
-          const Text(
-            'Pick one. We only use the email and number on this account.',
-            style: TextStyle(
+          Text(
+            'Resetting the $_who. Only this account gets a code.',
+            style: const TextStyle(
               color: GawaGoColors.mutedText,
               fontSize: 12.5,
               fontWeight: FontWeight.w600,
@@ -3044,9 +3274,9 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
             ),
           ),
           const SizedBox(height: 6),
-          Text(
-            _sentLine(_channel, _sentTo, _expiresIn),
-            textAlign: TextAlign.center,
+          OtpExpiresLine(
+            sentLine: _sentLine(_channel, _sentTo),
+            expiresAt: _expiresAt,
             style: const TextStyle(
               color: GawaGoColors.mutedText,
               fontSize: 12.5,
@@ -3080,6 +3310,25 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
         ];
       case _ResetStep.reset:
         return [
+          const Text(
+            'Set a new password',
+            style: TextStyle(
+              color: Colors.white,
+              fontSize: 15,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            'For your $_who${_username.isEmpty ? '' : ' (@$_username)'}. Choose a password with at least 8 characters.',
+            style: const TextStyle(
+              color: GawaGoColors.mutedText,
+              fontSize: 12.5,
+              height: 1.4,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          const SizedBox(height: 18),
           const _FormLabel('New Password'),
           const SizedBox(height: 8),
           _TextInput(
@@ -3097,16 +3346,28 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
           ),
           const SizedBox(height: 20),
           _PrimaryButton(
-            label: _busy ? 'Resetting...' : 'Reset Password',
+            label: _busy ? 'Changing...' : 'Change password',
             onPressed: _busy ? null : _submitNewPassword,
           ),
         ];
       case _ResetStep.done:
         return [
+          const Text(
+            'Password changed',
+            style: TextStyle(
+              color: Colors.white,
+              fontSize: 15,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+          const SizedBox(height: 6),
           Text(
-            _username.isNotEmpty
-                ? 'Sign in as $_username with your new password.'
-                : 'You can now sign in with your new password.',
+            [
+              _username.isNotEmpty
+                  ? 'You can now log in to your $_who (@$_username) with your new password.'
+                  : 'You can now log in with your new password.',
+              if (_note.isNotEmpty) _note,
+            ].join(' '),
             style: const TextStyle(
               color: GawaGoColors.mutedText,
               fontSize: 13,
@@ -3117,7 +3378,7 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
           const SizedBox(height: 20),
           // Hands the username back so the login form comes up filled in.
           _PrimaryButton(
-            label: 'Sign In',
+            label: 'Back to login',
             onPressed: () => Navigator.of(context).pop(_username),
           ),
         ];

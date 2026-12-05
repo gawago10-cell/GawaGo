@@ -519,6 +519,9 @@ class AdminAccountCreateSerializer(serializers.Serializer):
 class LoginSerializer(serializers.Serializer):
     username = serializers.CharField()
     password = serializers.CharField()
+    # Only used when the name is an email shared by a Worker and a Household
+    # account and the person has said which one they mean.
+    role = serializers.ChoiceField(choices=UserProfile.ROLE_CHOICES, required=False, allow_blank=True)
 
 
 class ProfileUpdateSerializer(serializers.Serializer):
@@ -555,10 +558,18 @@ class ProfileUpdateSerializer(serializers.Serializer):
         return sanitize_text(value)
 
     def validate_email(self, value):
-        # Login and password reset both look accounts up by email, so two
-        # accounts sharing one would make either pick an arbitrary account.
+        # Moving an account onto an address another account already uses is
+        # refused, whatever that account's role. A Worker/Household pair can
+        # only be made at sign-up, where the new account has to prove it owns
+        # the address by email; letting an existing account change onto
+        # someone else's email would skip that proof.
         email = value.strip().lower()
         profile = self.context.get("profile")
+        user = getattr(profile, "user", None)
+        if user is not None and email == (user.email or "").strip().lower():
+            # Not a change: a form that sends the unchanged email back must
+            # still save, even if the address was blocked after sign-up.
+            return email
         others = User.objects.filter(email__iexact=email)
         if profile is not None:
             others = others.exclude(pk=profile.user_id)
@@ -566,7 +577,7 @@ class ProfileUpdateSerializer(serializers.Serializer):
             raise serializers.ValidationError("Email already exists.")
         # A permanently blocked account's email can't move to another
         # account either (AGENTS.md II.D).
-        if banned_match(BannedCredential.KIND_EMAIL, email, exclude_user=getattr(profile, "user", None)):
+        if banned_match(BannedCredential.KIND_EMAIL, email, exclude_user=user):
             raise serializers.ValidationError(EMAIL_BLOCKED_MESSAGE)
         return email
 
@@ -615,7 +626,11 @@ class VerifyResetTokenSerializer(serializers.Serializer):
     token = serializers.CharField(min_length=6, max_length=12)
 
 
-class ResetPasswordSerializer(VerifyResetTokenSerializer):
+class ResetPasswordSerializer(serializers.Serializer):
+    """The reset token a verified code earned, and the new password. Without
+    a verified code there is no token, so there is nothing to reset with."""
+
+    reset_token = serializers.CharField(max_length=500)
     new_password = serializers.CharField(min_length=8)
 
 

@@ -23,6 +23,7 @@ urlpatterns = [
     path("", home, name="home"),
     path("health/", health, name="health"),
     path("admin/", admin.site.urls),
+    path("api/admin/sms/", include("apps.common.sms_blast_urls")),
     path("api/accounts/", include("apps.accounts.urls")),
     path("api/jobs/", include("apps.jobs.urls")),
     path("api/matching/", include("apps.matching.urls")),

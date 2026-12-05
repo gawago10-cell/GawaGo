@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import OtpAccountPicker from "./OtpAccountPicker";
 import OtpChannelPicker from "./OtpChannelPicker";
 import OtpCodeInput from "./OtpCodeInput";
 import OtpResendControls from "./OtpResendControls";
@@ -24,6 +25,10 @@ export default function ConfirmEmailView({ accountRef: initialRef = "", options:
   const [options, setOptions] = useState(initialOptions || []);
   const [channel, setChannel] = useState((initialOptions || [])[0]?.channel || "");
   const [identifier, setIdentifier] = useState("");
+  // A Worker and a Household account signed up on one email and both wait:
+  // the person says which to confirm first.
+  const [accounts, setAccounts] = useState([]);
+  const [pickedRef, setPickedRef] = useState("");
   const [stage, setStage] = useState(initialRef ? "channel" : "find");
   const [sentTo, setSentTo] = useState("");
   const [expiresIn, setExpiresIn] = useState(0);
@@ -46,6 +51,12 @@ export default function ConfirmEmailView({ accountRef: initialRef = "", options:
     setError("");
     try {
       const data = await findSignupAccount(identifier.trim());
+      if (!data.account_ref && data.accounts?.length) {
+        setAccounts(data.accounts);
+        setPickedRef(data.accounts[0].account_ref);
+        setStage("account");
+        return;
+      }
       setAccountRef(data.account_ref);
       setOptions(data.options || []);
       setChannel(data.options?.[0]?.channel || "");
@@ -55,6 +66,20 @@ export default function ConfirmEmailView({ accountRef: initialRef = "", options:
     } finally {
       setLoading(false);
     }
+  }
+
+  function handleChooseAccount(event) {
+    event.preventDefault();
+    const chosen = accounts.find((account) => account.account_ref === pickedRef);
+    if (!chosen) {
+      setError("Pick the account you want to confirm.");
+      return;
+    }
+    setError("");
+    setAccountRef(chosen.account_ref);
+    setOptions(chosen.options || []);
+    setChannel(chosen.options?.[0]?.channel || "");
+    setStage("channel");
   }
 
   // The picked card, "Resend code" (same channel) or "Send to ... instead".
@@ -166,6 +191,28 @@ export default function ConfirmEmailView({ accountRef: initialRef = "", options:
                       disabled={loading || !identifier.trim()}
                     >
                       {loading ? "Looking..." : "Continue"}
+                    </button>
+                  </form>
+                )}
+
+                {stage === "account" && (
+                  <form onSubmit={handleChooseAccount}>
+                    <div className="home-login-form-head">
+                      <div>
+                        <h2>Which account?</h2>
+                        <p>More than one account is waiting for a code. Pick the one to confirm first.</p>
+                      </div>
+                    </div>
+                    {error && (
+                      <div className="home-login-error" role="alert">
+                        {error}
+                      </div>
+                    )}
+                    <div className="mb-3">
+                      <OtpAccountPicker accounts={accounts} value={pickedRef} onChange={setPickedRef} name="signup-account" />
+                    </div>
+                    <button className="btn btn-primary w-100 home-login-submit" type="submit" disabled={!pickedRef}>
+                      Continue
                     </button>
                   </form>
                 )}

@@ -13,13 +13,18 @@ function baseForm(overrides = {}) {
     newPassword: "",
     confirmPassword: "",
     accounts: [],
+    heading: "",
+    pickedRef: "",
     accountRef: "ref-1",
     options: [EMAIL_OPTION, SMS_OPTION],
     channel: "email",
     sentTo: "",
     resendAt: 0,
-    expiresIn: 0,
+    expiresAt: 0,
     username: "",
+    roleLabel: "",
+    resetToken: "",
+    note: "",
     ...overrides,
   };
 }
@@ -34,6 +39,7 @@ function renderView(step, { form, ...overrides } = {}) {
     onChange: vi.fn(),
     onEmailSubmit: vi.fn((event) => event.preventDefault()),
     onChooseAccount: vi.fn(),
+    onPickAccount: vi.fn(),
     onSelectChannel: vi.fn(),
     onSendCode: vi.fn(),
     onVerifyToken: vi.fn(),
@@ -67,24 +73,44 @@ describe("ForgotPasswordView", () => {
     expect(props.onSendCode).not.toHaveBeenCalled();
   });
 
-  it("lists the accounts that share a number with their role and masked email", () => {
+  it("asks 'Which account?' with each account's name, @username and role badge", () => {
     const accounts = [
-      { account_ref: "a", label: "Household", masked_email: "fe***@gmail.com", options: [EMAIL_OPTION] },
-      { account_ref: "b", label: "Worker", masked_email: "wa***@gmail.com", options: [EMAIL_OPTION] },
+      { account_ref: "a", label: "Worker", role: "worker", display_name: "Jojo Reyes", username: "jojo_worker", masked_email: "jo***@gmail.com", options: [EMAIL_OPTION] },
+      { account_ref: "b", label: "Household", role: "household", display_name: "Jojo Reyes", username: "jojo_home", masked_email: "jo***@gmail.com", options: [EMAIL_OPTION] },
     ];
-    const props = renderView("account", { form: { accounts } });
-    expect(screen.getByText("Choose your account")).toBeTruthy();
+    const props = renderView("account", {
+      form: { accounts, pickedRef: "a", heading: "2 accounts use jo***@gmail.com. Pick the one you want to reset." },
+    });
+    expect(screen.getByText("Which account?")).toBeTruthy();
+    expect(screen.getByText("2 accounts use jo***@gmail.com. Pick the one you want to reset.")).toBeTruthy();
+    expect(screen.getByText("@jojo_worker")).toBeTruthy();
+    expect(screen.getByText("@jojo_home")).toBeTruthy();
+    expect(screen.getByText("Worker")).toBeTruthy();
     expect(screen.getByText("Household")).toBeTruthy();
-    expect(screen.getByText("wa***@gmail.com")).toBeTruthy();
+    const radios = screen.getAllByRole("radio");
+    expect(radios[0].checked).toBe(true);
+    expect(radios[1].checked).toBe(false);
 
-    fireEvent.click(screen.getByText("Worker"));
-    expect(props.onChooseAccount).toHaveBeenCalledWith(accounts[1]);
-    // Picking an account is not asking for a code.
+    // Picking only selects; nothing moves on and nothing is sent until Continue.
+    fireEvent.click(radios[1]);
+    expect(props.onPickAccount).toHaveBeenCalledWith("b");
+    expect(props.onChooseAccount).not.toHaveBeenCalled();
+    expect(props.onSendCode).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    expect(props.onChooseAccount).toHaveBeenCalled();
     expect(props.onSendCode).not.toHaveBeenCalled();
   });
 
+  it("shows the neutral notice when nothing matched, never an account list", () => {
+    renderView("email", { notice: "If an account exists for that, we'll send a code." });
+    expect(screen.getByRole("status").textContent).toMatch(/If an account exists/);
+    expect(screen.queryAllByRole("radio")).toHaveLength(0);
+  });
+
   it("offers email and text message as radio cards showing only masked values", () => {
-    const props = renderView("channel");
+    const props = renderView("channel", { form: { roleLabel: "Worker" } });
+    expect(screen.getByText("Send the code to")).toBeTruthy();
+    expect(screen.getByText("Resetting the Worker account. Only this account gets a code.")).toBeTruthy();
     const radios = screen.getAllByRole("radio");
     expect(radios).toHaveLength(2);
     expect(screen.getByText("fe***@gmail.com")).toBeTruthy();
@@ -114,10 +140,10 @@ describe("ForgotPasswordView", () => {
     expect(screen.getAllByRole("textbox")).toHaveLength(6);
   });
 
-  it("says where the backend sent the code, and offers to resend or switch", () => {
-    const props = renderView("verify", { form: { sentTo: "fe***@gmail.com", expiresIn: 300 } });
+  it("says where the backend sent the code, counts down its 5:00, and offers to resend or switch", () => {
+    const props = renderView("verify", { form: { sentTo: "fe***@gmail.com", expiresAt: Date.now() + 300000 } });
     expect(screen.getByText(/We emailed it to fe\*\*\*@gmail.com\./)).toBeTruthy();
-    expect(screen.getByText(/It expires in 5 minutes\./)).toBeTruthy();
+    expect(screen.getByText(/Expires in 5:00\./)).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "Resend code" }));
     expect(props.onSendCode).toHaveBeenLastCalledWith("email");
@@ -125,25 +151,37 @@ describe("ForgotPasswordView", () => {
     expect(props.onSendCode).toHaveBeenLastCalledWith("sms");
   });
 
-  it("offers 'Send to email instead' after a text, and holds both buttons through the wait", () => {
-    renderView("verify", { form: { channel: "sms", sentTo: "0999****1", resendAt: Date.now() + 30000 } });
+  it("says when the code has expired", () => {
+    renderView("verify", { form: { sentTo: "fe***@gmail.com", expiresAt: Date.now() - 1000 } });
+    expect(screen.getByText(/This code has expired/)).toBeTruthy();
+  });
+
+  it("offers 'Send to email instead' after a text, and holds both through the 0:30 wait", () => {
+    renderView("verify", { form: { channel: "sms", sentTo: "0999****1", resendAt: Date.now() + 30000, expiresAt: Date.now() + 300000 } });
     expect(screen.getByText(/We texted it to 0999\*\*\*\*1\./)).toBeTruthy();
-    const resend = screen.getByRole("button", { name: /Resend code in \d+s/ });
-    expect(resend.disabled).toBe(true);
+    expect(screen.getByText("Didn't get a code? Resend in 0:30")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Resend code" })).toBeNull();
     expect(screen.getByRole("button", { name: "Send to email instead" }).disabled).toBe(true);
   });
 
-  it("shows new-password fields on the reset step", () => {
-    renderView("reset");
-    expect(screen.getByLabelText("New Password")).toBeTruthy();
-    expect(screen.getByLabelText("Confirm Password")).toBeTruthy();
+  it("names the account on the new-password step", () => {
+    renderView("reset", { form: { roleLabel: "Worker", username: "jojo_worker" } });
+    expect(screen.getByLabelText("New password")).toBeTruthy();
+    expect(screen.getByLabelText("Confirm password")).toBeTruthy();
+    expect(screen.getByText(/For your Worker account \(@jojo_worker\)/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Change password" })).toBeTruthy();
   });
 
-  it("names the account after a reset and signs in to it", () => {
+  it("confirms the change, says the other account was left alone, and goes back to login", () => {
     const onOpenLogin = vi.fn();
-    renderView("done", { form: { username: "margarette" }, onOpenLogin });
-    expect(screen.getByText("margarette")).toBeTruthy();
-    screen.getByRole("button", { name: "Sign In" }).click();
-    expect(onOpenLogin).toHaveBeenCalledWith("margarette");
+    renderView("done", {
+      form: { username: "jojo_worker", roleLabel: "Worker", note: "Your Household account was not changed." },
+      onOpenLogin,
+    });
+    expect(screen.getByText("Password changed")).toBeTruthy();
+    expect(screen.getByText(/You can now log in to your Worker account/)).toBeTruthy();
+    expect(screen.getByText(/Your Household account was not changed\./)).toBeTruthy();
+    screen.getByRole("button", { name: "Back to login" }).click();
+    expect(onOpenLogin).toHaveBeenCalledWith("jojo_worker");
   });
 });

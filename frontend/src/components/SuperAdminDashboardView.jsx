@@ -21,6 +21,7 @@ import ReportsView from "./ReportsView";
 import AdminComplaintsQueue from "./AdminComplaintsQueue";
 import AdminCredentialsQueue from "./AdminCredentialsQueue";
 import AdminSmsGatewayCard from "./AdminSmsGatewayCard";
+import AdminSmsBlastCard from "./AdminSmsBlastCard";
 import UserManagementView from "./UserManagementView";
 import VerificationRoleTabs, { filterVerificationRequestsByRole } from "./VerificationRoleTabs";
 import {
@@ -1418,6 +1419,7 @@ export default function SuperAdminDashboardView({
                 </div>
               )}
               {superAdminSection === "adminmgmt" && <AdminSmsGatewayCard />}
+              {superAdminSection === "adminmgmt" && <AdminSmsBlastCard />}
               {superAdminSection === "adminmgmt" && passwordDialogOpen && (
                 <div
                   className="gg-modal-backdrop app-dialog-backdrop"

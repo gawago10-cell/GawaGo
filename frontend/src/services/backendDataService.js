@@ -371,6 +371,23 @@ async function postOtpRequest(path, body, fallbackMessage) {
   return data;
 }
 
+/**
+ * Sign-up form: which roles this email already has accounts for and which are
+ * still free. Never throws; on any failure the form simply carries on and the
+ * server still refuses a role the email already has.
+ */
+export async function checkEmailRoles(email) {
+  try {
+    const response = await apiRequest("accounts/check-email/", { method: "POST", auth: false, body: { email } });
+    if (!response.ok) {
+      return null;
+    }
+    return await readResponseData(response);
+  } catch {
+    return null;
+  }
+}
+
 /** Sign-up code (REQUIRE_SIGNUP_EMAIL_CODE): find the waiting account again. */
 export function findSignupAccount(identifier) {
   return postOtpRequest("accounts/signup-code-options/", { identifier }, "No account is waiting for a code.");
@@ -835,10 +852,11 @@ export function verifyPasswordResetToken(accountRef, token) {
   return postOtpRequest("accounts/verify-reset-token/", { account_ref: accountRef, token }, "Invalid reset code.");
 }
 
-export function resetPassword({ accountRef, token, newPassword }) {
+/** Sets the new password with the reset token a verified code earned. */
+export function resetPassword({ resetToken, newPassword }) {
   return postOtpRequest(
     "accounts/reset-password/",
-    { account_ref: accountRef, token, new_password: newPassword },
+    { reset_token: resetToken, new_password: newPassword },
     "Unable to reset password.",
   );
 }
@@ -928,4 +946,66 @@ export async function sendSmsGatewayTest(phone) {
     throw new Error(data?.detail || "The test text didn't go out.");
   }
   return data;
+}
+
+// --- Text blast (superadmin: Admin Management > Text Messages) -----------------
+// Recipients are re-checked on the server when a blast is made; the list here
+// is only for choosing from. Sent = the SMS Gate phone accepted the text.
+
+async function blastRequest(path, options, fallbackMessage) {
+  const response = await apiRequest(path, { auth: true, ...options });
+  const data = await readResponseData(response);
+  if (!response.ok) {
+    const error = new Error(getApiErrorMessage(data, fallbackMessage));
+    error.status = response.status;
+    throw error;
+  }
+  return data;
+}
+
+export function fetchSmsBlastLimits() {
+  return blastRequest("admin/sms/limits/", {}, "Unable to load the text blast limits.");
+}
+
+/** Everyone who can be texted that matches the filters, every page. */
+export async function fetchSmsBlastRecipients({ role = "", verified = "", query = "" } = {}) {
+  const params = new URLSearchParams();
+  if (role) params.set("role", role);
+  if (verified) params.set("verified", verified);
+  if (query.trim()) params.set("q", query.trim());
+  const suffix = params.toString();
+  const records = await fetchAllRecords(`admin/sms/recipients/${suffix ? `?${suffix}` : ""}`, {
+    auth: true,
+    suppressUnauthorized: true,
+  });
+  if (!records) {
+    throw new Error("Unable to load the people who can be texted.");
+  }
+  return records;
+}
+
+export function createSmsBlast({ message, recipientIds }) {
+  return blastRequest(
+    "admin/sms/blast/",
+    { method: "POST", body: { message, recipient_ids: recipientIds } },
+    "The text blast couldn't be started.",
+  );
+}
+
+/** One page of the blast history (newest first): {results, next, count}. */
+export function fetchSmsBlasts(page = 1) {
+  return blastRequest(`admin/sms/blasts/?page=${page}`, {}, "Unable to load the blast history.");
+}
+
+export function fetchSmsBlast(id) {
+  return blastRequest(`admin/sms/blasts/${id}/`, {}, "Unable to load that blast.");
+}
+
+/** One page of who a blast texted and how each went. */
+export function fetchSmsBlastRecipientPage(id, page = 1) {
+  return blastRequest(`admin/sms/blasts/${id}/recipients/?page=${page}`, {}, "Unable to load that blast's recipients.");
+}
+
+export function retrySmsBlast(id) {
+  return blastRequest(`admin/sms/blasts/${id}/retry/`, { method: "POST" }, "Unable to retry the failed texts.");
 }

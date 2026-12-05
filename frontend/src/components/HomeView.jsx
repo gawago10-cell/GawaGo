@@ -285,6 +285,24 @@ export default function HomeView({
                         {loginError}
                       </div>
                     )}
+                    {loginForm.accountChoices?.length > 0 && (
+                      <div className="otp-channel-picker mb-3" role="group" aria-label="Which account?">
+                        {loginForm.accountChoices.map((account) => (
+                          <button
+                            key={account.username}
+                            type="button"
+                            className="otp-channel-card"
+                            onClick={() => onLoginSubmit(null, account.role)}
+                          >
+                            <span className="otp-channel-text">
+                              <span className="otp-channel-label">{account.role_label} account</span>
+                              <span className="otp-channel-masked">@{account.username}</span>
+                            </span>
+                            <span className={`otp-role-badge is-${account.role || "other"}`}>{account.role_label}</span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
                     <div className="mb-3">
                       <label className="form-label fw-semibold" htmlFor="home-login-username">
                         Email or Username

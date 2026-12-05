@@ -289,8 +289,13 @@ class PasswordResetFlowTests(TestCase):
         verify_response = self.post("verify-reset-token", {"account_ref": ref, "token": "123456"})
         self.assertEqual(verify_response.status_code, 200)
 
+        # The reset screen opens only on the token a right code earns, and
+        # the code on its own sets nothing.
+        self.assertEqual(self.post("reset-password", {"account_ref": ref, "token": "123456", "new_password": "new-pass123"}).status_code, 400)
+        self.assertEqual(self.post("reset-password", {"reset_token": "made-up", "new_password": "new-pass123"}).status_code, 400)
+        self.assertEqual(verify_response.json()["username"], self.user.username)
         reset_response = self.post(
-            "reset-password", {"account_ref": ref, "token": "123456", "new_password": "new-pass123"}
+            "reset-password", {"reset_token": verify_response.json()["reset_token"], "new_password": "new-pass123"}
         )
         self.assertEqual(reset_response.status_code, 200)
         self.user.refresh_from_db()
@@ -337,9 +342,14 @@ class PasswordResetFlowTests(TestCase):
         self.assertIn("Wait 15 minutes", locked.json()["detail"])
 
         _request, token = create_password_reset_request(self.user)
+        ref = make_account_ref(self.user, "reset")
+        verified = self.client.post(
+            reverse("verify-reset-token"), {"account_ref": ref, "token": token}, content_type="application/json"
+        )
+        self.assertEqual(verified.status_code, 200, verified.json())
         done = self.client.post(
             reverse("reset-password"),
-            {"account_ref": make_account_ref(self.user, "reset"), "token": token, "new_password": "Fresh#Pass2026"},
+            {"reset_token": verified.json()["reset_token"], "new_password": "Fresh#Pass2026"},
             content_type="application/json",
         )
         self.assertEqual(done.status_code, 200, done.json())
@@ -1229,15 +1239,18 @@ class AccountSecurityRegressionTests(TestCase):
 
         self.assertEqual(response.status_code, 400)
 
-    def test_forgot_password_says_when_no_account_uses_the_email(self):
-        # The old same-reply-either-way sent people to the code step for an
-        # address with no account, to wait for an email that never came.
+    def test_forgot_password_gives_the_same_answer_when_no_account_uses_the_email(self):
+        # No match is a plain 200 notice, not an error (2026-12-05), and the
+        # lookup never creates a code. A match lists its accounts, so this is
+        # wording, not secrecy.
         unknown = self.client.post(reverse("forgot-password-lookup"), {"identifier": "nobody@gmail.com"}, format="json")
         cache.clear()
         known = self.client.post(reverse("forgot-password-lookup"), {"identifier": "qa-worker@gmail.com"}, format="json")
 
-        self.assertEqual(unknown.status_code, 404)
-        self.assertIn("No GawaGo account uses that email, username or mobile number", unknown.data["detail"])
+        self.assertEqual(unknown.status_code, 200)
+        self.assertEqual(unknown.data["accounts"], [])
+        self.assertIn("If an account exists", unknown.data["detail"])
+        self.assertNotIn("code", unknown.data)
         self.assertFalse(PasswordResetRequest.objects.exists())
         self.assertEqual(known.status_code, 200)
         self.assertEqual(len(known.data["accounts"]), 1)

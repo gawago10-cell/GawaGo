@@ -170,14 +170,18 @@ class SharedPhoneResetTests(OtpTestCase):
         self.assertEqual(fake.sent, [])
         self.assertFalse(PasswordResetRequest.objects.filter(user=self.worker).exists())
 
-    def test_two_accounts_cannot_share_an_email(self):
-        # The case "same email, different accounts" can't exist any more: a
-        # unique index on LOWER(email) refuses it, so a reset by email can
-        # only ever name one account.
+    def test_the_database_allows_one_account_per_email_per_role(self):
+        # A Worker and a Household may share an email; two of one role may
+        # not (the constraint behind the sign-up check, 2026-12-05).
         from django.db import IntegrityError, transaction
 
+        sibling = User.objects.create_user(username="felix-worker", email="FELIX@example.com", password="x-Pass#2026")
+        UserProfile.objects.create(user=sibling, role=UserProfile.ROLE_WORKER)
+        self.assertEqual(UserProfile.objects.get(user=sibling).email_key, "felix@example.com")
+
+        twin = User.objects.create_user(username="felix-two", email="felix@EXAMPLE.com", password="x-Pass#2026")
         with self.assertRaises(IntegrityError), transaction.atomic():
-            User.objects.create_user(username="felix-two", email="FELIX@example.com", password="x-Pass#2026")
+            UserProfile.objects.create(user=twin, role=UserProfile.ROLE_HOUSEHOLD)
 
     def test_a_code_only_resets_the_account_it_was_issued_for(self):
         household_ref = self.ref(PHONE, 0)
@@ -186,22 +190,26 @@ class SharedPhoneResetTests(OtpTestCase):
         code = self.emailed_code(mail.outbox[-1])
 
         # The household's code is no good with the worker's reference.
-        for name in ("verify-reset-token", "reset-password"):
-            payload = {"account_ref": worker_ref, "token": code, "new_password": "Brand#New2026"}
-            self.assertEqual(self.post(name, payload).status_code, 400, name)
+        wrong = self.post("verify-reset-token", {"account_ref": worker_ref, "token": code})
+        self.assertEqual(wrong.status_code, 400)
+        self.assertNotIn("reset_token", wrong.data)
         self.worker.refresh_from_db()
         self.assertTrue(self.worker.check_password("pass-12345"))
 
-        done = self.post("reset-password", {"account_ref": household_ref, "token": code, "new_password": "Brand#New2026"})
+        verified = self.post("verify-reset-token", {"account_ref": household_ref, "token": code})
+        self.assertEqual(verified.status_code, 200, verified.content)
+        token = verified.data["reset_token"]
+        done = self.post("reset-password", {"reset_token": token, "new_password": "Brand#New2026"})
         self.assertEqual(done.status_code, 200, done.content)
         self.assertEqual(done.data["username"], "felix")
         self.household.refresh_from_db()
         self.worker.refresh_from_db()
         self.assertTrue(self.household.check_password("Brand#New2026"))
         self.assertTrue(self.worker.check_password("pass-12345"))
-        # The code is spent.
-        again = self.post("reset-password", {"account_ref": household_ref, "token": code, "new_password": "Other#New2026"})
+        # The code and the token are spent.
+        again = self.post("reset-password", {"reset_token": token, "new_password": "Other#New2026"})
         self.assertEqual(again.status_code, 400)
+        self.assertEqual(self.post("verify-reset-token", {"account_ref": household_ref, "token": code}).status_code, 400)
 
     def test_a_code_made_for_one_channel_is_recorded_with_it(self):
         ref = self.ref(PHONE, 0)
@@ -336,11 +344,12 @@ class CodeRulesTests(OtpTestCase):
         self.assertEqual(refused.status_code, 400)
         self.assertEqual(mail.outbox, [])
 
-    def test_unknown_accounts_are_told_so_and_nothing_is_made(self):
-        response = self.lookup("nobody-at-all")
-        self.assertEqual(response.status_code, 404)
-        self.assertEqual(response.data["code"], "no_account")
-        self.assertEqual(self.lookup("09180000000").status_code, 404)
+    def test_unknown_accounts_get_a_neutral_answer_and_nothing_is_made(self):
+        for unknown in ("nobody-at-all", "09180000000"):
+            response = self.lookup(unknown)
+            self.assertEqual(response.status_code, 200, unknown)
+            self.assertEqual(response.data["accounts"], [], unknown)
+            self.assertIn("If an account exists", response.data["detail"])
         self.assertFalse(PasswordResetRequest.objects.exists())
 
 

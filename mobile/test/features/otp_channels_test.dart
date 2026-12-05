@@ -34,6 +34,9 @@ void main() {
   ) => {
     'account_ref': ref,
     'label': label,
+    'role': label.toLowerCase(),
+    'display_name': '$label Person',
+    'username': '${label.toLowerCase()}1',
     'title': '$label - $maskedEmail',
     'masked_email': maskedEmail,
     'masked_phone': '0999****1',
@@ -45,6 +48,8 @@ void main() {
     required List<Map<String, dynamic>> accounts,
     Map<String, dynamic>? sendError,
     int sendErrorStatus = 400,
+    String lookupHeading = '',
+    Map<String, dynamic>? signupLookup,
   }) {
     final requests = <http.Request>[];
     GawaGoApi.setClient(
@@ -55,7 +60,43 @@ void main() {
             ? <String, dynamic>{}
             : jsonDecode(request.body) as Map<String, dynamic>;
         if (path.endsWith('/forgot-password/lookup/')) {
-          return http.Response(jsonEncode({'accounts': accounts}), 200);
+          return http.Response(
+            jsonEncode({
+              'accounts': accounts,
+              'heading': lookupHeading,
+              if (accounts.isEmpty)
+                'detail':
+                    "If an account exists for that, we'll send a code. Check the spelling if nothing comes up.",
+            }),
+            200,
+          );
+        }
+        if (path.endsWith('/signup-code-options/') && signupLookup != null) {
+          return http.Response(jsonEncode(signupLookup), 200);
+        }
+        if (path.endsWith('/verify-reset-token/')) {
+          return http.Response(
+            jsonEncode({
+              'detail': 'ok',
+              'reset_token': 'tok-1',
+              'username': 'household1',
+              'role': 'household',
+              'role_label': 'Household',
+            }),
+            200,
+          );
+        }
+        if (path.endsWith('/reset-password/')) {
+          return http.Response(
+            jsonEncode({
+              'detail': 'done',
+              'username': 'household1',
+              'role': 'household',
+              'role_label': 'Household',
+              'note': 'Your Worker account was not changed.',
+            }),
+            200,
+          );
         }
         if (path.endsWith('/forgot-password/') ||
             path.endsWith('/send-signup-code/')) {
@@ -68,7 +109,7 @@ void main() {
               'detail': 'sent',
               'channel': channel,
               'sent_to': channel == 'sms' ? '0999****1' : 'fe***@gmail.com',
-              'resend_in': 60,
+              'resend_in': 30,
               'expires_in': 300,
               'options': [email, sms],
             }),
@@ -110,7 +151,7 @@ void main() {
     );
     await lookUp(tester, 'felix');
 
-    expect(find.text('Where should we send your code?'), findsOneWidget);
+    expect(find.text('Send the code to'), findsOneWidget);
     expect(find.text('Email'), findsOneWidget);
     expect(find.text('fe***@gmail.com'), findsOneWidget);
     expect(find.text('Text message'), findsOneWidget);
@@ -134,13 +175,13 @@ void main() {
     expect(sent, hasLength(1));
     final body = jsonDecode(sent.single.body) as Map<String, dynamic>;
     expect(body, {'account_ref': 'ref-h', 'channel': 'sms'});
-    expect(find.text('We texted it to 0999****1. It expires in 5 minutes.'), findsOneWidget);
-    // The other way is offered, and both buttons wait out the cooldown.
-    expect(find.text('Send to email instead'), findsOneWidget);
-    final resend = tester.widget<TextButton>(
-      find.widgetWithText(TextButton, 'Resend code in 60s'),
+    expect(
+      find.text('We texted it to 0999****1. Expires in 5:00.'),
+      findsOneWidget,
     );
-    expect(resend.onPressed, isNull);
+    // The other way is offered, and both wait out the 30-second cooldown.
+    expect(find.text("Didn't get a code? Resend in 0:30"), findsOneWidget);
+    expect(find.text('Send to email instead'), findsOneWidget);
     final switchButton = tester.widget<TextButton>(
       find.widgetWithText(TextButton, 'Send to email instead'),
     );
@@ -155,40 +196,77 @@ void main() {
         account('ref-h', 'Household', 'fe***@gmail.com', [email, sms]),
         account('ref-w', 'Worker', 'wa***@gmail.com', [email]),
       ],
+      lookupHeading: '2 accounts use 0999****1. Pick the one you want to reset.',
     );
     await lookUp(tester, '09991234561');
 
-    expect(find.text('Choose your account'), findsOneWidget);
-    expect(find.text('Household'), findsOneWidget);
-    expect(find.text('wa***@gmail.com'), findsOneWidget);
+    expect(find.text('Which account?'), findsOneWidget);
+    expect(find.text('2 accounts use 0999****1. Pick the one you want to reset.'), findsOneWidget);
+    expect(find.text('Household Person'), findsOneWidget);
+    expect(find.text('@worker1'), findsOneWidget);
+    expect(find.text('Worker'), findsOneWidget);
     expect(sends(requests), isEmpty);
 
+    // Picking only marks the card; Continue moves on.
     await tester.tap(find.byKey(const ValueKey('otp-account-ref-w')));
     await tester.pumpAndSettle();
-    expect(find.text('Where should we send your code?'), findsOneWidget);
+    expect(find.text('Send the code to'), findsNothing);
+    await tapText(tester, 'Continue');
+    expect(find.text('Send the code to'), findsOneWidget);
+    expect(find.text('Resetting the Worker account. Only this account gets a code.'), findsOneWidget);
     // The worker has no text card.
     expect(find.text('Text message'), findsNothing);
     expect(sends(requests), isEmpty);
   });
 
-  testWidgets('an unknown account says so', (tester) async {
-    GawaGoApi.setClient(
-      MockClient(
-        (request) async => http.Response(
-          jsonEncode({
-            'detail':
-                'No GawaGo account uses that email, username or mobile number.',
-            'code': 'no_account',
-          }),
-          404,
-        ),
-      ),
+  testWidgets('an unknown account gets the same neutral answer', (
+    tester,
+  ) async {
+    final requests = backend(accounts: const []);
+    await lookUp(tester, 'nobody');
+    expect(
+      find.textContaining("If an account exists for that, we'll send a code"),
+      findsOneWidget,
     );
-    await tester.pumpWidget(const MaterialApp(home: ForgotPasswordScreen()));
+    // Still on the first step, and nothing was sent.
+    expect(find.text('Continue'), findsOneWidget);
+    expect(sends(requests), isEmpty);
+  });
+
+  testWidgets('a right code earns a token that sets the password', (
+    tester,
+  ) async {
+    final requests = backend(
+      accounts: [account('ref-h', 'Household', 'fe***@gmail.com', [email, sms])],
+    );
+    await lookUp(tester, 'felix');
+    await tapText(tester, 'Send Code');
+
+    await tester.enterText(find.byType(TextField).first, '123456');
     await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextField), 'nobody');
-    await tapText(tester, 'Continue');
-    expect(find.textContaining('No GawaGo account uses that'), findsOneWidget);
+    await tapText(tester, 'Verify Code');
+    expect(find.text('Set a new password'), findsOneWidget);
+    expect(
+      find.textContaining('For your Household account (@household1)'),
+      findsOneWidget,
+    );
+
+    final fields = find.byType(TextField);
+    await tester.enterText(fields.at(0), 'newpass123');
+    await tester.enterText(fields.at(1), 'newpass123');
+    await tapText(tester, 'Change password');
+
+    final reset = requests.lastWhere(
+      (request) => request.url.path.endsWith('/reset-password/'),
+    );
+    // Only the token and the password go; never the code or the account.
+    expect(jsonDecode(reset.body), {
+      'reset_token': 'tok-1',
+      'new_password': 'newpass123',
+    });
+    expect(find.text('Password changed'), findsOneWidget);
+    expect(find.textContaining('Your Worker account was not changed.'), findsOneWidget);
+    expect(find.text('Back to login'), findsOneWidget);
   });
 
   testWidgets('the backend\'s wait between codes is shown, not hidden', (
@@ -268,6 +346,34 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('otp-channel-email')), findsOneWidget);
     expect(find.byKey(const ValueKey('otp-channel-sms')), findsNothing);
+  });
+
+  testWidgets('two accounts waiting on one email ask which one first', (
+    tester,
+  ) async {
+    final requests = backend(
+      accounts: const [],
+      signupLookup: {
+        'verification_required': true,
+        'accounts': [
+          account('ref-h', 'Household', 'fe***@gmail.com', [email]),
+          account('ref-w', 'Worker', 'fe***@gmail.com', [email]),
+        ],
+      },
+    );
+    await tester.pumpWidget(const MaterialApp(home: ConfirmEmailScreen()));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'felix@gmail.com');
+    await tapText(tester, 'Continue');
+
+    expect(find.text('Which account?'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('otp-account-ref-w')));
+    await tester.pumpAndSettle();
+    await tapText(tester, 'Continue');
+    expect(find.text('Where should we send your code?'), findsOneWidget);
+    await tapText(tester, 'Send Code');
+    final body = jsonDecode(sends(requests).single.body) as Map<String, dynamic>;
+    expect(body['account_ref'], 'ref-w');
   });
 
   testWidgets('with no reference it asks for the email or username first', (

@@ -16,17 +16,24 @@ export const EMPTY_FORGOT_PASSWORD_FORM = {
   newPassword: "",
   confirmPassword: "",
   accounts: [],
+  heading: "",
+  pickedRef: "",
   accountRef: "",
   options: [],
   channel: "",
   sentTo: "",
   resendAt: 0,
-  expiresIn: 0,
+  expiresAt: 0,
   username: "",
+  roleLabel: "",
+  resetToken: "",
+  note: "",
 };
 
 // Seconds to wait before another code if the backend didn't say.
-const DEFAULT_RESEND_SECONDS = 60;
+const DEFAULT_RESEND_SECONDS = 30;
+// Seconds a code lives if the backend didn't say.
+const DEFAULT_EXPIRES_SECONDS = 300;
 
 export function usePasswordReset({
   forgotPasswordForm,
@@ -52,7 +59,10 @@ export function usePasswordReset({
       accountRef: account?.account_ref || "",
       options,
       channel: options[0]?.channel || "",
+      username: account?.username || "",
+      roleLabel: account?.label || "",
       token: "",
+      resetToken: "",
     }));
   }
 
@@ -61,6 +71,11 @@ export function usePasswordReset({
   function restartIfStale(error) {
     if (error?.code === "account_expired") {
       setForgotPasswordStep("email");
+    } else if (error?.code === "reset_expired") {
+      // The verified code's ten minutes ran out (or a newer code replaced it):
+      // the account is still known, so ask for a new code.
+      setForgotPasswordForm((prev) => ({ ...prev, resetToken: "", token: "" }));
+      setForgotPasswordStep("channel");
     }
   }
 
@@ -81,13 +96,24 @@ export function usePasswordReset({
       const data = await lookupResetAccounts(identifier);
       const accounts = data?.accounts || [];
       if (accounts.length === 0) {
-        setForgotPasswordError("No GawaGo account uses that email, username or mobile number.");
+        // No match is a plain notice, not an error. It does not hide that
+        // nothing matched (a match lists its accounts); it only avoids a
+        // "no such account" refusal.
+        setForgotPasswordNotice(data?.detail || "If an account exists for that, we'll send a code.");
       } else if (accounts.length === 1) {
-        setForgotPasswordForm((prev) => ({ ...prev, accounts }));
+        setForgotPasswordForm((prev) => ({ ...prev, accounts, heading: "", pickedRef: "" }));
         applyAccount(accounts[0]);
         setForgotPasswordStep("channel");
       } else {
-        setForgotPasswordForm((prev) => ({ ...prev, accounts, accountRef: "", options: [], channel: "" }));
+        setForgotPasswordForm((prev) => ({
+          ...prev,
+          accounts,
+          heading: data?.heading || "",
+          pickedRef: accounts[0].account_ref,
+          accountRef: "",
+          options: [],
+          channel: "",
+        }));
         setForgotPasswordStep("account");
       }
     } catch (error) {
@@ -97,10 +123,23 @@ export function usePasswordReset({
     }
   }
 
+  function handlePickAccount(accountRef) {
+    setForgotPasswordForm((prev) => ({ ...prev, pickedRef: accountRef }));
+  }
+
+  // "Continue" on the "Which account?" step.
   function handleChooseAccount(account) {
+    const chosen =
+      account && typeof account === "object" && !("preventDefault" in account)
+        ? account
+        : (forgotPasswordForm.accounts || []).find((item) => item.account_ref === forgotPasswordForm.pickedRef);
+    if (!chosen) {
+      setForgotPasswordError("Pick the account you want to reset.");
+      return;
+    }
     setForgotPasswordError("");
     setForgotPasswordNotice("");
-    applyAccount(account);
+    applyAccount(chosen);
     setForgotPasswordStep("channel");
   }
 
@@ -128,8 +167,9 @@ export function usePasswordReset({
         sentTo: data?.sent_to || "",
         options: data?.options?.length ? data.options : prev.options,
         resendAt: Date.now() + waitSeconds * 1000,
-        expiresIn: Number(data?.expires_in) || 0,
+        expiresAt: Date.now() + (Number(data?.expires_in) || DEFAULT_EXPIRES_SECONDS) * 1000,
         token: "",
+        resetToken: "",
       }));
       setForgotPasswordStep("verify");
       setForgotPasswordNotice(data?.detail || "Reset code sent.");
@@ -156,6 +196,14 @@ export function usePasswordReset({
     setForgotPasswordNotice("");
     try {
       const data = await verifyPasswordResetToken(forgotPasswordForm.accountRef, token);
+      // A right code earns a short-lived reset token; only that token can set
+      // a password, and the next screen names the account it is for.
+      setForgotPasswordForm((prev) => ({
+        ...prev,
+        resetToken: data?.reset_token || "",
+        username: data?.username || prev.username,
+        roleLabel: data?.role_label || prev.roleLabel,
+      }));
       setForgotPasswordStep("reset");
       setForgotPasswordNotice(data?.detail || "Code verified.");
     } catch (error) {
@@ -168,7 +216,12 @@ export function usePasswordReset({
 
   async function handleResetPassword(event) {
     event.preventDefault();
-    const { accountRef, token, newPassword, confirmPassword } = forgotPasswordForm;
+    const { resetToken, newPassword, confirmPassword } = forgotPasswordForm;
+    if (!resetToken) {
+      setForgotPasswordError("Enter the code we sent first.");
+      setForgotPasswordStep("verify");
+      return;
+    }
     if (!newPassword || newPassword.length < 8) {
       setForgotPasswordError("Password must be at least 8 characters.");
       return;
@@ -181,16 +234,16 @@ export function usePasswordReset({
     setForgotPasswordError("");
     setForgotPasswordNotice("");
     try {
-      const data = await resetPassword({
-        accountRef,
-        token: token.trim(),
-        newPassword,
-      });
+      const data = await resetPassword({ resetToken, newPassword });
       // The username lets the done step say which account to sign in to and
       // fill it in on the login form.
       setForgotPasswordForm((prev) => ({
         ...prev,
-        username: data?.username || "",
+        username: data?.username || prev.username,
+        roleLabel: data?.role_label || prev.roleLabel,
+        note: data?.note || "",
+        resetToken: "",
+        token: "",
         newPassword: "",
         confirmPassword: "",
       }));
@@ -208,6 +261,7 @@ export function usePasswordReset({
     handleChooseAccount,
     handleForgotPasswordChange,
     handleForgotPasswordEmailSubmit,
+    handlePickAccount,
     handleResetPassword,
     handleSelectChannel,
     handleSendCode,

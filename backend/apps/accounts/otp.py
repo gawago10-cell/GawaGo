@@ -98,17 +98,22 @@ def find_accounts(identifier) -> list[User]:
     return sorted(found.values(), key=lambda user: user.pk)
 
 
-def find_pending_signup_account(identifier) -> User | None:
-    """The account still waiting for its sign-up code that an email or
-    username names. Only accounts the sign-up flow itself marked as waiting
-    qualify: another inactive account, say a deactivated admin's, must never
-    be switched on by a code."""
+def find_pending_signup_accounts(identifier) -> list[User]:
+    """The accounts still waiting for their sign-up code that an email or
+    username names. An email can now name two (a Worker and a Household
+    account signing up together), so this is a list and the person picks.
+    Only accounts the sign-up flow itself marked as waiting qualify: another
+    inactive account, say a deactivated admin's, must never be switched on by
+    a code."""
     ident = str(identifier or "").strip()
     if not ident:
-        return None
+        return []
     waiting = User.objects.filter(is_active=False, verification_request__verified_at__isnull=True)
-    user = waiting.filter(email__iexact=ident).first() if "@" in ident else None
-    return user or waiting.filter(username__iexact=ident).first()
+    found = {user.pk: user for user in waiting.filter(username__iexact=ident)}
+    if "@" in ident:
+        for user in waiting.filter(email__iexact=ident):
+            found.setdefault(user.pk, user)
+    return sorted(found.values(), key=lambda user: user.pk)
 
 
 # --- signed account references -----------------------------------------------
@@ -143,15 +148,27 @@ def role_label(user: User) -> str:
     return {"household": "Household", "worker": "Worker"}.get(role, "Account")
 
 
-def channel_options(user: User) -> list[dict]:
+def email_is_shared(user: User) -> bool:
+    """Whether another account uses this account's email: the other half of a
+    Worker/Household pair."""
+    email = (user.email or "").strip()
+    return bool(email) and User.objects.filter(email__iexact=email).exclude(pk=user.pk).exists()
+
+
+def channel_options(user: User, purpose: str = PURPOSE_RESET) -> list[dict]:
     """The ways this account can be sent a code, masked: its own email, and
     its own mobile number when texting works. An option the account has
-    nothing for is left out."""
+    nothing for is left out.
+
+    A new account that shares its email with another can only confirm by
+    email (2026-12-05). Otherwise anyone could open a second account on a
+    stranger's address and confirm it with their own phone, and the stranger
+    would then get that account's notices."""
     options = []
     email = (user.email or "").strip()
     if email:
         options.append({"channel": CHANNEL_EMAIL, "label": CHANNEL_LABELS[CHANNEL_EMAIL], "masked": mask_email(email)})
-    if sms_enabled():
+    if sms_enabled() and not (purpose == PURPOSE_SIGNUP and email_is_shared(user)):
         phone = phone_for_user(user)
         if phone:
             options.append({"channel": CHANNEL_SMS, "label": CHANNEL_LABELS[CHANNEL_SMS], "masked": mask_phone_local(phone)})
@@ -159,8 +176,9 @@ def channel_options(user: User) -> list[dict]:
 
 
 def account_summary(user: User, purpose: str) -> dict:
-    """One account as a "Choose your account" row and the way-to-send cards."""
-    options = channel_options(user)
+    """One account as a "Which account?" card and its way-to-send cards:
+    display name, @username and role, never a whole email or number."""
+    options = channel_options(user, purpose)
     masked_email = mask_email(user.email)
     phone = phone_for_user(user) or phone_to_e164(getattr(getattr(user, "profile", None), "phone", ""))
     masked_phone = mask_phone_local(phone) if phone else ""
@@ -170,11 +188,52 @@ def account_summary(user: User, purpose: str) -> dict:
         "account_ref": make_account_ref(user, purpose),
         "role": getattr(getattr(user, "profile", None), "role", ""),
         "label": label,
+        "display_name": user.get_full_name() or user.username,
+        "username": user.username,
         "title": f"{label} - {hint}" if hint else label,
         "masked_email": masked_email,
         "masked_phone": masked_phone,
         "options": options,
     }
+
+
+def lookup_heading(identifier, users: list[User]) -> str:
+    """The line over the "Which account?" cards: what the person typed, masked,
+    and how many accounts use it."""
+    ident = str(identifier or "").strip()
+    count = len(users)
+    if "@" in ident:
+        what = mask_email(ident)
+    elif phone_to_e164(ident):
+        what = mask_phone_local(phone_to_e164(ident))
+    else:
+        what = ""
+    if count > 1 and what:
+        return f"{count} accounts use {what}. Pick the one you want to reset."
+    if count > 1:
+        return f"{count} accounts match. Pick the one you want to reset."
+    return ""
+
+
+def other_accounts_note(user: User) -> str:
+    """After a reset: which sibling accounts it left alone, "Your Household
+    account was not changed.", or "" when the account shares nothing."""
+    ids = {u.pk for u in User.objects.filter(email__iexact=(user.email or "").strip()).exclude(pk=user.pk)} if (user.email or "").strip() else set()
+    phone = phone_to_e164(getattr(getattr(user, "profile", None), "phone", ""))
+    if phone:
+        ids |= {u.pk for u in accounts_for_phone(phone) if u.pk != user.pk}
+    others = list(User.objects.filter(pk__in=ids).select_related("profile").order_by("pk"))
+    if not others:
+        return ""
+    mine = role_label(user)
+    labels = []
+    for other in others:
+        label = role_label(other)
+        labels.append(f"other {label}" if label == mine else label)
+    labels = list(dict.fromkeys(labels))
+    if len(labels) == 1:
+        return f"Your {labels[0]} account was not changed."
+    return f"Your {' and '.join(labels)} accounts were not changed."
 
 
 # --- sending ---------------------------------------------------------------
@@ -236,7 +295,7 @@ def send_code(user: User, purpose: str, channel: str) -> dict:
     purpose stop working the moment the new one is out. Nothing changes if
     the send fails: an old code still works and no wait is started, so a
     dead channel never costs the person their other one."""
-    options = channel_options(user)
+    options = channel_options(user, purpose)
     chosen = next((option for option in options if option["channel"] == channel), None)
     if chosen is None:
         raise OtpError("That way of getting a code isn't available for this account.", code="channel_unavailable")
@@ -283,6 +342,34 @@ def send_code(user: User, purpose: str, channel: str) -> dict:
         "expires_in": OTP_TTL_MINUTES * 60,
         "options": options,
     }
+
+
+# --- the token that follows a verified reset code ----------------------------
+
+RESET_TOKEN_SALT = "gawago.otp.reset-token"
+# Long enough to type a new password, short enough that a verified code can't
+# sit around. Past this the person starts again.
+RESET_TOKEN_MAX_AGE_SECONDS = 10 * 60
+
+
+def make_reset_token(user: User, reset_request: PasswordResetRequest) -> str:
+    """Proof that this account's reset code was entered correctly just now.
+    It names the account and the one code row, and is worth nothing once that
+    row is used or replaced."""
+    return signing.dumps({"u": user.pk, "r": reset_request.pk}, salt=RESET_TOKEN_SALT)
+
+
+def load_reset_token(token) -> tuple[User, PasswordResetRequest]:
+    """The account and live code row a reset token was made for; OtpError if
+    it is forged, too old, spent, or the code was replaced by a newer one."""
+    try:
+        data = signing.loads(str(token or ""), salt=RESET_TOKEN_SALT, max_age=RESET_TOKEN_MAX_AGE_SECONDS)
+        reset_request = PasswordResetRequest.objects.select_related("user").get(
+            pk=data["r"], user_id=data["u"], used_at__isnull=True
+        )
+    except (signing.BadSignature, KeyError, TypeError, PasswordResetRequest.DoesNotExist):
+        raise OtpError("This page timed out. Ask for a new code.", code="reset_expired") from None
+    return reset_request.user, reset_request
 
 
 # --- checking a sign-up code ---------------------------------------------------

@@ -339,6 +339,8 @@ function App() {
   const [householdForm, setHouseholdForm] = useState(EMPTY_HOUSEHOLD_FORM);
   // Per-field errors for the worker/household registration forms.
   const [registerErrors, setRegisterErrors] = useState({});
+  // Which roles the email typed on a sign-up form already has accounts for.
+  const [emailRoleStatus, setEmailRoleStatus] = useState(null);
   const [householdProfileForm, setHouseholdProfileForm] = useState({
     firstName: "",
     lastName: "",
@@ -447,6 +449,7 @@ function App() {
   };
   const {
     handleChooseAccount,
+    handlePickAccount,
     handleForgotPasswordChange,
     handleForgotPasswordEmailSubmit,
     handleResetPassword,
@@ -1787,6 +1790,7 @@ function App() {
           onChange={handleForgotPasswordChange}
           onEmailSubmit={handleForgotPasswordEmailSubmit}
           onChooseAccount={handleChooseAccount}
+          onPickAccount={handlePickAccount}
           onSelectChannel={handleSelectChannel}
           onSendCode={handleSendCode}
           onVerifyToken={handleVerifyResetToken}
@@ -1886,6 +1890,8 @@ function App() {
       handleWorkerRegisterSubmit={handleWorkerRegisterSubmit}
       householdForm={householdForm}
       registerErrors={registerErrors}
+      emailRoleStatus={emailRoleStatus}
+      setEmailRoleStatus={setEmailRoleStatus}
       householdJobCoordinates={householdJobCoordinates}
       householdJobForm={householdJobForm}
       householdJobImages={{ files: householdJobImages, onChange: setHouseholdJobImages }}

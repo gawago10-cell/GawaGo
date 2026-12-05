@@ -1,4 +1,6 @@
 import React from "react";
+import { formatClock, useCountdown } from "../hooks/useCountdown";
+import OtpAccountPicker from "./OtpAccountPicker";
 import OtpChannelPicker from "./OtpChannelPicker";
 import OtpCodeInput from "./OtpCodeInput";
 import OtpResendControls from "./OtpResendControls";
@@ -20,6 +22,7 @@ export default function ForgotPasswordView({
   onChange,
   onEmailSubmit,
   onChooseAccount,
+  onPickAccount,
   onSelectChannel,
   onSendCode,
   onVerifyToken,
@@ -29,6 +32,10 @@ export default function ForgotPasswordView({
 }) {
   const accounts = form.accounts || [];
   const options = form.options || [];
+  // The code's own clock, 5:00 counting down; the backend decides when it
+  // really dies.
+  const expiresIn = useCountdown(form.expiresAt);
+  const who = form.roleLabel ? `${form.roleLabel} account` : "account";
   return (
     <div className="app-shell">
       <main>
@@ -97,11 +104,16 @@ export default function ForgotPasswordView({
               )}
 
               {step === "account" && (
-                <form onSubmit={(event) => event.preventDefault()}>
+                <form
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    onChooseAccount();
+                  }}
+                >
                   <div className="home-login-form-head">
                     <div>
-                      <h2>Choose your account</h2>
-                      <p>More than one account uses that number. Pick the one you want to reset.</p>
+                      <h2>Which account?</h2>
+                      <p>{form.heading || "More than one account matches. Pick the one you want to reset."}</p>
                     </div>
                   </div>
                   {error && (
@@ -109,22 +121,17 @@ export default function ForgotPasswordView({
                       {error}
                     </div>
                   )}
-                  <div className="otp-channel-picker" role="list" aria-label="Accounts on that number">
-                    {accounts.map((account) => (
-                      <button
-                        key={account.account_ref}
-                        type="button"
-                        role="listitem"
-                        className="otp-channel-card"
-                        onClick={() => onChooseAccount(account)}
-                      >
-                        <span className="otp-channel-text">
-                          <span className="otp-channel-label">{account.label}</span>
-                          <span className="otp-channel-masked">{account.masked_email || account.masked_phone}</span>
-                        </span>
-                      </button>
-                    ))}
+                  <div className="mb-3">
+                    <OtpAccountPicker
+                      accounts={accounts}
+                      value={form.pickedRef}
+                      onChange={onPickAccount}
+                      disabled={loading}
+                    />
                   </div>
+                  <button className="btn btn-primary w-100 home-login-submit" type="submit" disabled={loading || !form.pickedRef}>
+                    Continue
+                  </button>
                   <div className="text-center mt-3">
                     <button
                       type="button"
@@ -146,8 +153,8 @@ export default function ForgotPasswordView({
                 >
                   <div className="home-login-form-head">
                     <div>
-                      <h2>Where should we send your code?</h2>
-                      <p>Pick one. We only use the email and number on this account.</p>
+                      <h2>Send the code to</h2>
+                      <p>Resetting the {who}. Only this account gets a code.</p>
                     </div>
                   </div>
                   {error && (
@@ -199,8 +206,8 @@ export default function ForgotPasswordView({
                       <p>
                         {form.sentTo
                           ? `We ${form.channel === "sms" ? "texted" : "emailed"} it to ${form.sentTo}.`
-                          : "We sent it the way you picked."}
-                        {form.expiresIn ? ` It expires in ${Math.round(form.expiresIn / 60)} minutes.` : ""}
+                          : "We sent it the way you picked."}{" "}
+                        {expiresIn > 0 ? `Expires in ${formatClock(expiresIn)}.` : "This code has expired. Ask for a new one below."}
                       </p>
                     </div>
                   </div>
@@ -224,7 +231,7 @@ export default function ForgotPasswordView({
                     type="submit"
                     disabled={loading || form.token.length !== OTP_LENGTH}
                   >
-                    {loading ? "Verifying..." : "Verify Code"}
+                    {loading ? "Verifying..." : "Verify code"}
                   </button>
                   <OtpResendControls
                     options={options}
@@ -241,7 +248,10 @@ export default function ForgotPasswordView({
                   <div className="home-login-form-head">
                     <div>
                       <h2>Set a new password</h2>
-                      <p>Choose a password with at least 8 characters.</p>
+                      <p>
+                        For your {who}
+                        {form.username ? ` (@${form.username})` : ""}. Choose a password with at least 8 characters.
+                      </p>
                     </div>
                   </div>
                   {error && (
@@ -251,7 +261,7 @@ export default function ForgotPasswordView({
                   )}
                   <div className="mb-3">
                     <label className="form-label fw-semibold" htmlFor="new-password">
-                      New Password
+                      New password
                     </label>
                     <input
                       id="new-password"
@@ -265,7 +275,7 @@ export default function ForgotPasswordView({
                   </div>
                   <div className="mb-3">
                     <label className="form-label fw-semibold" htmlFor="confirm-password">
-                      Confirm Password
+                      Confirm password
                     </label>
                     <input
                       id="confirm-password"
@@ -278,7 +288,7 @@ export default function ForgotPasswordView({
                     />
                   </div>
                   <button className="btn btn-primary w-100 home-login-submit" type="submit" disabled={loading}>
-                    {loading ? "Resetting..." : "Reset Password"}
+                    {loading ? "Changing..." : "Change password"}
                   </button>
                 </form>
               )}
@@ -286,16 +296,17 @@ export default function ForgotPasswordView({
               {step === "done" && (
                 <div className="home-login-form-head text-center">
                   <div>
-                    <h2>Password updated</h2>
+                    <h2>Password changed</h2>
                     <p>
                       {form.username
-                        ? <>Sign in as <strong>{form.username}</strong> with your new password.</>
-                        : "You can now sign in with your new password."}
+                        ? <>You can now log in to your {who} (<strong>@{form.username}</strong>) with your new password.</>
+                        : "You can now log in with your new password."}
+                      {form.note ? ` ${form.note}` : ""}
                     </p>
                   </div>
                   <div className="d-grid gap-2 mt-4">
                     <button type="button" className="btn btn-primary home-login-submit" onClick={() => onOpenLogin(form.username)}>
-                      Sign In
+                      Back to login
                     </button>
                   </div>
                 </div>

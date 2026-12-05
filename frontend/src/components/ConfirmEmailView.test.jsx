@@ -68,9 +68,9 @@ describe("ConfirmEmailView", () => {
     sendSignupCode.mockResolvedValue(sentReply());
     renderView();
     fireEvent.click(screen.getByRole("button", { name: "Send Code" }));
-    const resend = await screen.findByRole("button", { name: /Resend code in \d+s/ });
-    // The backend's wait of a minute applies to both buttons.
-    expect(resend.disabled).toBe(true);
+    expect(await screen.findByText(/Didn't get a code\? Resend in \d+:\d\d/)).toBeTruthy();
+    // The backend's wait applies to both ways of asking again.
+    expect(screen.queryByRole("button", { name: "Resend code" })).toBeNull();
     expect(screen.getByRole("button", { name: "Send by text message instead" }).disabled).toBe(true);
   });
 
@@ -82,6 +82,26 @@ describe("ConfirmEmailView", () => {
     fireEvent.click(screen.getByRole("button", { name: "Continue" }));
     await waitFor(() => expect(findSignupAccount).toHaveBeenCalledWith("new@example.com"));
     expect(await screen.findByText("Where should we send your code?")).toBeTruthy();
+  });
+
+  it("asks which account when a Worker and a Household account are both waiting", async () => {
+    const accounts = [
+      { account_ref: "ref-w", role: "worker", label: "Worker", display_name: "Jojo Reyes", username: "jojo_worker", options: [EMAIL_OPTION] },
+      { account_ref: "ref-h", role: "household", label: "Household", display_name: "Jojo Reyes", username: "jojo_home", options: [EMAIL_OPTION] },
+    ];
+    findSignupAccount.mockResolvedValueOnce({ verification_required: true, accounts });
+    sendSignupCode.mockResolvedValue(sentReply());
+    renderView({ accountRef: "", options: [] });
+    fireEvent.change(screen.getByLabelText("Email or username"), { target: { value: "jojo@gmail.com" } });
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+
+    expect(await screen.findByText("Which account?")).toBeTruthy();
+    expect(screen.getByText("@jojo_home")).toBeTruthy();
+    fireEvent.click(screen.getAllByRole("radio")[1]);
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    expect(await screen.findByText("Where should we send your code?")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Send Code" }));
+    await waitFor(() => expect(sendSignupCode).toHaveBeenCalledWith("ref-h", "email"));
   });
 
   it("shows the backend's reason when a code can't be sent", async () => {

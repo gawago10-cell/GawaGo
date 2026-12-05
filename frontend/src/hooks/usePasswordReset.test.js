@@ -19,8 +19,8 @@ import { EMPTY_FORGOT_PASSWORD_FORM, isPhilippineMobileNumber, usePasswordReset 
 
 const EMAIL = { channel: "email", label: "Email", masked: "fe***@gmail.com" };
 const SMS = { channel: "sms", label: "Text message", masked: "0999****1" };
-const HOUSEHOLD = { account_ref: "ref-h", label: "Household", options: [EMAIL, SMS] };
-const WORKER = { account_ref: "ref-w", label: "Worker", options: [EMAIL] };
+const HOUSEHOLD = { account_ref: "ref-h", label: "Household", role: "household", username: "jojo_home", options: [EMAIL, SMS] };
+const WORKER = { account_ref: "ref-w", label: "Worker", role: "worker", username: "jojo_worker", options: [EMAIL] };
 
 // The hook is driven the way App.jsx drives it: state lives outside it.
 function useHarness() {
@@ -71,29 +71,47 @@ describe("password reset by email, username or mobile number", () => {
     expect(sendResetCode).not.toHaveBeenCalled();
   });
 
-  it("asks which account when a shared number matches several, then sends nothing until a channel is chosen", async () => {
-    const hook = await lookUp({ accounts: [HOUSEHOLD, WORKER] }, "09171234567");
+  it("asks which account when several match, then sends nothing until a channel is chosen", async () => {
+    const hook = await lookUp(
+      { accounts: [HOUSEHOLD, WORKER], heading: "2 accounts use 0917****7. Pick the one you want to reset." },
+      "09171234567",
+    );
     expect(hook.result.current.step).toBe("account");
+    expect(hook.result.current.form.heading).toMatch(/2 accounts use/);
+    // The first card starts selected; nothing is chosen for the person.
+    expect(hook.result.current.form.pickedRef).toBe("ref-h");
     expect(hook.result.current.form.accountRef).toBe("");
     expect(sendResetCode).not.toHaveBeenCalled();
 
-    act(() => hook.result.current.handleChooseAccount(WORKER));
+    act(() => hook.result.current.handlePickAccount("ref-w"));
+    expect(hook.result.current.step).toBe("account");
+    act(() => hook.result.current.handleChooseAccount());
     expect(hook.result.current.step).toBe("channel");
     expect(hook.result.current.form.accountRef).toBe("ref-w");
+    expect(hook.result.current.form.roleLabel).toBe("Worker");
     expect(hook.result.current.form.options).toEqual([EMAIL]);
+    expect(sendResetCode).not.toHaveBeenCalled();
+  });
+
+  it("stays put with a neutral notice when nothing matches", async () => {
+    const hook = await lookUp({ accounts: [], detail: "If an account exists for that, we'll send a code." }, "nobody@example.com");
+    expect(hook.result.current.step).toBe("email");
+    expect(hook.result.current.notice).toMatch(/If an account exists/);
+    expect(hook.result.current.error).toBe("");
     expect(sendResetCode).not.toHaveBeenCalled();
   });
 
   it("sends through the chosen channel only, then resends and switches with the same account", async () => {
     const hook = await lookUp({ accounts: [HOUSEHOLD] }, "felix");
-    sendResetCode.mockResolvedValue({ channel: "sms", sent_to: "0999****1", resend_in: 60, expires_in: 300, options: [EMAIL, SMS] });
+    sendResetCode.mockResolvedValue({ channel: "sms", sent_to: "0999****1", resend_in: 30, expires_in: 300, options: [EMAIL, SMS] });
 
     act(() => hook.result.current.handleSelectChannel("sms"));
     await act(async () => hook.result.current.handleSendCode(hook.result.current.form.channel));
     expect(sendResetCode).toHaveBeenLastCalledWith("ref-h", "sms");
     expect(hook.result.current.step).toBe("verify");
     expect(hook.result.current.form.sentTo).toBe("0999****1");
-    expect(hook.result.current.form.resendAt).toBeGreaterThan(Date.now() + 55000);
+    expect(hook.result.current.form.resendAt).toBeGreaterThan(Date.now() + 25000);
+    expect(hook.result.current.form.expiresAt).toBeGreaterThan(Date.now() + 295000);
 
     sendResetCode.mockResolvedValue({ channel: "email", sent_to: "fe***@gmail.com", resend_in: 60, expires_in: 300, options: [EMAIL, SMS] });
     await act(async () => hook.result.current.handleSendCode("email"));
@@ -118,24 +136,67 @@ describe("password reset by email, username or mobile number", () => {
     expect(hook.result.current.error).toMatch(/Start again/);
   });
 
-  it("verifies and resets with the account reference, never with what was typed", async () => {
+  it("opens the new-password step only on a reset token, and resets with that token alone", async () => {
     const hook = await lookUp({ accounts: [HOUSEHOLD] }, "felix");
-    sendResetCode.mockResolvedValue({ channel: "email", sent_to: "fe***@gmail.com", resend_in: 60, options: [EMAIL, SMS] });
+    sendResetCode.mockResolvedValue({ channel: "email", sent_to: "fe***@gmail.com", resend_in: 30, expires_in: 300, options: [EMAIL, SMS] });
     await act(async () => hook.result.current.handleSendCode("email"));
     act(() => hook.result.current.handleForgotPasswordChange({ target: { name: "token", value: "123456" } }));
-    verifyPasswordResetToken.mockResolvedValue({ detail: "Code verified." });
+    verifyPasswordResetToken.mockResolvedValue({
+      detail: "Code verified.",
+      reset_token: "signed-token",
+      username: "jojo_home",
+      role_label: "Household",
+    });
     await act(async () => hook.result.current.handleVerifyResetToken(submit()));
     expect(verifyPasswordResetToken).toHaveBeenCalledWith("ref-h", "123456");
     expect(hook.result.current.step).toBe("reset");
+    expect(hook.result.current.form.resetToken).toBe("signed-token");
 
     act(() => {
       hook.result.current.handleForgotPasswordChange({ target: { name: "newPassword", value: "Brand#New2026" } });
       hook.result.current.handleForgotPasswordChange({ target: { name: "confirmPassword", value: "Brand#New2026" } });
     });
-    resetPassword.mockResolvedValue({ detail: "Password reset successful.", username: "felix" });
+    resetPassword.mockResolvedValue({
+      detail: "Password reset successful.",
+      username: "jojo_home",
+      role_label: "Household",
+      note: "Your Worker account was not changed.",
+    });
     await act(async () => hook.result.current.handleResetPassword(submit()));
-    expect(resetPassword).toHaveBeenCalledWith({ accountRef: "ref-h", token: "123456", newPassword: "Brand#New2026" });
+    // Not the code, not the account reference: only the token.
+    expect(resetPassword).toHaveBeenCalledWith({ resetToken: "signed-token", newPassword: "Brand#New2026" });
     expect(hook.result.current.step).toBe("done");
-    expect(hook.result.current.form.username).toBe("felix");
+    expect(hook.result.current.form.username).toBe("jojo_home");
+    expect(hook.result.current.form.note).toBe("Your Worker account was not changed.");
+    expect(hook.result.current.form.resetToken).toBe("");
+  });
+
+  it("refuses to reset without a verified code", async () => {
+    const hook = await lookUp({ accounts: [HOUSEHOLD] }, "felix");
+    act(() => {
+      hook.result.current.handleForgotPasswordChange({ target: { name: "newPassword", value: "Brand#New2026" } });
+      hook.result.current.handleForgotPasswordChange({ target: { name: "confirmPassword", value: "Brand#New2026" } });
+    });
+    await act(async () => hook.result.current.handleResetPassword(submit()));
+    expect(resetPassword).not.toHaveBeenCalled();
+    expect(hook.result.current.step).toBe("verify");
+  });
+
+  it("goes back to ask for a new code when the verified code's time ran out", async () => {
+    const hook = await lookUp({ accounts: [HOUSEHOLD] }, "felix");
+    sendResetCode.mockResolvedValue({ channel: "email", sent_to: "fe***@gmail.com", resend_in: 30, options: [EMAIL, SMS] });
+    await act(async () => hook.result.current.handleSendCode("email"));
+    act(() => hook.result.current.handleForgotPasswordChange({ target: { name: "token", value: "123456" } }));
+    verifyPasswordResetToken.mockResolvedValue({ reset_token: "signed-token" });
+    await act(async () => hook.result.current.handleVerifyResetToken(submit()));
+    act(() => {
+      hook.result.current.handleForgotPasswordChange({ target: { name: "newPassword", value: "Brand#New2026" } });
+      hook.result.current.handleForgotPasswordChange({ target: { name: "confirmPassword", value: "Brand#New2026" } });
+    });
+    resetPassword.mockRejectedValue(Object.assign(new Error("This page timed out. Ask for a new code."), { code: "reset_expired" }));
+    await act(async () => hook.result.current.handleResetPassword(submit()));
+    expect(hook.result.current.step).toBe("channel");
+    expect(hook.result.current.form.resetToken).toBe("");
+    expect(hook.result.current.error).toMatch(/Ask for a new code/);
   });
 });

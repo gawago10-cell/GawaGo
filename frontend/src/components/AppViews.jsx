@@ -17,6 +17,7 @@ import VerificationBanFlag from "./VerificationBanFlag";
 import WorkerPortfolioViewPublic from "./WorkerPortfolioViewPublic";
 import VerificationRoleTabs, { filterVerificationRequestsByRole } from "./VerificationRoleTabs";
 import RequiredMark, { hasAnswer } from "./RequiredMark";
+import RegisterEmailNote, { isRoleBlocked } from "./RegisterEmailNote";
 import JobScheduleBox, { JobScheduleLines, workingDaysText } from "./JobScheduleBox";
 import RateGuideHint from "./RateGuideHint";
 import ChangePasswordCard from "./ChangePasswordCard";
@@ -118,6 +119,8 @@ export default function AppViews({
   handleHouseholdProfileSave,
   handleHouseholdRegisterSubmit,
   registerErrors,
+  emailRoleStatus = null,
+  setEmailRoleStatus,
   handleHouseholdReviewSubmit,
   handleLoginChange,
   handleLoginSubmit,
@@ -1976,6 +1979,12 @@ export default function AppViews({
                         {registerErrors?.email && (
                           <div className="invalid-feedback d-block" id="register-error-email">{registerErrors.email}</div>
                         )}
+                        <RegisterEmailNote
+                          email={workerForm.email}
+                          role="worker"
+                          status={emailRoleStatus}
+                          onStatus={setEmailRoleStatus}
+                        />
                       </div>
                       <div className="col-12">
                         <div className="register-section-label">Contact & Location</div>
@@ -2201,7 +2210,11 @@ export default function AppViews({
                         )}
                       </div>
                       <div className="col-12">
-                        <button type="submit" className="btn btn-primary w-100">
+                        <button
+                          type="submit"
+                          className="btn btn-primary w-100"
+                          disabled={isRoleBlocked(emailRoleStatus, workerForm.email, "worker")}
+                        >
                           {" "}
                           Create Worker Account{" "}
                         </button>
@@ -2306,6 +2319,12 @@ export default function AppViews({
                         {registerErrors?.email && (
                           <div className="invalid-feedback d-block" id="register-error-email">{registerErrors.email}</div>
                         )}
+                        <RegisterEmailNote
+                          email={householdForm.email}
+                          role="household"
+                          status={emailRoleStatus}
+                          onStatus={setEmailRoleStatus}
+                        />
                       </div>
                       <div className="col-12">
                         <div className="register-section-label">Contact & Location</div>
@@ -2401,7 +2420,11 @@ export default function AppViews({
                         )}
                       </div>
                       <div className="col-12">
-                        <button type="submit" className="btn btn-primary w-100">
+                        <button
+                          type="submit"
+                          className="btn btn-primary w-100"
+                          disabled={isRoleBlocked(emailRoleStatus, householdForm.email, "household")}
+                        >
                           {" "}
                           Create Household Account{" "}
                         </button>
