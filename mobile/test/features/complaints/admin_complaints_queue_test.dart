@@ -68,7 +68,7 @@ void main() {
 
   tearDown(GawaGoApi.resetClient);
 
-  testWidgets('offers 5 minutes and 7 days, with the Warning above Account '
+  testWidgets('offers 3 days and 7 days, with the Warning above Account '
       'action', (tester) async {
     GawaGoApi.setClient(
       MockClient((request) async {
@@ -80,10 +80,10 @@ void main() {
     );
     await _openSheet(tester);
 
-    expect(find.text('Suspend margal 5 Minutes'), findsOneWidget);
+    expect(find.text('Suspend margal 3 Days'), findsOneWidget);
     expect(find.text('Suspend 7 Days'), findsOneWidget);
     expect(find.text('Block Permanently'), findsOneWidget);
-    expect(find.textContaining('3 Days'), findsNothing);
+    expect(find.textContaining('5 Minutes'), findsNothing);
     expect(find.text('Save Staff Notes'), findsNothing);
 
     final warningTop = tester
@@ -93,7 +93,7 @@ void main() {
     expect(warningTop, lessThan(actionTop));
   });
 
-  testWidgets('a 5-minute suspension asks for a reason and sends minutes', (
+  testWidgets('a 3-day suspension asks for a reason and sends days', (
     tester,
   ) async {
     Map<String, dynamic>? sent;
@@ -105,7 +105,7 @@ void main() {
           return _json(
             _complaint(
               blocked: true,
-              blockedUntil: '2026-12-04T09:05:00+08:00',
+              blockedUntil: '2026-12-07T09:00:00+08:00',
             ),
           );
         }
@@ -115,20 +115,18 @@ void main() {
     );
     await _openSheet(tester);
 
-    await tester.tap(find.text('Suspend margal 5 Minutes'));
+    await tester.tap(find.text('Suspend margal 3 Days'));
     await tester.pumpAndSettle();
-    expect(find.text('Suspend margal for 5 minutes?'), findsOneWidget);
+    expect(find.text('Suspend margal for 3 days?'), findsOneWidget);
     await tester.enterText(find.byType(TextField).last, 'Cooling off.');
     await tester.pump();
-    await tester.tap(find.text('Suspend 5 minutes'));
+    await tester.tap(find.text('Suspend 3 days'));
     await tester.pumpAndSettle();
 
-    expect(sent?['duration_minutes'], 5);
-    expect(sent?['duration_days'], isNull);
+    expect(sent?['duration_days'], 3);
+    expect(sent?.containsKey('duration_minutes'), isFalse);
     expect(sent?['reason'], 'Cooling off.');
-    // The label carries the time, not just the day.
-    expect(find.textContaining('Suspended until Dec 4, 2026'), findsOneWidget);
-    expect(find.textContaining(':'), findsWidgets);
+    expect(find.textContaining('Suspended until Dec 7, 2026'), findsOneWidget);
   });
 
   testWidgets('sending a warning needs wording, then lists it', (tester) async {

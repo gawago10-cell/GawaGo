@@ -94,7 +94,11 @@ Response `201` includes `detail`, `user`, and `profile`.
 
 Auth: Public
 
-Used when `REQUIRE_SIGNUP_EMAIL_CODE=True`: the new account stays inactive until its emailed 6-digit code is entered here. `POST /api/accounts/resend-signup-code/` with `{"email": ...}` sends a new code, which replaces the old one. A code stops working after 5 wrong tries; send another to get a fresh one.
+Used when `REQUIRE_SIGNUP_EMAIL_CODE=True`: the new account stays inactive until a 6-digit code is entered here. Registration (and a sign-in that gets the 403 below) answers `verification_required` with a signed `account_ref` and `options`, the masked ways to send the code (`[{"channel":"email","label":"Email","masked":"jo***@gmail.com"},{"channel":"sms","label":"Text message","masked":"0999****1"}]`); **no code has been sent yet**. The text option is listed only when SMS is set up and the account has a mobile number. Nothing returns a whole email or number.
+
+- `POST /api/accounts/send-signup-code/` (also served at the older `resend-signup-code/`) with `{"account_ref": ..., "channel": "email"|"sms"}` sends one code through that one channel to the account's own email or number, and replaces any earlier code. The reply has `channel`, the masked `sent_to`, `resend_in` and `expires_in` (seconds) and `options`. A second code for the account is refused with 400, `code: "cooldown"` and `retry_after` seconds (60 s between codes, on either channel). A channel the account doesn't have is refused with `code: "channel_unavailable"`; a send that fails answers 503 and changes nothing.
+- `POST /api/accounts/signup-code-options/` with `{"identifier": <email or username>}` returns the `account_ref` and `options` again for an account still waiting (404 otherwise), for when a refresh lost them. It sends nothing.
+- Verify with `{"account_ref": ..., "token": "123456"}`. A code lasts 5 minutes and stops working after 5 wrong tries; send another to get a fresh one.
 
 ```json
 {
@@ -146,7 +150,7 @@ A failed login says why in `detail`, in one of three ways:
 - wrong password;
 - `"locked_out": true`, after 10 wrong passwords for that account. The account stays locked for 15 minutes, and a password reset lifts the lock.
 
-A 403 with `verification_required` means the account is still waiting for its emailed sign-up code.
+A 403 with `verification_required` means the account is still waiting for its sign-up code; the reply carries the same `account_ref` and masked `options` as registration, and no email or number.
 
 ### Logout
 
@@ -259,10 +263,13 @@ The former second identity system (`/api/accounts/me/verification-documents/` an
 
 | Method | Endpoint | Auth | Body | Description |
 | --- | --- | --- | --- | --- |
-| POST | `/api/accounts/forgot-password/` | Public | `{"email":"maria@example.com"}` or `{"phone":"0917 123 4567"}` | Emails a reset code. The reply's `sent_to` says where it went; when the reset started from a phone number, the email is shown masked. Returns 404 when no account uses that email or number. |
-| POST | `/api/accounts/verify-reset-token/` | Public | `{"email":"maria@example.com","token":"123456"}` | Checks the reset code. It stops working after 5 wrong tries. |
-| POST | `/api/accounts/reset-password/` | Public | `{"email":"maria@example.com","token":"123456","new_password":"new-strong-password"}` | Sets a new password, lifts any wrong-password lockout, and returns the account's `username`. |
-| GET | `/api/common/sms-status/` | Public (ignores any token) | — | `{"enabled": true\|false}`: whether codes also go by text. The sign-up and reset screens mention texts only while it is true. |
+| POST | `/api/accounts/forgot-password/lookup/` | Public | `{"identifier":"maria@example.com"}` (an email, a username or a mobile number) | Finds the account(s) and **sends nothing**. Returns `{"accounts":[{"account_ref","role","label","title","masked_email","masked_phone","options"}]}`: one account for an email or username, and every account on a shared mobile number (the "Choose your account" list; `title` reads like `Household - fe***@gmail.com`). Returns 404 (`code: "no_account"`) when nothing matches. |
+| POST | `/api/accounts/forgot-password/` | Public | `{"account_ref":"...","channel":"email"}` or `"sms"` | Sends one reset code to that one account, through that one channel, to its own email or number. The reply has `channel`, the masked `sent_to`, `resend_in`, `expires_in` and `options`. A new code replaces any earlier one; a second code within 60 s is refused with 400 and `code: "cooldown"`, `retry_after`. |
+| POST | `/api/accounts/verify-reset-token/` | Public | `{"account_ref":"...","token":"123456"}` | Checks the code against that account's own latest code. It lasts 5 minutes and stops working after 5 wrong tries. |
+| POST | `/api/accounts/reset-password/` | Public | `{"account_ref":"...","token":"123456","new_password":"new-strong-password"}` | Sets a new password for that account only, lifts any wrong-password lockout, and returns the account's `username`. |
+| GET | `/api/common/sms-status/` | Public (ignores any token) | — | `{"enabled": true\|false}`: whether SMS is set up. The code screens no longer need it: the options come from the lookup. |
+
+`account_ref` is a signed token for one account and one purpose (reset or sign-up) that expires after an hour; it replaces sending an email or number, and a code only ever works for the account it was issued for. A reply never contains a whole email address or phone number.
 
 ## Jobs And Applications
 
@@ -764,7 +771,6 @@ Every report must be tied to a job the filer has a real stake in, at **any** job
 | `blocked` | `true` suspends, `false` restores. Defaults to `true`. |
 | `reason` | Shown to the suspended user in their notification. Cleared on restore. |
 | `duration_days` | Optional, **3 or 7**. A timed suspension that lifts itself. Omit (or send `null`) for a permanent block. Any other value returns 400. |
-| `duration_minutes` | Optional, **5**. A five-minute suspension that lifts itself, so a superadmin can watch one begin and end (the complaint queue offers this and 7 days; User Management still offers 3 and 7 days). Not allowed together with `duration_days`. The notice says "Account suspended for 5 minutes" and the time it ends. |
 
 ### Warn The Reported Account
 

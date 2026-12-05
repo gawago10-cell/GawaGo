@@ -43,12 +43,12 @@ async function openComplaint() {
 }
 
 describe("AdminComplaintsQueue complaint modal", () => {
-  it("offers a 5-minute and a 7-day suspension, with no Save Staff Notes button", async () => {
+  it("offers a 3-day and a 7-day suspension, with no Save Staff Notes button", async () => {
     const dialog = await openComplaint();
-    expect(within(dialog).getByRole("button", { name: "Suspend margal 5 Minutes" })).toBeTruthy();
+    expect(within(dialog).getByRole("button", { name: "Suspend margal 3 Days" })).toBeTruthy();
     expect(within(dialog).getByRole("button", { name: "Suspend 7 Days" })).toBeTruthy();
     expect(within(dialog).getByRole("button", { name: "Block Permanently" })).toBeTruthy();
-    expect(within(dialog).queryByText(/3 Days/)).toBeNull();
+    expect(within(dialog).queryByText(/5 Minutes/)).toBeNull();
     expect(within(dialog).queryByRole("button", { name: "Save Staff Notes" })).toBeNull();
   });
 
@@ -61,25 +61,24 @@ describe("AdminComplaintsQueue complaint modal", () => {
     expect(action).toBeGreaterThan(warning);
   });
 
-  it("suspends for five minutes after asking for a reason", async () => {
+  it("suspends for three days after asking for a reason", async () => {
     api.setComplaintRespondentBlocked.mockResolvedValue({
       ...COMPLAINT,
       respondentIsBlocked: true,
-      respondentBlockedUntil: "2026-12-04T09:05:00+08:00",
+      respondentBlockedUntil: "2026-12-07T09:00:00+08:00",
     });
     const dialog = await openComplaint();
-    fireEvent.click(within(dialog).getByRole("button", { name: "Suspend margal 5 Minutes" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Suspend margal 3 Days" }));
 
-    expect(await screen.findByText("Suspend margal for 5 minutes?")).toBeTruthy();
+    expect(await screen.findByText("Suspend margal for 3 days?")).toBeTruthy();
     fireEvent.change(screen.getByLabelText("Reason (shown to the user)"), { target: { value: "Cooling off." } });
-    fireEvent.click(screen.getByRole("button", { name: "Suspend 5 minutes" }));
+    fireEvent.click(screen.getByRole("button", { name: "Suspend 3 days" }));
 
     await waitFor(() =>
       expect(api.setComplaintRespondentBlocked).toHaveBeenCalledWith(1, {
         blocked: true,
         reason: "Cooling off.",
-        durationDays: null,
-        durationMinutes: 5,
+        durationDays: 3,
       }),
     );
   });

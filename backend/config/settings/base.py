@@ -381,7 +381,6 @@ if RUNNING_TESTS:
     # A local .env with real credentials must never text anyone from the
     # test suite; tests that need SMS turn it on with override_settings.
     SMSGATE_USERNAME = SMSGATE_PASSWORD = ""
-PASSWORD_RESET_TOKEN_TTL_MINUTES = int(os.environ.get("PASSWORD_RESET_TOKEN_TTL_MINUTES", "10"))
 # How long a sign-in lasts. It was a fixed 60 minutes with no refresh, so the
 # mobile app (and the web) signed people out mid-use every hour (2026-12-01).
 # A longer life is safe because every request re-checks the account: logout

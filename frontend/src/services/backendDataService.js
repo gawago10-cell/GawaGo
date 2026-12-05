@@ -352,23 +352,37 @@ export async function changePassword(currentPassword, newPassword) {
   return data;
 }
 
-/** The sign-up code emailed when REQUIRE_SIGNUP_EMAIL_CODE is on. */
-export async function verifySignupCode(email, token) {
-  const response = await apiRequest("accounts/verify-signup/", { method: "POST", body: { email, token } });
+/**
+ * POST one of the one-time-code endpoints (sign-up and password reset). The
+ * account is carried by the signed `account_ref` the backend hands out, never
+ * by an email or number. A refusal becomes an Error that keeps the backend's
+ * `code` and, for the wait between codes, `retryAfter` in seconds.
+ */
+async function postOtpRequest(path, body, fallbackMessage) {
+  const response = await apiRequest(path, { method: "POST", auth: false, body });
   const data = await readResponseData(response);
   if (!response.ok) {
-    throw new Error(getApiErrorMessage(data, "That code didn't work."));
+    const error = new Error(getApiErrorMessage(data, fallbackMessage));
+    error.code = data?.code || "";
+    error.retryAfter = Number(data?.retry_after) || 0;
+    error.status = response.status;
+    throw error;
   }
   return data;
 }
 
-export async function resendSignupCode(email) {
-  const response = await apiRequest("accounts/resend-signup-code/", { method: "POST", body: { email } });
-  const data = await readResponseData(response);
-  if (!response.ok) {
-    throw new Error(getApiErrorMessage(data, "Unable to send another code."));
-  }
-  return data;
+/** Sign-up code (REQUIRE_SIGNUP_EMAIL_CODE): find the waiting account again. */
+export function findSignupAccount(identifier) {
+  return postOtpRequest("accounts/signup-code-options/", { identifier }, "No account is waiting for a code.");
+}
+
+/** Send, or send again, the sign-up code through one channel: "email" or "sms". */
+export function sendSignupCode(accountRef, channel) {
+  return postOtpRequest("accounts/send-signup-code/", { account_ref: accountRef, channel }, "Unable to send a code.");
+}
+
+export function verifySignupCode(accountRef, token) {
+  return postOtpRequest("accounts/verify-signup/", { account_ref: accountRef, token }, "That code didn't work.");
 }
 
 /** Home page totals anyone may see: counts only, no profiles. */
@@ -609,18 +623,11 @@ export async function updateComplaintAdmin(complaintId, { status: nextStatus, re
   return normalizeBackendComplaint(data);
 }
 
-// durationDays (3 or 7) or durationMinutes (5) makes a timed suspension that
-// lifts itself; neither means a permanent block.
-export async function setComplaintRespondentBlocked(
-  complaintId,
-  { blocked, reason = "", durationDays = null, durationMinutes = null },
-) {
-  const body = { blocked, reason, duration_days: durationDays };
-  if (durationMinutes) body.duration_minutes = durationMinutes;
+export async function setComplaintRespondentBlocked(complaintId, { blocked, reason = "", durationDays = null }) {
   const response = await apiRequest(`complaints/admin/${complaintId}/block/`, {
     method: "POST",
     auth: true,
-    body,
+    body: { blocked, reason, duration_days: durationDays },
   });
   const data = await readResponseData(response);
   if (!response.ok) {
@@ -808,50 +815,32 @@ export async function deleteBackendNotification(backendId) {
   return true;
 }
 
-// Password reset names the account by its email or its mobile number; the
-// backend takes either key (AGENTS.md III.A: reset codes also go by text).
-export function resetAccountKey(identifier) {
-  const value = String(identifier || "").trim();
-  return value.includes("@") ? { email: value } : { phone: value };
+// Password reset (AGENTS.md III.A). Typing an email, username or mobile
+// number only finds the account(s); nothing is sent until one account and one
+// channel are chosen, and the rest of the flow carries the signed account_ref.
+export function lookupResetAccounts(identifier) {
+  return postOtpRequest(
+    "accounts/forgot-password/lookup/",
+    { identifier: String(identifier || "").trim() },
+    "Unable to find that account.",
+  );
 }
 
-export async function requestPasswordReset(identifier) {
-  const response = await apiRequest("accounts/forgot-password/", {
-    method: "POST",
-    auth: false,
-    body: resetAccountKey(identifier),
-  });
-  const data = await readResponseData(response);
-  if (!response.ok) {
-    throw new Error(data?.detail || "Unable to send reset code.");
-  }
-  return data;
+/** Send, or send again, the reset code through one channel: "email" or "sms". */
+export function sendResetCode(accountRef, channel) {
+  return postOtpRequest("accounts/forgot-password/", { account_ref: accountRef, channel }, "Unable to send reset code.");
 }
 
-export async function verifyPasswordResetToken(identifier, token) {
-  const response = await apiRequest("accounts/verify-reset-token/", {
-    method: "POST",
-    auth: false,
-    body: { ...resetAccountKey(identifier), token },
-  });
-  const data = await readResponseData(response);
-  if (!response.ok) {
-    throw new Error(data?.detail || "Invalid reset code.");
-  }
-  return data;
+export function verifyPasswordResetToken(accountRef, token) {
+  return postOtpRequest("accounts/verify-reset-token/", { account_ref: accountRef, token }, "Invalid reset code.");
 }
 
-export async function resetPassword({ email, token, newPassword }) {
-  const response = await apiRequest("accounts/reset-password/", {
-    method: "POST",
-    auth: false,
-    body: { ...resetAccountKey(email), token, new_password: newPassword },
-  });
-  const data = await readResponseData(response);
-  if (!response.ok) {
-    throw new Error(data?.detail || "Unable to reset password.");
-  }
-  return data;
+export function resetPassword({ accountRef, token, newPassword }) {
+  return postOtpRequest(
+    "accounts/reset-password/",
+    { account_ref: accountRef, token, new_password: newPassword },
+    "Unable to reset password.",
+  );
 }
 
 /**

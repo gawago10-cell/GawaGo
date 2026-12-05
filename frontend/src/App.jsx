@@ -93,7 +93,7 @@ import { dashboardViewForRole, getUserRole, isAdminRole, ROLES, resolveGuardedVi
 import "./styles/analytics.css";
 import { useGawaGoNavigation } from "./hooks/useGawaGoNavigation";
 import { useBackendSync } from "./hooks/useBackendSync";
-import { usePasswordReset } from "./hooks/usePasswordReset";
+import { EMPTY_FORGOT_PASSWORD_FORM, usePasswordReset } from "./hooks/usePasswordReset";
 import { useGawaGoFormHandlers } from "./hooks/useGawaGoFormHandlers";
 import { useGawaGoActions } from "./hooks/useGawaGoActions";
 import { useHouseholdJobLocation } from "./hooks/useHouseholdJobLocation";
@@ -246,17 +246,11 @@ function App() {
   });
   const [loginError, setLoginError] = useState("");
   const [forgotPasswordStep, setForgotPasswordStep] = useState("email");
-  // The address waiting on its sign-up code (REQUIRE_SIGNUP_EMAIL_CODE), and
-  // where the backend says the code went ("you@x.com and by text to ...").
-  const [pendingSignup, setPendingSignup] = useState({ email: "", sentTo: "" });
-  const pendingSignupEmail = pendingSignup.email;
-  const setPendingSignupEmail = (email, sentTo = "") => setPendingSignup({ email: email || "", sentTo: sentTo || "" });
-  const [forgotPasswordForm, setForgotPasswordForm] = useState({
-    email: "",
-    token: "",
-    newPassword: "",
-    confirmPassword: "",
-  });
+  // The account waiting on its sign-up code (REQUIRE_SIGNUP_EMAIL_CODE): the
+  // backend's signed reference and the masked ways it can be sent. Empty after
+  // a refresh, when the confirm screen asks for the email or username again.
+  const [pendingSignup, setPendingSignup] = useState({ accountRef: "", options: [] });
+  const [forgotPasswordForm, setForgotPasswordForm] = useState({ ...EMPTY_FORGOT_PASSWORD_FORM });
   const [forgotPasswordNotice, setForgotPasswordNotice] = useState("");
   const [forgotPasswordError, setForgotPasswordError] = useState("");
   const [forgotPasswordLoading, setForgotPasswordLoading] = useState(false);
@@ -451,7 +445,15 @@ function App() {
   const dismissToast = (toastId) => {
     setAppToasts((prev) => prev.filter((toast) => toast.id !== toastId));
   };
-  const { handleForgotPasswordChange, handleForgotPasswordEmailSubmit, handleResetPassword, handleVerifyResetToken } =
+  const {
+    handleChooseAccount,
+    handleForgotPasswordChange,
+    handleForgotPasswordEmailSubmit,
+    handleResetPassword,
+    handleSelectChannel,
+    handleSendCode,
+    handleVerifyResetToken,
+  } =
     usePasswordReset({
       forgotPasswordForm,
       setForgotPasswordError,
@@ -1335,7 +1337,7 @@ function App() {
     householdJobSubmitError,
     isActionPending,
   } = useGawaGoActions({
-    setPendingSignupEmail,
+    setPendingSignup,
     EMPTY_HOUSEHOLD_FORM,
     EMPTY_HOUSEHOLD_REVIEW_FORM,
     EMPTY_WORKER_FEEDBACK_FORM,
@@ -1760,13 +1762,13 @@ function App() {
     return renderWithToasts(
       <Suspense fallback={<ViewLoading />}>
         <ConfirmEmailView
-          email={pendingSignupEmail}
-          sentTo={pendingSignup.sentTo}
+          accountRef={pendingSignup.accountRef}
+          options={pendingSignup.options}
           onOpenLogin={openLogin}
           onConfirmed={() => {
-            setPendingSignupEmail("");
+            setPendingSignup({ accountRef: "", options: [] });
             openLogin();
-            window.alert("Email confirmed. You can now log in.");
+            window.alert("Account confirmed. You can now log in.");
           }}
         />
       </Suspense>,
@@ -1784,6 +1786,9 @@ function App() {
           loading={forgotPasswordLoading}
           onChange={handleForgotPasswordChange}
           onEmailSubmit={handleForgotPasswordEmailSubmit}
+          onChooseAccount={handleChooseAccount}
+          onSelectChannel={handleSelectChannel}
+          onSendCode={handleSendCode}
           onVerifyToken={handleVerifyResetToken}
           onResetPassword={handleResetPassword}
           onOpenLogin={openLogin}

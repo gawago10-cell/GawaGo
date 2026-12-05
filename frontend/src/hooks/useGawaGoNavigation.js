@@ -5,6 +5,7 @@ import { getSavedHouseholdLocation } from "../utils/locationServices";
 import { markAllBackendNotificationsRead, markBackendNotificationRead } from "../services/backendDataService";
 import { dashboardViewForRole, getUserRole, ROLES } from "../utils/roles";
 import { sanitizePhilippinesPhone } from "../utils/formatters";
+import { EMPTY_FORGOT_PASSWORD_FORM } from "./usePasswordReset";
 
 export function useGawaGoNavigation({
   backendNotifications,
@@ -84,12 +85,7 @@ export function useGawaGoNavigation({
     setForgotPasswordStep("email");
     setForgotPasswordNotice("");
     setForgotPasswordError("");
-    setForgotPasswordForm({
-      email: "",
-      token: "",
-      newPassword: "",
-      confirmPassword: "",
-    });
+    setForgotPasswordForm({ ...EMPTY_FORGOT_PASSWORD_FORM });
     setView("forgot-password");
   }
 

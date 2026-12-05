@@ -250,23 +250,21 @@ export default function AdminComplaintsQueue({
     }
   }
 
-  // A length is { days } (7), { minutes } (5), or {} for a permanent block.
-  function suspendRespondent(complaint, length = {}) {
-    setSuspendRequest({ complaint, durationDays: length.days ?? null, durationMinutes: length.minutes ?? null });
+  function suspendRespondent(complaint, durationDays) {
+    setSuspendRequest({ complaint, durationDays });
   }
 
   // Throws on failure so the dialog stays open with the server's message.
   // User Management reads the same accounts, so it is refreshed too rather
   // than showing the person as Active until a reload.
   async function confirmSuspend(reason) {
-    const { complaint, durationDays, durationMinutes } = suspendRequest;
+    const { complaint, durationDays } = suspendRequest;
     setSavingId(complaint.id);
     try {
       const updated = await setComplaintRespondentBlocked(complaint.id, {
         blocked: true,
         reason,
         durationDays,
-        durationMinutes,
       });
       setComplaints((prev) => prev.map((item) => (item.id === complaint.id ? updated : item)));
       setSuspendRequest(null);
@@ -649,15 +647,15 @@ export default function AdminComplaintsQueue({
                         type="button"
                         className="btn btn-sm btn-outline-warning"
                         disabled={savingId === selected.id || !selected.respondentUsername}
-                        onClick={() => suspendRespondent(selected, { minutes: 5 })}
+                        onClick={() => suspendRespondent(selected, 3)}
                       >
-                        Suspend {selected.respondentUsername || "user"} 5 Minutes
+                        Suspend {selected.respondentUsername || "user"} 3 Days
                       </button>
                       <button
                         type="button"
                         className="btn btn-sm btn-outline-warning"
                         disabled={savingId === selected.id || !selected.respondentUsername}
-                        onClick={() => suspendRespondent(selected, { days: 7 })}
+                        onClick={() => suspendRespondent(selected, 7)}
                       >
                         Suspend 7 Days
                       </button>
@@ -665,7 +663,7 @@ export default function AdminComplaintsQueue({
                         type="button"
                         className="btn btn-sm btn-outline-danger"
                         disabled={savingId === selected.id || !selected.respondentUsername}
-                        onClick={() => suspendRespondent(selected)}
+                        onClick={() => suspendRespondent(selected, null)}
                       >
                         Block Permanently
                       </button>
@@ -854,7 +852,6 @@ export default function AdminComplaintsQueue({
         <SuspendAccountDialog
           username={suspendRequest.complaint.respondentUsername || "this user"}
           durationDays={suspendRequest.durationDays}
-          durationMinutes={suspendRequest.durationMinutes}
           banCredentials={suspendRequest.complaint.respondentDetail}
           onConfirm={confirmSuspend}
           onCancel={() => setSuspendRequest(null)}

@@ -177,7 +177,7 @@ class CodeTextTests(TestCase):
         self.client = APIClient()
 
     @override_settings(REQUIRE_SIGNUP_EMAIL_CODE=True)
-    def test_sign_up_code_goes_by_email_and_text(self):
+    def test_sign_up_code_goes_by_text_when_that_is_chosen(self):
         payload = {
             "username": "sms-new", "email": "smsnew@example.com", "password": "Signup#2026", "role": "household",
             "first_name": "New", "last_name": "Home", "phone": "09171234567", "location_label": "Isabang, Tayabas City",
@@ -186,57 +186,72 @@ class CodeTextTests(TestCase):
         fake, patch = gateway()
         with patch:
             created = self.client.post(reverse("register"), payload, format="json")
-        self.assertEqual(created.status_code, 201, created.data)
-        self.assertEqual(created.data["code_sent_to"], "smsnew@example.com and by text to +63 9•• ••• 4567")
-        emailed = re.search(r"code is: (\d{6})", mail.outbox[-1].body).group(1)
+            self.assertEqual(created.status_code, 201, created.data)
+            # Nothing goes out until the person chooses.
+            self.assertEqual(fake.sent, [])
+            self.assertEqual(mail.outbox, [])
+            sent = self.client.post(
+                reverse("send-signup-code"), {"account_ref": created.data["account_ref"], "channel": "sms"}, format="json"
+            )
+        self.assertEqual(sent.status_code, 200, sent.data)
+        self.assertEqual(sent.data["sent_to"], "0917****7")
+        # By text only: no email copy.
+        self.assertEqual(mail.outbox, [])
         texted = re.search(r"code is (\d{6})", fake.sent[0]["text"]).group(1)
-        self.assertEqual(emailed, texted)
-        self.assertEqual(self.client.post(reverse("verify-signup"), {"email": "smsnew@example.com", "token": texted}, format="json").status_code, 200)
+        verified = self.client.post(
+            reverse("verify-signup"), {"account_ref": created.data["account_ref"], "token": texted}, format="json"
+        )
+        self.assertEqual(verified.status_code, 200)
 
     def test_reset_by_mobile_number_end_to_end(self):
         user = make_user("resetme", UserProfile.ROLE_WORKER, phone="9171234567")
         fake, patch = gateway()
         with patch:
-            sent = self.client.post(reverse("forgot-password"), {"phone": "0917 123 4567"}, format="json")
+            found = self.client.post(reverse("forgot-password-lookup"), {"identifier": "0917 123 4567"}, format="json")
+            self.assertEqual(found.status_code, 200, found.data)
+            ref = found.data["accounts"][0]["account_ref"]
+            sent = self.client.post(reverse("forgot-password"), {"account_ref": ref, "channel": "sms"}, format="json")
         self.assertEqual(sent.status_code, 200, sent.data)
         code = re.search(r"reset code is (\d{6})", fake.sent[0]["text"]).group(1)
         self.assertEqual(fake.sent[0]["to"], ["+639171234567"])
-        # The email copy goes out as well.
-        self.assertIn(code, mail.outbox[-1].body)
+        # The text is the only copy: nothing is emailed.
+        self.assertEqual(mail.outbox, [])
 
-        wrong = self.client.post(reverse("verify-reset-token"), {"phone": "09171234567", "token": "000000" if code != "000000" else "111111"}, format="json")
+        wrong = self.client.post(reverse("verify-reset-token"), {"account_ref": ref, "token": "000000" if code != "000000" else "111111"}, format="json")
         self.assertEqual(wrong.status_code, 400)
-        ok = self.client.post(reverse("verify-reset-token"), {"phone": "09171234567", "token": code}, format="json")
+        ok = self.client.post(reverse("verify-reset-token"), {"account_ref": ref, "token": code}, format="json")
         self.assertEqual(ok.status_code, 200, ok.data)
-        done = self.client.post(reverse("reset-password"), {"phone": "+63 917 123 4567", "token": code, "new_password": "Fresh#Pass2026"}, format="json")
+        done = self.client.post(reverse("reset-password"), {"account_ref": ref, "token": code, "new_password": "Fresh#Pass2026"}, format="json")
         self.assertEqual(done.status_code, 200, done.data)
         user.refresh_from_db()
         self.assertTrue(user.check_password("Fresh#Pass2026"))
 
-    def test_reset_by_email_also_texts_the_code(self):
+    def test_reset_by_email_texts_nothing_unless_text_is_chosen(self):
         make_user("bymail", UserProfile.ROLE_WORKER, phone="9171234567")
         fake, patch = gateway()
         with patch:
-            self.client.post(reverse("forgot-password"), {"email": "bymail@example.com"}, format="json")
-        self.assertEqual(len(fake.sent), 1)
+            ref = self.client.post(reverse("forgot-password-lookup"), {"identifier": "bymail@example.com"}, format="json").data["accounts"][0]["account_ref"]
+            self.client.post(reverse("forgot-password"), {"account_ref": ref, "channel": "email"}, format="json")
+        self.assertEqual(fake.sent, [])
+        self.assertEqual(len(mail.outbox), 1)
 
-    def test_unknown_number_is_told_so_and_a_known_one_hears_where_the_code_went(self):
-        user = make_user("known", UserProfile.ROLE_WORKER, phone="9171234567")
-        fake, patch = gateway()
-        with patch:
-            unknown = self.client.post(reverse("forgot-password"), {"phone": "09180000000"}, format="json")
-            cache.clear()
-            known = self.client.post(reverse("forgot-password"), {"phone": "09171234567"}, format="json")
+    def test_unknown_number_is_told_so_and_a_known_one_is_shown_masked(self):
+        make_user("known", UserProfile.ROLE_WORKER, phone="9171234567")
+        unknown = self.client.post(reverse("forgot-password-lookup"), {"identifier": "09180000000"}, format="json")
+        cache.clear()
+        known = self.client.post(reverse("forgot-password-lookup"), {"identifier": "09171234567"}, format="json")
         self.assertEqual(unknown.status_code, 404)
-        self.assertIn("No GawaGo account uses that mobile number", unknown.data["detail"])
+        self.assertIn("No GawaGo account uses that email, username or mobile number", unknown.data["detail"])
         self.assertEqual(known.status_code, 200)
-        # Started from a number, the email is only hinted at.
-        self.assertEqual(known.data["sent_to"], f"{user.email[:2]}•••@{user.email.split('@')[1]} and by text to +63 9•• ••• 4567")
-        self.assertNotIn(user.email, known.data["detail"])
+        account = known.data["accounts"][0]
+        self.assertEqual(account["masked_email"], "kn***@example.com")
+        self.assertEqual(account["options"][1], {"channel": "sms", "label": "Text message", "masked": "0917****7"})
+        self.assertNotIn("known@example.com", known.content.decode())
+        self.assertNotIn("09171234567", known.content.decode())
 
-    def test_reset_needs_an_email_or_a_valid_number(self):
-        self.assertEqual(self.client.post(reverse("forgot-password"), {}, format="json").status_code, 400)
-        self.assertEqual(self.client.post(reverse("forgot-password"), {"phone": "12345"}, format="json").status_code, 400)
+    def test_a_lookup_needs_something_to_look_up(self):
+        self.assertEqual(self.client.post(reverse("forgot-password-lookup"), {}, format="json").status_code, 400)
+        self.assertEqual(self.client.post(reverse("forgot-password-lookup"), {"identifier": "  "}, format="json").status_code, 400)
 
 
 class SuperadminTestTextTests(TestCase):

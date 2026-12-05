@@ -11,19 +11,12 @@ import React, { useState } from "react";
  * phone, idNumber, idTypeLabel }) lists them so the superadmin sees what
  * that covers before confirming.
  */
-export default function SuspendAccountDialog({
-  username,
-  durationDays,
-  durationMinutes,
-  banCredentials,
-  onConfirm,
-  onCancel,
-}) {
+export default function SuspendAccountDialog({ username, durationDays, banCredentials, onConfirm, onCancel }) {
   const [reason, setReason] = useState("");
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
-  // "7 days", "5 minutes", or nothing for a permanent block.
-  const length = durationMinutes ? `${durationMinutes} minutes` : durationDays ? `${durationDays} days` : "";
+  // "7 days", or nothing for a permanent block.
+  const length = durationDays ? `${durationDays} days` : "";
   const timed = Boolean(length);
   const durationLabel = timed ? `for ${length}` : "permanently";
 

@@ -23,9 +23,17 @@ class ApiException implements Exception {
   /// The error response's JSON body, when it was an object.
   final Map<String, dynamic>? data;
 
-  /// Sign-in refused until the emailed sign-up code is entered
+  /// Sign-in refused until the sign-up code is entered
   /// (REQUIRE_SIGNUP_EMAIL_CODE on the backend).
   bool get needsEmailCode => data?['verification_required'] == true;
+
+  /// What kind of refusal a one-time-code endpoint made ("cooldown",
+  /// "account_expired", "send_failed", ...); empty when it didn't say.
+  String get code => data?['code']?.toString() ?? '';
+
+  /// Seconds to wait before another code may be asked for, when the refusal
+  /// was the wait between codes.
+  int get retryAfter => (data?['retry_after'] as num?)?.toInt() ?? 0;
 
   bool get isNetworkError => type == ApiErrorType.network;
   bool get isSessionExpired => type == ApiErrorType.unauthorized;

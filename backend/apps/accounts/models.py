@@ -213,9 +213,16 @@ class PasswordResetRequest(models.Model):
     expires_at = models.DateTimeField()
     used_at = models.DateTimeField(null=True, blank=True)
     attempts = models.PositiveIntegerField(default=0)
+    # How the code was sent: "email" or "sms". A code belongs to one account
+    # (user), one purpose (this table) and one channel, and is looked up by
+    # the account, never by an email address or phone number.
+    channel = models.CharField(max_length=8, default="email")
 
     class Meta:
-        indexes = [models.Index(fields=["email", "created_at"])]
+        indexes = [
+            models.Index(fields=["email", "created_at"]),
+            models.Index(fields=["user", "created_at"]),
+        ]
 
     @property
     def is_expired(self) -> bool:
@@ -226,12 +233,15 @@ class PasswordResetRequest(models.Model):
         return self.used_at is not None
 
     @classmethod
-    def create_request(cls, user: User, token: str, ttl_minutes: int = 10) -> "PasswordResetRequest":
+    def create_request(
+        cls, user: User, token: str, ttl_minutes: int = 5, channel: str = "email"
+    ) -> "PasswordResetRequest":
         return cls.objects.create(
             user=user,
             email=user.email,
             token_hash=make_password(token),
             expires_at=timezone.now() + timedelta(minutes=ttl_minutes),
+            channel=channel,
         )
 
     def verify_token(self, token: str) -> bool:
@@ -247,23 +257,54 @@ class SignupVerificationRequest(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     expires_at = models.DateTimeField()
     verified_at = models.DateTimeField(null=True, blank=True)
+    # "email" or "sms"; empty while no code has been sent yet.
+    channel = models.CharField(max_length=8, blank=True, default="email")
+    attempts = models.PositiveIntegerField(default=0)
+    # When the current code went out (created_at never moves on a re-send,
+    # since the row is replaced in place); null until the first send.
+    sent_at = models.DateTimeField(null=True, blank=True)
 
     @property
     def is_expired(self) -> bool:
         return timezone.now() >= self.expires_at
 
     @classmethod
-    def create_request(cls, user: User, token: str, ttl_minutes: int = 10) -> "SignupVerificationRequest":
-        # One row per account (OneToOne), so a new code replaces the old one.
-        # This used to insert a second row and fail, which made "Send
-        # another code" an error and left an account whose code had expired
-        # unable ever to confirm or sign in (2026-12-01).
+    def create_pending(cls, user: User) -> "SignupVerificationRequest":
+        """Mark an account as waiting for its sign-up code, before any code
+        is sent: the person picks email or text first. The row is what lets
+        the account be confirmed at all, so no other inactive account (a
+        deactivated admin) can be switched on through these endpoints."""
+        request_obj, _created = cls.objects.update_or_create(
+            user=user,
+            defaults={
+                "email": user.email,
+                "token_hash": make_password(None),
+                "expires_at": timezone.now(),
+                "channel": "",
+                "attempts": 0,
+                "sent_at": None,
+            },
+        )
+        return request_obj
+
+    @classmethod
+    def create_request(
+        cls, user: User, token: str, ttl_minutes: int = 5, channel: str = "email"
+    ) -> "SignupVerificationRequest":
+        # One row per account (OneToOne), so a new code replaces the old one
+        # and its wrong-try count starts again. This used to insert a second
+        # row and fail, which made "Send another code" an error and left an
+        # account whose code had expired unable ever to confirm or sign in
+        # (2026-12-01).
         request_obj, _created = cls.objects.update_or_create(
             user=user,
             defaults={
                 "email": user.email,
                 "token_hash": make_password(token),
                 "expires_at": timezone.now() + timedelta(minutes=ttl_minutes),
+                "channel": channel,
+                "attempts": 0,
+                "sent_at": timezone.now(),
             },
         )
         return request_obj

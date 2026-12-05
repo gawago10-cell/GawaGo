@@ -24,7 +24,7 @@ function omitSensitiveAccountFields(account) {
 }
 
 export function useGawaGoActions({
-  setPendingSignupEmail,
+  setPendingSignup,
   EMPTY_HOUSEHOLD_FORM,
   EMPTY_HOUSEHOLD_REVIEW_FORM,
   EMPTY_WORKER_FEEDBACK_FORM,
@@ -576,7 +576,7 @@ export function useGawaGoActions({
         });
         const data = await readResponseData(response);
         if (!response.ok && data?.verification_required) {
-          setPendingSignupEmail?.(data.email || "");
+          setPendingSignup?.({ accountRef: data.account_ref || "", options: data.options || [] });
           setView("confirm-email");
           return;
         }
@@ -702,7 +702,7 @@ export function useGawaGoActions({
         }
         if (data?.verification_required) {
           setWorkerForm(EMPTY_WORKER_FORM);
-          setPendingSignupEmail?.(data.email || "", data.code_sent_to || "");
+          setPendingSignup?.({ accountRef: data.account_ref || "", options: data.options || [] });
           setView("confirm-email");
           return;
         }
@@ -809,7 +809,7 @@ export function useGawaGoActions({
         }
         if (data?.verification_required) {
           setHouseholdForm(EMPTY_HOUSEHOLD_FORM);
-          setPendingSignupEmail?.(data.email || "", data.code_sent_to || "");
+          setPendingSignup?.({ accountRef: data.account_ref || "", options: data.options || [] });
           setView("confirm-email");
           return;
         }

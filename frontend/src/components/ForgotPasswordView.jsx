@@ -1,6 +1,7 @@
 import React from "react";
+import OtpChannelPicker from "./OtpChannelPicker";
 import OtpCodeInput from "./OtpCodeInput";
-import { useSmsEnabled } from "../hooks/useSmsEnabled";
+import OtpResendControls from "./OtpResendControls";
 
 const OTP_LENGTH = 6;
 
@@ -18,13 +19,16 @@ export default function ForgotPasswordView({
   loading,
   onChange,
   onEmailSubmit,
+  onChooseAccount,
+  onSelectChannel,
+  onSendCode,
   onVerifyToken,
   onResetPassword,
   onOpenLogin,
   onOpenForgotPassword,
 }) {
-  // "and by text" only while the backend is actually sending texts.
-  const smsEnabled = useSmsEnabled();
+  const accounts = form.accounts || [];
+  const options = form.options || [];
   return (
     <div className="app-shell">
       <main>
@@ -49,7 +53,7 @@ export default function ForgotPasswordView({
               <p className="lead hero-subtitle mb-4">
                 {step === "done"
                   ? "Your password has been updated. You can sign back in with it now."
-                  : "Enter the email or mobile number on your account and we'll send a reset code to get you back in."}
+                  : "Tell us which account it is, then pick where to send your reset code: your email or a text message."}
               </p>
             </div>
             <aside className="home-login-card" aria-label="Password reset panel">
@@ -58,11 +62,7 @@ export default function ForgotPasswordView({
                   <div className="home-login-form-head">
                     <div>
                       <h2>Reset your password</h2>
-                      <p>
-                        {smsEnabled
-                          ? "We will send a reset code to your email, and by text when your number is on file."
-                          : "We will send a reset code to the email on your account."}
-                      </p>
+                      <p>Enter the email, username or mobile number on your account. We'll ask where to send the code next.</p>
                     </div>
                   </div>
                   {error && (
@@ -77,7 +77,7 @@ export default function ForgotPasswordView({
                   )}
                   <div className="mb-3">
                     <label className="form-label fw-semibold" htmlFor="reset-email">
-                      Email or mobile number
+                      Email, username or mobile number
                     </label>
                     <input
                       id="reset-email"
@@ -87,12 +87,107 @@ export default function ForgotPasswordView({
                       className={`form-control${error ? " is-invalid" : ""}`}
                       value={form.email}
                       onChange={onChange}
-                      placeholder="you@example.com or 0912 345 6789"
+                      placeholder="you@example.com, username or 0912 345 6789"
                     />
                   </div>
                   <button className="btn btn-primary w-100 home-login-submit" type="submit" disabled={loading}>
-                    {loading ? "Sending..." : "Send Code"}
+                    {loading ? "Looking..." : "Continue"}
                   </button>
+                </form>
+              )}
+
+              {step === "account" && (
+                <form onSubmit={(event) => event.preventDefault()}>
+                  <div className="home-login-form-head">
+                    <div>
+                      <h2>Choose your account</h2>
+                      <p>More than one account uses that number. Pick the one you want to reset.</p>
+                    </div>
+                  </div>
+                  {error && (
+                    <div className="home-login-error" role="alert">
+                      {error}
+                    </div>
+                  )}
+                  <div className="otp-channel-picker" role="list" aria-label="Accounts on that number">
+                    {accounts.map((account) => (
+                      <button
+                        key={account.account_ref}
+                        type="button"
+                        role="listitem"
+                        className="otp-channel-card"
+                        onClick={() => onChooseAccount(account)}
+                      >
+                        <span className="otp-channel-text">
+                          <span className="otp-channel-label">{account.label}</span>
+                          <span className="otp-channel-masked">{account.masked_email || account.masked_phone}</span>
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                  <div className="text-center mt-3">
+                    <button
+                      type="button"
+                      className="btn btn-link btn-sm text-decoration-none p-0"
+                      onClick={onOpenForgotPassword}
+                    >
+                      Use a different email, username or number
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              {step === "channel" && (
+                <form
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    onSendCode(form.channel);
+                  }}
+                >
+                  <div className="home-login-form-head">
+                    <div>
+                      <h2>Where should we send your code?</h2>
+                      <p>Pick one. We only use the email and number on this account.</p>
+                    </div>
+                  </div>
+                  {error && (
+                    <div className="home-login-error" role="alert">
+                      {error}
+                    </div>
+                  )}
+                  {options.length === 0 ? (
+                    <div className="home-login-error" role="alert">
+                      This account has no email or mobile number we can send a code to.
+                    </div>
+                  ) : (
+                    <>
+                      <div className="mb-3">
+                        <OtpChannelPicker
+                          options={options}
+                          value={form.channel}
+                          onChange={onSelectChannel}
+                          disabled={loading}
+                          name="reset-channel"
+                        />
+                      </div>
+                      <button
+                        className="btn btn-primary w-100 home-login-submit"
+                        type="submit"
+                        disabled={loading || !form.channel}
+                      >
+                        {loading ? "Sending..." : "Send Code"}
+                      </button>
+                    </>
+                  )}
+                  <div className="text-center mt-3">
+                    <button
+                      type="button"
+                      className="btn btn-link btn-sm text-decoration-none p-0"
+                      onClick={onOpenForgotPassword}
+                    >
+                      Use a different email, username or number
+                    </button>
+                  </div>
                 </form>
               )}
 
@@ -101,7 +196,12 @@ export default function ForgotPasswordView({
                   <div className="home-login-form-head">
                     <div>
                       <h2>Enter the {OTP_LENGTH}-digit code</h2>
-                      <p>{form.sentTo ? `We sent it to ${form.sentTo}.` : "We sent it to the email on your account."}</p>
+                      <p>
+                        {form.sentTo
+                          ? `We ${form.channel === "sms" ? "texted" : "emailed"} it to ${form.sentTo}.`
+                          : "We sent it the way you picked."}
+                        {form.expiresIn ? ` It expires in ${Math.round(form.expiresIn / 60)} minutes.` : ""}
+                      </p>
                     </div>
                   </div>
                   {error && (
@@ -126,15 +226,13 @@ export default function ForgotPasswordView({
                   >
                     {loading ? "Verifying..." : "Verify Code"}
                   </button>
-                  <div className="text-center mt-3">
-                    <button
-                      type="button"
-                      className="btn btn-link btn-sm text-decoration-none p-0"
-                      onClick={onOpenForgotPassword}
-                    >
-                      Didn't get a code? Send another
-                    </button>
-                  </div>
+                  <OtpResendControls
+                    options={options}
+                    channel={form.channel}
+                    resendAt={form.resendAt}
+                    loading={loading}
+                    onSend={onSendCode}
+                  />
                 </form>
               )}
 

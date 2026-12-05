@@ -11,6 +11,7 @@ import '../auth/account_role.dart';
 import '../config/api_config.dart';
 import '../errors/api_error.dart';
 import '../storage/session_storage.dart';
+import 'otp_models.dart';
 
 class AuthResult {
   const AuthResult({required this.token, required this.role});
@@ -136,39 +137,57 @@ class GawaGoApi {
     }
   }
 
-  /// Password reset names the account by its email or its mobile number;
-  /// the backend takes either key (reset codes also go by text).
-  static Map<String, String> resetAccountKey(String identifier) {
-    final value = identifier.trim();
-    return value.contains('@') ? {'email': value} : {'phone': value};
+  // One-time codes (AGENTS.md III.A). Typing an email, username or number
+  // only finds the account(s); nothing is sent until one account and one
+  // channel are chosen, and the rest of the flow carries the signed
+  // account_ref, never an email or number.
+
+  /// Every account an email, username or mobile number could mean, nothing
+  /// sent. A 404 says no account uses it.
+  static Future<List<OtpAccount>> lookupResetAccounts(
+    String identifier,
+  ) async {
+    final data = await post(
+      '/accounts/forgot-password/lookup/',
+      authenticated: false,
+      body: {'identifier': identifier.trim()},
+    );
+    final accounts = data['accounts'];
+    if (accounts is! List) return const [];
+    return [
+      for (final item in accounts)
+        if (item is Map<String, dynamic>) OtpAccount.fromJson(item),
+    ];
   }
 
-  /// Where the backend sent the code ("you@x.com", or "ma•••@gmail.com and
-  /// by text to +63 9•• ••• 4567"). An email or number with no account is
-  /// refused with a 404 that says so.
-  static Future<String> requestPasswordReset(String email) async {
+  /// Sends the reset code to one account through one channel ("email" or
+  /// "sms"); a repeat within the wait is refused with [ApiException.retryAfter].
+  static Future<OtpSent> sendResetCode({
+    required String accountRef,
+    required String channel,
+  }) async {
     final data = await post(
       '/accounts/forgot-password/',
       authenticated: false,
-      body: resetAccountKey(email),
+      body: {'account_ref': accountRef, 'channel': channel},
     );
-    return data['sent_to']?.toString() ?? '';
+    return OtpSent.fromJson(data);
   }
 
   static Future<void> verifyPasswordResetToken({
-    required String email,
+    required String accountRef,
     required String token,
   }) async {
     await post(
       '/accounts/verify-reset-token/',
       authenticated: false,
-      body: {...resetAccountKey(email), 'token': token.trim()},
+      body: {'account_ref': accountRef, 'token': token.trim()},
     );
   }
 
   /// Returns the account's username, to sign in with afterwards.
   static Future<String> resetPassword({
-    required String email,
+    required String accountRef,
     required String token,
     required String newPassword,
   }) async {
@@ -176,7 +195,7 @@ class GawaGoApi {
       '/accounts/reset-password/',
       authenticated: false,
       body: {
-        ...resetAccountKey(email),
+        'account_ref': accountRef,
         'token': token.trim(),
         'new_password': newPassword,
       },
@@ -184,24 +203,43 @@ class GawaGoApi {
     return data['username']?.toString() ?? '';
   }
 
-  /// The sign-up code emailed when the backend holds new accounts until
-  /// their address is confirmed.
+  /// The account still waiting on its sign-up code that an email or username
+  /// names (after a restart lost the reference). Sends nothing.
+  static Future<OtpAccount> findSignupAccount(String identifier) async {
+    final data = await post(
+      '/accounts/signup-code-options/',
+      authenticated: false,
+      body: {'identifier': identifier.trim()},
+    );
+    return OtpAccount(
+      accountRef: data['account_ref']?.toString() ?? '',
+      label: '',
+      maskedEmail: '',
+      maskedPhone: '',
+      options: OtpOption.listFrom(data['options']),
+    );
+  }
+
+  static Future<OtpSent> sendSignupCode({
+    required String accountRef,
+    required String channel,
+  }) async {
+    final data = await post(
+      '/accounts/send-signup-code/',
+      authenticated: false,
+      body: {'account_ref': accountRef, 'channel': channel},
+    );
+    return OtpSent.fromJson(data);
+  }
+
   static Future<void> verifySignupCode({
-    required String email,
+    required String accountRef,
     required String token,
   }) async {
     await post(
       '/accounts/verify-signup/',
       authenticated: false,
-      body: {'email': email.trim(), 'token': token.trim()},
-    );
-  }
-
-  static Future<void> resendSignupCode(String email) async {
-    await post(
-      '/accounts/resend-signup-code/',
-      authenticated: false,
-      body: {'email': email.trim()},
+      body: {'account_ref': accountRef, 'token': token.trim()},
     );
   }
 

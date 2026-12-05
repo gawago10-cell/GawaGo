@@ -103,9 +103,9 @@ class ComplaintReport {
     if (!respondentIsBlocked) return '';
     final until = respondentBlockedUntil;
     if (until == null) return 'Account blocked (permanent)';
-    // With the time, as the web does: a five-minute suspension is over the
-    // same day it starts.
-    return 'Suspended until ${formatLocalDateTime(until.toIso8601String())}';
+    // "Nov 25, 2026", as the app writes dates (mobile admin audit,
+    // 2026-11-22).
+    return 'Suspended until ${formatJobDate(until.toIso8601String())}';
   }
 
   factory ComplaintReport.fromJson(Map<String, dynamic> json) {

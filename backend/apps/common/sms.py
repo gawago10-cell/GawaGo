@@ -6,16 +6,19 @@ message from its own SIM; this module asks it to over HTTPS:
     POST https://api.sms-gate.app/3rdparty/v1/messages   (HTTP Basic auth)
     {"textMessage": {"text": "..."}, "phoneNumbers": ["+639171234567"]}
 
-SMS is on only when SMSGATE_USERNAME and SMSGATE_PASSWORD are set. It is
-always an extra channel next to email, never the only one: a phone that is
-off or out of load must not stop anyone signing up, resetting a password or
-hearing about a hire, so every caller treats a failed text as "the email
-still went".
+SMS is on only when SMSGATE_USERNAME and SMSGATE_PASSWORD are set. For
+notifications it is an extra channel next to email, never the only one: a
+phone that is off or out of load must not stop anyone hearing about a hire,
+so every notification caller treats a failed text as "the email still went".
+The exception is a sign-up or password-reset code: the person picks email or
+text, the code goes through that one channel only (apps/accounts/otp.py), and
+a failed text is reported so they can pick email instead.
 
-Who gets texted (AGENTS.md III.A): the sign-up and password-reset codes, and
-the notifications in SMS_NOTIFICATION_TYPES plus a few account notices that
-opt in (suspension, restore, password or contact change). Never job-match
-alerts, reviews, reminders to review, or admin alerts (admins: email only).
+Who gets texted (AGENTS.md III.A): the sign-up and password-reset codes when
+the person chose text, and the notifications in SMS_NOTIFICATION_TYPES plus a
+few account notices that opt in (suspension, restore, password or contact
+change). Never job-match alerts, reviews, reminders to review, or admin
+alerts (admins: email only).
 
 Demo accounts (emails starting gawago10+demo) are never texted: their phone
 numbers are made up, and a made-up 09xx number can belong to a real person.
@@ -69,13 +72,25 @@ def mask_phone(e164: str) -> str:
     return f"+63 {e164[3]}•• ••• {e164[-4:]}"
 
 
-def mask_email(email: str) -> str:
-    """"margarette@gmail.com" -> "ma•••@gmail.com", for telling someone who
-    started a reset from a mobile number where the code went."""
-    local, _, domain = str(email or "").partition("@")
-    if not domain:
+def mask_phone_local(e164: str) -> str:
+    """+639991234561 -> "0999****1": the form people write their own number
+    in, with only the network prefix and the last digit left. The API never
+    sends a whole number (AGENTS.md III.A)."""
+    digits = "0" + e164[3:] if str(e164 or "").startswith("+63") else ""
+    if len(digits) != 11:
         return ""
-    return f"{local[:2]}•••@{domain}"
+    return f"{digits[:4]}****{digits[-1]}"
+
+
+def mask_email(email: str) -> str:
+    """"johnjose@gmail.com" -> "jo***@gmail.com". The domain stays so people
+    can tell their addresses apart; a short name shows one letter, not two,
+    so the mask never gives most of it away."""
+    local, _, domain = str(email or "").strip().rpartition("@")
+    if not local or not domain:
+        return ""
+    shown = 1 if len(local) <= 3 else 2
+    return f"{local[:shown]}***@{domain}"
 
 
 def is_demo_account(user) -> bool:

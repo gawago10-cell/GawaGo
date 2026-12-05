@@ -594,24 +594,24 @@ class ProfileUpdateSerializer(serializers.Serializer):
         )
 
 
-class ForgotPasswordRequestSerializer(serializers.Serializer):
-    """The account is named by its email or by its mobile number."""
+class AccountLookupSerializer(serializers.Serializer):
+    """Whatever the person typed to say which account: its email, its
+    username or its mobile number. Looking it up sends nothing."""
 
-    email = serializers.EmailField(required=False, allow_blank=True)
-    phone = serializers.CharField(required=False, allow_blank=True, max_length=30)
-
-    def validate_phone(self, value):
-        return clean_mobile_number(value)
-
-    def validate(self, attrs):
-        attrs["email"] = (attrs.get("email") or "").strip().lower()
-        attrs["phone"] = attrs.get("phone") or ""
-        if not attrs["email"] and not attrs["phone"]:
-            raise serializers.ValidationError({"email": "Enter your email address or mobile number."})
-        return attrs
+    identifier = serializers.CharField(max_length=254)
 
 
-class VerifyResetTokenSerializer(ForgotPasswordRequestSerializer):
+class SendCodeSerializer(serializers.Serializer):
+    """One account (the signed reference from a lookup) and the one way to
+    send its code. The channel is required: nothing is sent "to be safe" on
+    both."""
+
+    account_ref = serializers.CharField(max_length=500)
+    channel = serializers.ChoiceField(choices=["email", "sms"])
+
+
+class VerifyResetTokenSerializer(serializers.Serializer):
+    account_ref = serializers.CharField(max_length=500)
     token = serializers.CharField(min_length=6, max_length=12)
 
 
@@ -624,12 +624,8 @@ class ChangePasswordSerializer(serializers.Serializer):
     new_password = serializers.CharField(min_length=8)
 
 
-class ResendSignupCodeSerializer(serializers.Serializer):
-    email = serializers.EmailField()
-
-
 class VerifySignupSerializer(serializers.Serializer):
-    email = serializers.EmailField()
+    account_ref = serializers.CharField(max_length=500)
     token = serializers.CharField(min_length=6, max_length=12)
 
 

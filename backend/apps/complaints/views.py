@@ -429,8 +429,6 @@ class ComplaintRespondentBlockAdminView(APIView):
       reason (str) -- shown to the user, only stored when blocking.
       duration_days (int, optional) -- 3 or 7 for a timed suspension that
         lifts itself automatically; omitted/null means a permanent block.
-      duration_minutes (int, optional) -- 5 for a short suspension that lifts
-        itself after five minutes (used instead of duration_days).
     """
 
     permission_classes = [IsAuthenticated, IsPlatformSuperAdmin]
@@ -463,7 +461,6 @@ class ComplaintRespondentBlockAdminView(APIView):
                 blocked=blocked,
                 reason=reason,
                 duration_days=request.data.get("duration_days"),
-                duration_minutes=request.data.get("duration_minutes"),
             )
         except SuspensionValidationError as error:
             return Response({"detail": str(error)}, status=status.HTTP_400_BAD_REQUEST)

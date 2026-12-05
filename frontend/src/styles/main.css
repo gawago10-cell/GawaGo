@@ -8258,6 +8258,69 @@ a,
   }
 }
 
+/* "Where should we send your code?" cards (OtpChannelPicker) and the account
+   list on "Choose your account": same moss look as the code boxes above. */
+.otp-channel-picker {
+  display: grid;
+  gap: 10px;
+}
+
+.otp-channel-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 0;
+  padding: 12px 14px;
+  border: 1px solid rgba(158, 191, 94, 0.25);
+  border-radius: 12px;
+  background: rgba(245, 241, 230, 0.06);
+  color: var(--gg-moss-text);
+  cursor: pointer;
+}
+
+button.otp-channel-card {
+  width: 100%;
+  font: inherit;
+  text-align: left;
+}
+
+.otp-channel-card:hover {
+  border-color: rgba(158, 191, 94, 0.6);
+}
+
+.otp-channel-card.is-selected {
+  border-color: var(--gg-moss-accent);
+  background: rgba(158, 191, 94, 0.16);
+  box-shadow: inset 0 0 0 1px rgba(158, 191, 94, 0.45);
+}
+
+.otp-channel-card:focus-within {
+  box-shadow: 0 0 0 3px rgba(158, 191, 94, 0.22);
+}
+
+.otp-channel-card input[type="radio"] {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  accent-color: var(--gg-moss-accent);
+}
+
+.otp-channel-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.otp-channel-label {
+  font-weight: 700;
+}
+
+.otp-channel-masked {
+  overflow-wrap: anywhere;
+  font-size: 0.9rem;
+  opacity: 0.85;
+}
+
 /* Worker dashboard market cards: match sample card colors only. */
 .worker-dashboard .worker-market-panel {
   border: 1px solid #d8cdbb !important;

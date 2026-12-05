@@ -4,6 +4,7 @@ import 'package:geolocator/geolocator.dart';
 import 'package:latlong2/latlong.dart';
 
 import '../core/api/gawago_api.dart';
+import '../core/api/otp_models.dart';
 import '../core/auth/account_role.dart';
 import '../core/errors/api_error.dart';
 import '../core/storage/session_storage.dart';
@@ -13,6 +14,7 @@ import '../shared/utils/map_tile_guard.dart';
 import '../shared/utils/signup_validation.dart';
 import '../shared/widgets/authenticated_shell.dart' show gawagoTextTheme;
 import '../shared/widgets/intro_splash.dart';
+import '../shared/widgets/otp_channel_widgets.dart';
 import '../shared/widgets/otp_code_field.dart';
 import '../features/worker/presentation/worker_home_screen.dart';
 import '../features/household/presentation/household_home_screen.dart';
@@ -1012,16 +1014,16 @@ class _SignupFormPanelState extends State<_SignupFormPanel> {
         final confirmed = await Navigator.of(context).push<bool>(
           MaterialPageRoute(
             builder: (_) => ConfirmEmailScreen(
-              email: created['email']?.toString() ?? _emailController.text,
-              sentTo: created['code_sent_to']?.toString() ?? '',
+              accountRef: created['account_ref']?.toString() ?? '',
+              options: OtpOption.listFrom(created['options']),
             ),
           ),
         );
         if (!mounted) return;
         _showMessage(
           confirmed == true
-              ? 'Email confirmed. Please login to continue.'
-              : 'Account created. Enter the emailed code when you log in.',
+              ? 'Account confirmed. Please login to continue.'
+              : 'Account created. Confirm it with a code when you log in.',
         );
         widget.onLogin();
         return;
@@ -2133,12 +2135,13 @@ class _LoginPanelState extends State<_LoginPanel> {
         final confirmed = await Navigator.of(context).push<bool>(
           MaterialPageRoute(
             builder: (_) => ConfirmEmailScreen(
-              email: error.data?['email']?.toString() ?? '',
+              accountRef: error.data?['account_ref']?.toString() ?? '',
+              options: OtpOption.listFrom(error.data?['options']),
             ),
           ),
         );
         if (mounted && confirmed == true) {
-          _showMessage('Email confirmed. You can log in now.');
+          _showMessage('Account confirmed. You can log in now.');
         }
         return;
       }
@@ -2310,51 +2313,137 @@ class _LoginPanelState extends State<_LoginPanel> {
   }
 }
 
-/// 3-step reset screen matching the web app's forgot-password page exactly:
-/// enter email, enter the OTP in boxed digit fields, then set a new
-/// password -- each its own step rather than one combined dialog.
-/// The step after sign-up when the backend holds a new account until its
-/// emailed code is entered (REQUIRE_SIGNUP_EMAIL_CODE). Pops true once the
+/// The step after sign-up when the backend holds a new account until a
+/// one-time code is entered (REQUIRE_SIGNUP_EMAIL_CODE). Nothing has been sent
+/// on arrival: the person picks email or text message, using only the email
+/// and number they signed up with, then enters the code. Pops true once the
 /// code is accepted.
+///
+/// [accountRef] and [options] come from the sign-up (or sign-in) reply; with
+/// no reference the screen asks for the email or username to find the waiting
+/// account.
 class ConfirmEmailScreen extends StatefulWidget {
-  const ConfirmEmailScreen({super.key, required this.email, this.sentTo = ''});
+  const ConfirmEmailScreen({
+    super.key,
+    this.accountRef = '',
+    this.options = const [],
+  });
 
-  final String email;
-
-  /// Where the backend says the code went, e.g. "you@x.com and by text to
-  /// +63 9•• ••• 4567"; empty when only the email is known.
-  final String sentTo;
+  final String accountRef;
+  final List<OtpOption> options;
 
   @override
   State<ConfirmEmailScreen> createState() => _ConfirmEmailScreenState();
 }
 
+enum _ConfirmStage { find, channel, verify }
+
 class _ConfirmEmailScreenState extends State<ConfirmEmailScreen> {
   static const _codeLength = 6;
 
+  final _identifier = TextEditingController();
+  late String _accountRef = widget.accountRef;
+  late List<OtpOption> _options = widget.options;
+  late String _channel = widget.options.isEmpty
+      ? ''
+      : widget.options.first.channel;
+  late _ConfirmStage _stage = widget.accountRef.isEmpty
+      ? _ConfirmStage.find
+      : _ConfirmStage.channel;
+  String _sentTo = '';
+  int _expiresIn = 0;
+  DateTime? _resendAt;
+  // Changes with every send so the code boxes start empty again.
+  int _sendCount = 0;
   String _code = '';
   bool _busy = false;
-  String? _notice;
   String? _error;
-  // "and by text" only while the backend is actually sending texts.
-  bool _smsOn = false;
 
   @override
-  void initState() {
-    super.initState();
-    GawaGoApi.smsEnabled().then((on) {
-      if (mounted && on) setState(() => _smsOn = true);
+  void dispose() {
+    _identifier.dispose();
+    super.dispose();
+  }
+
+  Future<void> _find() async {
+    if (_identifier.text.trim().isEmpty) {
+      setState(() => _error = 'Enter the email or username you signed up with.');
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _error = null;
     });
+    try {
+      final account = await GawaGoApi.findSignupAccount(_identifier.text);
+      if (!mounted) return;
+      setState(() {
+        _accountRef = account.accountRef;
+        _options = account.options;
+        _channel = account.options.isEmpty ? '' : account.options.first.channel;
+        _stage = _ConfirmStage.channel;
+      });
+    } catch (error) {
+      if (mounted) setState(() => _error = friendlyApiError(error));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  // The picked card, "Resend code" (same channel) or "Send to ... instead".
+  Future<void> _send([String? channel]) async {
+    final chosen = channel ?? _channel;
+    if (chosen.isEmpty) {
+      setState(() => _error = 'Choose where to send the code.');
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final sent = await GawaGoApi.sendSignupCode(
+        accountRef: _accountRef,
+        channel: chosen,
+      );
+      if (!mounted) return;
+      setState(() {
+        _channel = sent.channel.isEmpty ? chosen : sent.channel;
+        _sentTo = sent.sentTo;
+        _expiresIn = sent.expiresIn;
+        if (sent.options.isNotEmpty) _options = sent.options;
+        _resendAt = DateTime.now().add(Duration(seconds: sent.resendIn));
+        _code = '';
+        _sendCount++;
+        _stage = _ConfirmStage.verify;
+      });
+    } on ApiException catch (error) {
+      if (!mounted) return;
+      setState(() {
+        if (error.retryAfter > 0) {
+          _resendAt = DateTime.now().add(Duration(seconds: error.retryAfter));
+        }
+        _error = friendlyApiError(error);
+        // A stale reference can't be used again: find the account once more.
+        if (error.code == 'account_expired') {
+          _accountRef = '';
+          _stage = _ConfirmStage.find;
+        }
+      });
+    } catch (error) {
+      if (mounted) setState(() => _error = friendlyApiError(error));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
   }
 
   Future<void> _confirm() async {
     setState(() {
       _busy = true;
       _error = null;
-      _notice = null;
     });
     try {
-      await GawaGoApi.verifySignupCode(email: widget.email, token: _code);
+      await GawaGoApi.verifySignupCode(accountRef: _accountRef, token: _code);
       if (mounted) Navigator.of(context).pop(true);
     } catch (error) {
       if (mounted) setState(() => _error = friendlyApiError(error));
@@ -2363,22 +2452,117 @@ class _ConfirmEmailScreenState extends State<ConfirmEmailScreen> {
     }
   }
 
-  Future<void> _resend() async {
-    setState(() {
-      _error = null;
-      _notice = null;
-    });
-    try {
-      await GawaGoApi.resendSignupCode(widget.email);
-      if (mounted) {
-        setState(
-          () => _notice = _smsOn
-              ? 'A new code is on its way to ${widget.email}, and by text if your number is on file. Use the newest code.'
-              : 'A new code is on its way to ${widget.email}. Use the newest code.',
-        );
-      }
-    } catch (error) {
-      if (mounted) setState(() => _error = friendlyApiError(error));
+  List<Widget> _buildStage() {
+    switch (_stage) {
+      case _ConfirmStage.find:
+        return [
+          const Text(
+            'Enter the email or username you signed up with.',
+            style: TextStyle(
+              color: GawaGoColors.mutedText,
+              fontSize: 13,
+              height: 1.45,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          const SizedBox(height: 18),
+          const _FormLabel('Email or username'),
+          const SizedBox(height: 8),
+          _TextInput(
+            hint: 'you@example.com or username',
+            controller: _identifier,
+            keyboardType: TextInputType.emailAddress,
+          ),
+          const SizedBox(height: 20),
+          _PrimaryButton(
+            label: _busy ? 'Looking...' : 'Continue',
+            onPressed: _busy ? null : _find,
+          ),
+        ];
+      case _ConfirmStage.channel:
+        return [
+          const Text(
+            'Where should we send your code?',
+            style: TextStyle(
+              color: Colors.white,
+              fontSize: 15,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+          const SizedBox(height: 6),
+          const Text(
+            'Pick one. We only use the email and number you signed up with.',
+            style: TextStyle(
+              color: GawaGoColors.mutedText,
+              fontSize: 12.5,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          const SizedBox(height: 18),
+          if (_options.isEmpty)
+            const _InlineBanner(
+              text:
+                  'This account has no email or mobile number we can send a code to.',
+              isError: true,
+            )
+          else ...[
+            OtpChannelPicker(
+              options: _options,
+              value: _channel,
+              enabled: !_busy,
+              onChanged: (value) => setState(() => _channel = value),
+            ),
+            const SizedBox(height: 10),
+            _PrimaryButton(
+              label: _busy ? 'Sending...' : 'Send Code',
+              onPressed: (_busy || _channel.isEmpty) ? null : _send,
+            ),
+          ],
+        ];
+      case _ConfirmStage.verify:
+        return [
+          Text(
+            'Enter the $_codeLength-digit code',
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 15,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            _sentLine(_channel, _sentTo, _expiresIn),
+            style: const TextStyle(
+              color: GawaGoColors.mutedText,
+              fontSize: 12.5,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          const SizedBox(height: 18),
+          OtpCodeField(
+            key: ValueKey('signup-code-$_sendCount'),
+            length: _codeLength,
+            enabled: !_busy,
+            onChanged: (value) => setState(() => _code = value),
+          ),
+          const SizedBox(height: 20),
+          _PrimaryButton(
+            label: _busy ? 'Checking...' : 'Confirm Account',
+            onPressed: (_busy || _code.length != _codeLength)
+                ? null
+                : _confirm,
+          ),
+          const SizedBox(height: 6),
+          Center(
+            child: OtpResendControls(
+              options: _options,
+              channel: _channel,
+              resendAt: _resendAt,
+              busy: _busy,
+              onSend: _send,
+            ),
+          ),
+        ];
     }
   }
 
@@ -2414,7 +2598,7 @@ class _ConfirmEmailScreenState extends State<ConfirmEmailScreen> {
                           onPressed: () => Navigator.of(context).pop(false),
                         ),
                         const Text(
-                          'Confirm your email',
+                          'Confirm your account',
                           style: TextStyle(
                             color: Colors.white,
                             fontSize: 21,
@@ -2425,55 +2609,11 @@ class _ConfirmEmailScreenState extends State<ConfirmEmailScreen> {
                       ],
                     ),
                     const SizedBox(height: 22),
-                    if (_notice != null) ...[
-                      _InlineBanner(text: _notice!, isError: false),
-                      const SizedBox(height: 14),
-                    ],
                     if (_error != null) ...[
                       _InlineBanner(text: _error!, isError: true),
                       const SizedBox(height: 14),
                     ],
-                    Text(
-                      'Enter the $_codeLength-digit code',
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 15,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      'We sent it to ${widget.sentTo.isNotEmpty
-                          ? widget.sentTo
-                          : widget.email.isEmpty
-                          ? "your email"
-                          : widget.email}.',
-                      style: const TextStyle(
-                        color: GawaGoColors.mutedText,
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    const SizedBox(height: 18),
-                    OtpCodeField(
-                      length: _codeLength,
-                      enabled: !_busy,
-                      onChanged: (value) => setState(() => _code = value),
-                    ),
-                    const SizedBox(height: 20),
-                    _PrimaryButton(
-                      label: _busy ? 'Checking...' : 'Confirm Email',
-                      onPressed: (_busy || _code.length != _codeLength)
-                          ? null
-                          : _confirm,
-                    ),
-                    const SizedBox(height: 10),
-                    Center(
-                      child: TextButton(
-                        onPressed: _busy ? null : _resend,
-                        child: const Text("Didn't get a code? Send another"),
-                      ),
-                    ),
+                    ..._buildStage(),
                   ],
                 ),
               ),
@@ -2485,6 +2625,21 @@ class _ConfirmEmailScreenState extends State<ConfirmEmailScreen> {
   }
 }
 
+/// "We emailed it to jo***@gmail.com. It expires in 5 minutes." -- where the
+/// backend says the code went, not a guess.
+String _sentLine(String channel, String sentTo, int expiresIn) {
+  final verb = channel == 'sms' ? 'texted' : 'emailed';
+  final where = sentTo.isEmpty
+      ? 'We sent it the way you picked.'
+      : 'We $verb it to $sentTo.';
+  final minutes = (expiresIn / 60).round();
+  return expiresIn > 0 ? '$where It expires in $minutes minutes.' : where;
+}
+
+/// Password reset, matching the web's forgot-password page: say which
+/// account (email, username or mobile number), pick one account if a number
+/// is shared, pick where to send the code (email or text message), enter the
+/// code in boxed digit fields, then set a new password.
 class ForgotPasswordScreen extends StatefulWidget {
   const ForgotPasswordScreen({super.key});
 
@@ -2492,44 +2647,69 @@ class ForgotPasswordScreen extends StatefulWidget {
   State<ForgotPasswordScreen> createState() => _ForgotPasswordScreenState();
 }
 
-enum _ResetStep { email, verify, reset, done }
+enum _ResetStep { identify, account, channel, verify, reset, done }
 
 class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
   static const _codeLength = 6;
 
-  final _email = TextEditingController();
+  final _identifier = TextEditingController();
   final _newPassword = TextEditingController();
   final _confirmPassword = TextEditingController();
   String _code = '';
-  // Where the backend sent the code, and the account's username once reset.
+  // The accounts a lookup found, the one picked (as the backend's signed
+  // reference) and the ways it can be sent a code.
+  List<OtpAccount> _accounts = const [];
+  String _accountRef = '';
+  List<OtpOption> _options = const [];
+  String _channel = '';
+  // Where the backend sent the code (masked), and the account's username
+  // once reset.
   String _sentTo = '';
+  int _expiresIn = 0;
+  DateTime? _resendAt;
+  // Changes with every send so the code boxes start empty again.
+  int _sendCount = 0;
   String _username = '';
-  _ResetStep _step = _ResetStep.email;
+  _ResetStep _step = _ResetStep.identify;
   bool _busy = false;
   String? _notice;
   String? _error;
-  // "and by text" only while the backend is actually sending texts.
-  bool _smsOn = false;
-
-  @override
-  void initState() {
-    super.initState();
-    GawaGoApi.smsEnabled().then((on) {
-      if (mounted && on) setState(() => _smsOn = true);
-    });
-  }
 
   @override
   void dispose() {
-    _email.dispose();
+    _identifier.dispose();
     _newPassword.dispose();
     _confirmPassword.dispose();
     super.dispose();
   }
 
-  Future<void> _sendCode() async {
-    if (_email.text.trim().isEmpty) {
-      setState(() => _error = 'Enter your email address or mobile number.');
+  void _applyAccount(OtpAccount account) {
+    _accountRef = account.accountRef;
+    _options = account.options;
+    _channel = account.options.isEmpty ? '' : account.options.first.channel;
+    _code = '';
+  }
+
+  // A stale reference can't be used again: back to the first step.
+  void _restartIfStale(ApiException error) {
+    if (error.code == 'account_expired') _step = _ResetStep.identify;
+  }
+
+  void _restart() {
+    setState(() {
+      _step = _ResetStep.identify;
+      _error = null;
+      _notice = null;
+    });
+  }
+
+  // Looking up sends nothing: one account goes straight to "where should we
+  // send it"; a shared number asks which account first.
+  Future<void> _lookUp() async {
+    if (_identifier.text.trim().isEmpty) {
+      setState(
+        () => _error = 'Enter your email address, username or mobile number.',
+      );
       return;
     }
     setState(() {
@@ -2538,15 +2718,77 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
       _notice = null;
     });
     try {
-      final sentTo = await GawaGoApi.requestPasswordReset(_email.text);
+      final accounts = await GawaGoApi.lookupResetAccounts(_identifier.text);
       if (!mounted) return;
       setState(() {
-        _sentTo = sentTo;
-        _step = _ResetStep.verify;
-        _notice = 'Reset code sent.';
+        _accounts = accounts;
+        if (accounts.isEmpty) {
+          _error = 'No GawaGo account uses that email, username or mobile number.';
+        } else if (accounts.length == 1) {
+          _applyAccount(accounts.first);
+          _step = _ResetStep.channel;
+        } else {
+          _accountRef = '';
+          _options = const [];
+          _channel = '';
+          _step = _ResetStep.account;
+        }
       });
     } catch (error) {
-      setState(() => _error = friendlyApiError(error));
+      if (mounted) setState(() => _error = friendlyApiError(error));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  void _chooseAccount(OtpAccount account) {
+    setState(() {
+      _error = null;
+      _applyAccount(account);
+      _step = _ResetStep.channel;
+    });
+  }
+
+  // Sends through exactly one channel: the card picked, "Resend code" (the
+  // same channel) or "Send to ... instead" (the other one).
+  Future<void> _sendCode([String? channel]) async {
+    final chosen = channel ?? _channel;
+    if (_accountRef.isEmpty || chosen.isEmpty) {
+      setState(() => _error = 'Choose where to send the code.');
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _error = null;
+      _notice = null;
+    });
+    try {
+      final sent = await GawaGoApi.sendResetCode(
+        accountRef: _accountRef,
+        channel: chosen,
+      );
+      if (!mounted) return;
+      setState(() {
+        _channel = sent.channel.isEmpty ? chosen : sent.channel;
+        _sentTo = sent.sentTo;
+        _expiresIn = sent.expiresIn;
+        if (sent.options.isNotEmpty) _options = sent.options;
+        _resendAt = DateTime.now().add(Duration(seconds: sent.resendIn));
+        _code = '';
+        _sendCount++;
+        _step = _ResetStep.verify;
+      });
+    } on ApiException catch (error) {
+      if (!mounted) return;
+      setState(() {
+        if (error.retryAfter > 0) {
+          _resendAt = DateTime.now().add(Duration(seconds: error.retryAfter));
+        }
+        _error = friendlyApiError(error);
+        _restartIfStale(error);
+      });
+    } catch (error) {
+      if (mounted) setState(() => _error = friendlyApiError(error));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -2564,7 +2806,7 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
     });
     try {
       await GawaGoApi.verifyPasswordResetToken(
-        email: _email.text,
+        accountRef: _accountRef,
         token: _code,
       );
       if (!mounted) return;
@@ -2572,8 +2814,14 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
         _step = _ResetStep.reset;
         _notice = 'Code verified.';
       });
+    } on ApiException catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _error = friendlyApiError(error);
+        _restartIfStale(error);
+      });
     } catch (error) {
-      setState(() => _error = friendlyApiError(error));
+      if (mounted) setState(() => _error = friendlyApiError(error));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -2595,7 +2843,7 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
     });
     try {
       final username = await GawaGoApi.resetPassword(
-        email: _email.text,
+        accountRef: _accountRef,
         token: _code,
         newPassword: _newPassword.text,
       );
@@ -2607,8 +2855,14 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
         _step = _ResetStep.done;
         _notice = 'Password reset successful.';
       });
+    } on ApiException catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _error = friendlyApiError(error);
+        _restartIfStale(error);
+      });
     } catch (error) {
-      setState(() => _error = friendlyApiError(error));
+      if (mounted) setState(() => _error = friendlyApiError(error));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -2678,13 +2932,11 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
 
   List<Widget> _buildStep() {
     switch (_step) {
-      case _ResetStep.email:
+      case _ResetStep.identify:
         return [
-          Text(
-            _smsOn
-                ? 'We will send a reset code to your email, and by text when your number is on file.'
-                : 'We will send a reset code to the email on your account.',
-            style: const TextStyle(
+          const Text(
+            "Enter the email, username or mobile number on your account. We'll ask where to send the code next.",
+            style: TextStyle(
               color: GawaGoColors.mutedText,
               fontSize: 13,
               height: 1.45,
@@ -2692,17 +2944,92 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
             ),
           ),
           const SizedBox(height: 18),
-          const _FormLabel('Email or mobile number'),
+          const _FormLabel('Email, username or mobile number'),
           const SizedBox(height: 8),
           _TextInput(
-            hint: 'you@example.com or 0912 345 6789',
-            controller: _email,
+            hint: 'you@example.com, username or 0912 345 6789',
+            controller: _identifier,
             keyboardType: TextInputType.emailAddress,
           ),
           const SizedBox(height: 20),
           _PrimaryButton(
-            label: _busy ? 'Sending...' : 'Send Code',
-            onPressed: _busy ? null : _sendCode,
+            label: _busy ? 'Looking...' : 'Continue',
+            onPressed: _busy ? null : _lookUp,
+          ),
+        ];
+      case _ResetStep.account:
+        return [
+          const Text(
+            'Choose your account',
+            style: TextStyle(
+              color: Colors.white,
+              fontSize: 15,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+          const SizedBox(height: 6),
+          const Text(
+            'More than one account uses that number. Pick the one you want to reset.',
+            style: TextStyle(
+              color: GawaGoColors.mutedText,
+              fontSize: 12.5,
+              height: 1.4,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          const SizedBox(height: 18),
+          OtpAccountPicker(accounts: _accounts, onPicked: _chooseAccount),
+          Center(
+            child: TextButton(
+              onPressed: _restart,
+              child: const Text('Use a different email, username or number'),
+            ),
+          ),
+        ];
+      case _ResetStep.channel:
+        return [
+          const Text(
+            'Where should we send your code?',
+            style: TextStyle(
+              color: Colors.white,
+              fontSize: 15,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+          const SizedBox(height: 6),
+          const Text(
+            'Pick one. We only use the email and number on this account.',
+            style: TextStyle(
+              color: GawaGoColors.mutedText,
+              fontSize: 12.5,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          const SizedBox(height: 18),
+          if (_options.isEmpty)
+            const _InlineBanner(
+              text:
+                  'This account has no email or mobile number we can send a code to.',
+              isError: true,
+            )
+          else ...[
+            OtpChannelPicker(
+              options: _options,
+              value: _channel,
+              enabled: !_busy,
+              onChanged: (value) => setState(() => _channel = value),
+            ),
+            const SizedBox(height: 10),
+            _PrimaryButton(
+              label: _busy ? 'Sending...' : 'Send Code',
+              onPressed: (_busy || _channel.isEmpty) ? null : _sendCode,
+            ),
+          ],
+          Center(
+            child: TextButton(
+              onPressed: _restart,
+              child: const Text('Use a different email, username or number'),
+            ),
           ),
         ];
       case _ResetStep.verify:
@@ -2718,10 +3045,7 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
           ),
           const SizedBox(height: 6),
           Text(
-            // What the backend reports, not a guess: SMS may be off.
-            _sentTo.isNotEmpty
-                ? 'We sent it to $_sentTo.'
-                : 'We sent it to the email on your account.',
+            _sentLine(_channel, _sentTo, _expiresIn),
             textAlign: TextAlign.center,
             style: const TextStyle(
               color: GawaGoColors.mutedText,
@@ -2731,6 +3055,7 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
           ),
           const SizedBox(height: 18),
           OtpCodeField(
+            key: ValueKey('reset-code-$_sendCount'),
             length: _codeLength,
             enabled: !_busy,
             onChanged: (value) => setState(() => _code = value),
@@ -2741,6 +3066,16 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
             onPressed: (_busy || _code.length != _codeLength)
                 ? null
                 : _verifyCode,
+          ),
+          const SizedBox(height: 6),
+          Center(
+            child: OtpResendControls(
+              options: _options,
+              channel: _channel,
+              resendAt: _resendAt,
+              busy: _busy,
+              onSend: _sendCode,
+            ),
           ),
         ];
       case _ResetStep.reset:

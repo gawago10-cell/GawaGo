@@ -3,11 +3,12 @@ import secrets
 from django.conf import settings
 from django.contrib.auth.models import User
 from django.core.mail import send_mail
+from django.db.models import F
 from django.utils import timezone
 
 from apps.accounts.banned import sync_banned_credentials
 from apps.accounts.models import PasswordResetRequest, SignupVerificationRequest, UserProfile, WorkerSkill
-from apps.common.support import readable_date, readable_datetime, support_sentence
+from apps.common.support import readable_date, support_sentence
 from apps.notifications.models import Notification
 from apps.notifications.services import create_notification
 
@@ -40,15 +41,20 @@ def listed_portfolio_skills(user):
     return [skill for skill in user.portfolio_skills.all() if skill_key(skill.skill_name) in listed]
 
 
-RESET_TOKEN_TTL_MINUTES = int(getattr(settings, "PASSWORD_RESET_TOKEN_TTL_MINUTES", 10))
-SIGNUP_TOKEN_TTL_MINUTES = int(getattr(settings, "SIGNUP_VERIFICATION_TOKEN_TTL_MINUTES", 10))
+# A code lives 5 minutes, whoever it goes to and however it is sent. Fixed
+# here rather than read from settings: an old environment value of 10 would
+# quietly keep codes alive twice as long as the screens say.
+OTP_TTL_MINUTES = 5
+RESET_TOKEN_TTL_MINUTES = OTP_TTL_MINUTES
+SIGNUP_TOKEN_TTL_MINUTES = OTP_TTL_MINUTES
+# Wrong tries a code survives, and how long a person waits before asking
+# for the next one (AGENTS.md III.A).
 MAX_RESET_ATTEMPTS = 5
+MAX_SIGNUP_CODE_ATTEMPTS = 5
+OTP_RESEND_COOLDOWN_SECONDS = 60
 
 # 3 or 7 days lifts itself automatically; omitted/None means a permanent block.
 SUSPENSION_DURATION_DAYS_CHOICES = {3, 7}
-# The complaint queue's short suspension: 5 minutes, so a superadmin can watch
-# a suspension begin, the person get told, and the account come back.
-SUSPENSION_DURATION_MINUTES_CHOICES = {5}
 
 
 class SuspensionValidationError(ValueError):
@@ -64,9 +70,7 @@ def parse_blocked_flag(value) -> bool:
     return bool(value)
 
 
-def apply_account_suspension(
-    profile: UserProfile, *, blocked=True, reason="", duration_days=None, duration_minutes=None
-) -> None:
+def apply_account_suspension(profile: UserProfile, *, blocked=True, reason="", duration_days=None) -> None:
     """Suspend (timed or permanent) or restore an account, and notify the
     user. Shared by the complaint-review "block this respondent" action and
     the User Management "suspend this account" action so both stay in sync
@@ -79,8 +83,7 @@ def apply_account_suspension(
     login.
 
     Raises SuspensionValidationError if duration_days isn't 3, 7, or omitted,
-    if duration_minutes isn't 5 or omitted, if both are given, or if a
-    suspension is given no reason.
+    or if a suspension is given no reason.
     """
     blocked = parse_blocked_flag(blocked)
 
@@ -99,22 +102,7 @@ def apply_account_suspension(
         raise SuspensionValidationError("Give a reason for the suspension; the user will see it.")
 
     blocked_until = None
-    duration_text = ""
-    has_days = duration_days not in (None, "", "null")
-    has_minutes = duration_minutes not in (None, "", "null")
-    if blocked and has_days and has_minutes:
-        raise SuspensionValidationError("Give either duration_days or duration_minutes, not both.")
-    if blocked and has_minutes:
-        try:
-            numeric = float(duration_minutes)
-        except (TypeError, ValueError):
-            raise SuspensionValidationError("duration_minutes must be an integer.")
-        if numeric != int(numeric) or int(numeric) not in SUSPENSION_DURATION_MINUTES_CHOICES:
-            raise SuspensionValidationError("duration_minutes must be: 5.")
-        duration_minutes = int(numeric)
-        blocked_until = timezone.now() + timezone.timedelta(minutes=duration_minutes)
-        duration_text = f"{duration_minutes} minutes"
-    if blocked and has_days:
+    if blocked and duration_days not in (None, "", "null"):
         try:
             # A float like 3.5 used to be silently truncated to 3 days.
             numeric = float(duration_days)
@@ -126,7 +114,6 @@ def apply_account_suspension(
         if duration_days not in SUSPENSION_DURATION_DAYS_CHOICES:
             raise SuspensionValidationError("duration_days must be one of: 3, 7.")
         blocked_until = timezone.now() + timezone.timedelta(days=duration_days)
-        duration_text = f"{duration_days} days"
 
     profile.is_blocked = blocked
     profile.blocked_at = timezone.now() if blocked else None
@@ -143,12 +130,10 @@ def apply_account_suspension(
         release_suspended_account(profile.user)
 
     if blocked:
-        title = f"Account suspended for {duration_text}" if blocked_until else "Account blocked"
+        title = f"Account suspended for {duration_days} days" if blocked_until else "Account blocked"
         message = f"Your account has been {'suspended' if blocked_until else 'blocked'} by an administrator."
         if blocked_until:
-            # A minutes-long suspension needs the time of day, not just the date.
-            restored = readable_datetime(blocked_until) if has_minutes else readable_date(blocked_until)
-            message += f" It will be restored automatically on {restored}."
+            message += f" It will be restored automatically on {readable_date(blocked_until)}."
         # Say plainly that no reason was recorded rather than leaving the
         # notice looking truncated.
         if profile.blocked_reason:
@@ -177,15 +162,19 @@ def generate_signup_token() -> str:
     return f"{secrets.randbelow(1_000_000):06d}"
 
 
-def create_password_reset_request(user: User) -> tuple[PasswordResetRequest, str]:
+def create_password_reset_request(user: User, channel: str = "email") -> tuple[PasswordResetRequest, str]:
     token = generate_reset_token()
-    reset_request = PasswordResetRequest.create_request(user, token, ttl_minutes=RESET_TOKEN_TTL_MINUTES)
+    reset_request = PasswordResetRequest.create_request(
+        user, token, ttl_minutes=RESET_TOKEN_TTL_MINUTES, channel=channel
+    )
     return reset_request, token
 
 
-def create_signup_verification_request(user: User) -> tuple[SignupVerificationRequest, str]:
+def create_signup_verification_request(user: User, channel: str = "email") -> tuple[SignupVerificationRequest, str]:
     token = generate_signup_token()
-    signup_request = SignupVerificationRequest.create_request(user, token, ttl_minutes=SIGNUP_TOKEN_TTL_MINUTES)
+    signup_request = SignupVerificationRequest.create_request(
+        user, token, ttl_minutes=SIGNUP_TOKEN_TTL_MINUTES, channel=channel
+    )
     return signup_request, token
 
 
@@ -225,18 +214,11 @@ def accounts_for_phone(phone) -> list[User]:
     return [profile.user for profile in candidates if phone_to_e164(profile.phone) == wanted]
 
 
-def validate_reset_request_for_phone(phone: str, token: str) -> PasswordResetRequest | None:
-    """The phone-number twin of validate_latest_reset_request: the latest
-    live code of any account on that number that matches `token`."""
-    for user in accounts_for_phone(phone):
-        reset_request = validate_latest_reset_request(user.email.strip().lower(), token)
-        if reset_request:
-            return reset_request
-    return None
-
-
-def validate_latest_reset_request(email: str, token: str) -> PasswordResetRequest | None:
-    reset_request = PasswordResetRequest.objects.filter(email=email).order_by("-created_at").first()
+def validate_latest_reset_request(user: User, token: str) -> PasswordResetRequest | None:
+    """The live reset code of this one account, if `token` is it. Found by the
+    account, never by an email address or a phone number: those can be
+    shared, and a code must only ever reset the account it was issued for."""
+    reset_request = PasswordResetRequest.objects.filter(user=user).order_by("-created_at").first()
     if not reset_request:
         return None
     if reset_request.is_expired or reset_request.is_used:
@@ -246,7 +228,6 @@ def validate_latest_reset_request(email: str, token: str) -> PasswordResetReques
     if reset_request.attempts >= MAX_RESET_ATTEMPTS:
         return None
     if not reset_request.verify_token(token):
-        reset_request.attempts += 1
-        reset_request.save(update_fields=["attempts"])
+        PasswordResetRequest.objects.filter(pk=reset_request.pk).update(attempts=F("attempts") + 1)
         return None
     return reset_request

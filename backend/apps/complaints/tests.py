@@ -779,7 +779,7 @@ class ComplaintConfidentialityTests(TestCase):
 
 
 class ComplaintWarningAndShortSuspensionTests(TestCase):
-    """The warning step, the five-minute suspension and the My Complaints job
+    """The warning step, the 3-day suspension and the My Complaints job
     picker (a "File a Complaint" button no longer lives only behind View job)."""
 
     def setUp(self):
@@ -810,39 +810,26 @@ class ComplaintWarningAndShortSuspensionTests(TestCase):
             description="Attitude",
         )
 
-    def test_a_five_minute_suspension_lifts_itself(self):
+    def test_a_three_day_suspension_lifts_itself_and_says_how_long(self):
         authenticate(self.client, self.admin)
         url = reverse("complaint-block-admin", kwargs={"pk": self.complaint.id})
         response = self.client.post(
-            url, {"reason": "Cooling off.", "duration_minutes": 5}, content_type="application/json"
+            url, {"reason": "Cooling off.", "duration_days": 3}, content_type="application/json"
         )
         self.assertEqual(response.status_code, 200)
         self.assertTrue(response.json()["respondent_is_blocked"])
         self.worker_profile.refresh_from_db()
         self.assertAlmostEqual(
-            (self.worker_profile.blocked_until - timezone.now()).total_seconds(), 300, delta=30
+            (self.worker_profile.blocked_until - timezone.now()).total_seconds(), 3 * 86400, delta=60
         )
         notice = Notification.objects.filter(recipient=self.worker).latest("id")
-        self.assertEqual(notice.title, "Account suspended for 5 minutes")
-        # A short suspension names the time of day, not only the date.
-        self.assertIn(" at ", notice.message)
+        self.assertEqual(notice.title, "Account suspended for 3 days")
 
         UserProfile.objects.filter(pk=self.worker_profile.pk).update(
             blocked_until=timezone.now() - timedelta(seconds=1)
         )
         self.worker_profile.refresh_from_db()
         self.assertFalse(self.worker_profile.refresh_block_status())
-
-    def test_only_five_minutes_is_accepted_and_not_alongside_days(self):
-        authenticate(self.client, self.admin)
-        url = reverse("complaint-block-admin", kwargs={"pk": self.complaint.id})
-        for body in (
-            {"reason": "x", "duration_minutes": 10},
-            {"reason": "x", "duration_minutes": 5, "duration_days": 7},
-        ):
-            self.assertEqual(self.client.post(url, body, content_type="application/json").status_code, 400)
-        self.worker_profile.refresh_from_db()
-        self.assertFalse(self.worker_profile.is_blocked)
 
     def test_a_warning_tells_the_person_the_wording_and_nothing_about_a_complaint(self):
         authenticate(self.client, self.admin)

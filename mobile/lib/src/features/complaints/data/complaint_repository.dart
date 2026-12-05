@@ -70,7 +70,6 @@ class ComplaintRepository {
     required bool blocked,
     String reason = '',
     int? durationDays,
-    int? durationMinutes,
   }) async {
     final response = await GawaGoApi.post(
       '/complaints/admin/$complaintId/block/',
@@ -78,7 +77,6 @@ class ComplaintRepository {
         'blocked': blocked,
         'reason': reason,
         'duration_days': durationDays,
-        'duration_minutes': ?durationMinutes,
       },
     );
     return ComplaintReport.fromJson(response);

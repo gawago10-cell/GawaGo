@@ -1,50 +1,105 @@
 import React, { useState } from "react";
+import OtpChannelPicker from "./OtpChannelPicker";
 import OtpCodeInput from "./OtpCodeInput";
-import { resendSignupCode, verifySignupCode } from "../services/backendDataService";
-import { useSmsEnabled } from "../hooks/useSmsEnabled";
+import OtpResendControls from "./OtpResendControls";
+import { findSignupAccount, sendSignupCode, verifySignupCode } from "../services/backendDataService";
 
 const CODE_LENGTH = 6;
+// Seconds to wait before another code if the backend didn't say.
+const DEFAULT_RESEND_SECONDS = 60;
 
 /**
- * The step after sign-up when the backend holds a new account until its
- * emailed code is entered (REQUIRE_SIGNUP_EMAIL_CODE). Same landing shell as
- * Forgot password, so it reads as part of signing up.
+ * The step after sign-up when the backend holds a new account until a
+ * one-time code is entered (REQUIRE_SIGNUP_EMAIL_CODE). Nothing has been sent
+ * yet on arrival: the person picks email or text message, using only the
+ * email and number they signed up with, then enters the code. Same landing
+ * shell as Forgot password, so it reads as part of signing up.
+ *
+ * `accountRef` and `options` come from the sign-up (or sign-in) reply. A
+ * refresh drops them; the screen then asks for the email or username to find
+ * the waiting account again.
  */
-export default function ConfirmEmailView({ email, sentTo = "", onConfirmed, onOpenLogin }) {
-  // A refresh drops the address the sign-up kept in memory; ask for it then.
-  const [address, setAddress] = useState(email || "");
+export default function ConfirmEmailView({ accountRef: initialRef = "", options: initialOptions = [], onConfirmed, onOpenLogin }) {
+  const [accountRef, setAccountRef] = useState(initialRef);
+  const [options, setOptions] = useState(initialOptions || []);
+  const [channel, setChannel] = useState((initialOptions || [])[0]?.channel || "");
+  const [identifier, setIdentifier] = useState("");
+  const [stage, setStage] = useState(initialRef ? "channel" : "find");
+  const [sentTo, setSentTo] = useState("");
+  const [expiresIn, setExpiresIn] = useState(0);
+  const [resendAt, setResendAt] = useState(0);
   const [code, setCode] = useState("");
   const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
   const [loading, setLoading] = useState(false);
-  // "and by text" only while the backend is actually sending texts.
-  const smsEnabled = useSmsEnabled();
 
-  async function handleSubmit(event) {
+  // A stale reference can't be used again: ask for the account once more.
+  function startOverIf(requestError) {
+    if (requestError?.code === "account_expired") {
+      setAccountRef("");
+      setStage("find");
+    }
+  }
+
+  async function handleFind(event) {
     event.preventDefault();
     setLoading(true);
     setError("");
     try {
-      await verifySignupCode(address.trim(), code);
-      onConfirmed?.();
-    } catch (verifyError) {
-      setError(verifyError.message || "That code didn't work. Check it or ask for a new one.");
+      const data = await findSignupAccount(identifier.trim());
+      setAccountRef(data.account_ref);
+      setOptions(data.options || []);
+      setChannel(data.options?.[0]?.channel || "");
+      setStage("channel");
+    } catch (findError) {
+      setError(findError.message || "We couldn't find an account waiting for a code.");
     } finally {
       setLoading(false);
     }
   }
 
-  async function handleResend() {
+  // The picked card, "Resend code" (same channel) or "Send to ... instead".
+  async function handleSend(nextChannel) {
+    const chosen = typeof nextChannel === "string" && nextChannel ? nextChannel : channel;
+    if (!chosen) {
+      setError("Choose where to send the code.");
+      return;
+    }
+    setLoading(true);
     setError("");
     try {
-      await resendSignupCode(address.trim());
-      setNotice(
-        smsEnabled
-          ? `A new code is on its way to ${address.trim()}, and by text if your number is on file. Use the newest code.`
-          : `A new code is on its way to ${address.trim()}. Use the newest code.`,
-      );
-    } catch (resendError) {
-      setError(resendError.message || "Unable to send another code right now.");
+      const data = await sendSignupCode(accountRef, chosen);
+      setChannel(data.channel || chosen);
+      setSentTo(data.sent_to || "");
+      setExpiresIn(Number(data.expires_in) || 0);
+      if (data.options?.length) {
+        setOptions(data.options);
+      }
+      setResendAt(Date.now() + (Number(data.resend_in) || DEFAULT_RESEND_SECONDS) * 1000);
+      setCode("");
+      setStage("verify");
+    } catch (sendError) {
+      if (sendError.retryAfter) {
+        setResendAt(Date.now() + sendError.retryAfter * 1000);
+      }
+      setError(sendError.message || "Unable to send a code right now.");
+      startOverIf(sendError);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleVerify(event) {
+    event.preventDefault();
+    setLoading(true);
+    setError("");
+    try {
+      await verifySignupCode(accountRef, code);
+      onConfirmed?.();
+    } catch (verifyError) {
+      setError(verifyError.message || "That code didn't work. Check it or ask for a new one.");
+      startOverIf(verifyError);
+    } finally {
+      setLoading(false);
     }
   }
 
@@ -71,77 +126,139 @@ export default function ConfirmEmailView({ email, sentTo = "", onConfirmed, onOp
                 <h1 className="display-5 fw-bold mb-3 hero-title">
                   Confirm your
                   <br />
-                  email.
+                  account.
                 </h1>
                 <p className="lead hero-subtitle mb-4">
-                  This keeps your notices and password resets going to an address you own.
+                  This keeps your notices and password resets going to an email and number you own.
                 </p>
               </div>
-              <aside className="home-login-card" aria-label="Confirm email panel">
-                <form onSubmit={handleSubmit}>
-                  <div className="home-login-form-head">
-                    <div>
-                      <h2>Enter the 6-digit code</h2>
-                      <p>
-                        {email
-                          ? `We sent it to ${sentTo || email}.`
-                          : "Enter the email you signed up with and its code."}
-                      </p>
+              <aside className="home-login-card" aria-label="Confirm account panel">
+                {stage === "find" && (
+                  <form onSubmit={handleFind}>
+                    <div className="home-login-form-head">
+                      <div>
+                        <h2>Find your account</h2>
+                        <p>Enter the email or username you signed up with.</p>
+                      </div>
                     </div>
-                  </div>
-                  {error && (
-                    <div className="home-login-error" role="alert">
-                      {error}
-                    </div>
-                  )}
-                  {notice && (
-                    <div className="home-login-notice" role="status">
-                      {notice}
-                    </div>
-                  )}
-                  {!email && (
+                    {error && (
+                      <div className="home-login-error" role="alert">
+                        {error}
+                      </div>
+                    )}
                     <div className="mb-3">
-                      <label className="form-label" htmlFor="signup-code-email">
-                        Email address
+                      <label className="form-label" htmlFor="signup-code-identifier">
+                        Email or username
                       </label>
                       <input
-                        id="signup-code-email"
-                        type="email"
+                        id="signup-code-identifier"
+                        type="text"
+                        autoComplete="username"
                         className="form-control"
-                        value={address}
-                        onChange={(event) => setAddress(event.target.value)}
+                        value={identifier}
+                        onChange={(event) => setIdentifier(event.target.value)}
                         required
                       />
                     </div>
-                  )}
-                  <div className="mb-3">
-                    <OtpCodeInput
-                      id="signup-code"
-                      length={CODE_LENGTH}
-                      name="code"
-                      value={code}
-                      onChange={(event) => setCode(event.target.value)}
-                      disabled={loading}
-                    />
-                  </div>
-                  <button
-                    className="btn btn-primary w-100 home-login-submit"
-                    type="submit"
-                    disabled={loading || code.length !== CODE_LENGTH || !address.trim()}
-                  >
-                    {loading ? "Checking..." : "Confirm Email"}
-                  </button>
-                  <div className="text-center mt-3">
                     <button
-                      type="button"
-                      className="btn btn-link btn-sm text-decoration-none p-0"
-                      onClick={handleResend}
-                      disabled={!address.trim()}
+                      className="btn btn-primary w-100 home-login-submit"
+                      type="submit"
+                      disabled={loading || !identifier.trim()}
                     >
-                      Didn't get a code? Send another
+                      {loading ? "Looking..." : "Continue"}
                     </button>
-                  </div>
-                </form>
+                  </form>
+                )}
+
+                {stage === "channel" && (
+                  <form
+                    onSubmit={(event) => {
+                      event.preventDefault();
+                      handleSend(channel);
+                    }}
+                  >
+                    <div className="home-login-form-head">
+                      <div>
+                        <h2>Where should we send your code?</h2>
+                        <p>Pick one. We only use the email and number you signed up with.</p>
+                      </div>
+                    </div>
+                    {error && (
+                      <div className="home-login-error" role="alert">
+                        {error}
+                      </div>
+                    )}
+                    {options.length === 0 ? (
+                      <div className="home-login-error" role="alert">
+                        This account has no email or mobile number we can send a code to.
+                      </div>
+                    ) : (
+                      <>
+                        <div className="mb-3">
+                          <OtpChannelPicker
+                            options={options}
+                            value={channel}
+                            onChange={setChannel}
+                            disabled={loading}
+                            name="signup-channel"
+                          />
+                        </div>
+                        <button
+                          className="btn btn-primary w-100 home-login-submit"
+                          type="submit"
+                          disabled={loading || !channel}
+                        >
+                          {loading ? "Sending..." : "Send Code"}
+                        </button>
+                      </>
+                    )}
+                  </form>
+                )}
+
+                {stage === "verify" && (
+                  <form onSubmit={handleVerify}>
+                    <div className="home-login-form-head">
+                      <div>
+                        <h2>Enter the {CODE_LENGTH}-digit code</h2>
+                        <p>
+                          {sentTo
+                            ? `We ${channel === "sms" ? "texted" : "emailed"} it to ${sentTo}.`
+                            : "We sent it the way you picked."}
+                          {expiresIn ? ` It expires in ${Math.round(expiresIn / 60)} minutes.` : ""}
+                        </p>
+                      </div>
+                    </div>
+                    {error && (
+                      <div className="home-login-error" role="alert">
+                        {error}
+                      </div>
+                    )}
+                    <div className="mb-3">
+                      <OtpCodeInput
+                        id="signup-code"
+                        length={CODE_LENGTH}
+                        name="code"
+                        value={code}
+                        onChange={(event) => setCode(event.target.value)}
+                        disabled={loading}
+                      />
+                    </div>
+                    <button
+                      className="btn btn-primary w-100 home-login-submit"
+                      type="submit"
+                      disabled={loading || code.length !== CODE_LENGTH}
+                    >
+                      {loading ? "Checking..." : "Confirm Account"}
+                    </button>
+                    <OtpResendControls
+                      options={options}
+                      channel={channel}
+                      resendAt={resendAt}
+                      loading={loading}
+                      onSend={handleSend}
+                    />
+                  </form>
+                )}
               </aside>
             </div>
           </div>

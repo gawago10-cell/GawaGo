@@ -1,27 +1,59 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 vi.mock("../services/backendDataService", () => ({
+  findSignupAccount: vi.fn(),
+  sendSignupCode: vi.fn(),
   verifySignupCode: vi.fn(async () => ({ detail: "ok" })),
-  resendSignupCode: vi.fn(async () => ({ detail: "sent" })),
 }));
-// Whether SMS is on; off unless a test says otherwise.
-vi.mock("../hooks/useSmsEnabled", () => ({ useSmsEnabled: vi.fn(() => false) }));
 
-import { resendSignupCode, verifySignupCode } from "../services/backendDataService";
-import { useSmsEnabled } from "../hooks/useSmsEnabled";
+import { findSignupAccount, sendSignupCode, verifySignupCode } from "../services/backendDataService";
 import ConfirmEmailView from "./ConfirmEmailView";
 
+const EMAIL_OPTION = { channel: "email", label: "Email", masked: "ne***@example.com" };
+const SMS_OPTION = { channel: "sms", label: "Text message", masked: "0917****7" };
+
+function sentReply(channel = "email", sentTo = "ne***@example.com") {
+  return { channel, sent_to: sentTo, resend_in: 60, expires_in: 300, options: [EMAIL_OPTION, SMS_OPTION] };
+}
+
+function renderView(props = {}) {
+  return render(
+    <ConfirmEmailView
+      accountRef="ref-1"
+      options={[EMAIL_OPTION, SMS_OPTION]}
+      onConfirmed={() => {}}
+      onOpenLogin={() => {}}
+      {...props}
+    />,
+  );
+}
+
 describe("ConfirmEmailView", () => {
-  afterEach(() => {
-    useSmsEnabled.mockReturnValue(false);
+  it("sends nothing until a channel is chosen, then sends only through it", async () => {
+    sendSignupCode.mockResolvedValueOnce(sentReply("sms", "0917****7"));
+    renderView();
+    expect(sendSignupCode).not.toHaveBeenCalled();
+    expect(screen.getByText("ne***@example.com")).toBeTruthy();
+    expect(screen.getByText("0917****7")).toBeTruthy();
+
+    fireEvent.click(screen.getAllByRole("radio")[1]);
+    fireEvent.click(screen.getByRole("button", { name: "Send Code" }));
+    await waitFor(() => expect(sendSignupCode).toHaveBeenCalledWith("ref-1", "sms"));
+    expect(await screen.findByText(/We texted it to 0917\*\*\*\*7\./)).toBeTruthy();
   });
 
-  it("sends the 6-digit code and moves on once it's accepted", async () => {
+  it("hides the text option for an account with no number", () => {
+    renderView({ options: [EMAIL_OPTION] });
+    expect(screen.getAllByRole("radio")).toHaveLength(1);
+  });
+
+  it("confirms with the 6-digit code and moves on once it's accepted", async () => {
+    sendSignupCode.mockResolvedValueOnce(sentReply());
     const onConfirmed = vi.fn();
-    const { container } = render(<ConfirmEmailView email="new@example.com" onConfirmed={onConfirmed} onOpenLogin={() => {}} />);
-    expect(screen.getByText("We sent it to new@example.com.")).toBeTruthy();
-    const submit = screen.getByRole("button", { name: "Confirm Email" });
+    const { container } = renderView({ onConfirmed });
+    fireEvent.click(screen.getByRole("button", { name: "Send Code" }));
+    const submit = await screen.findByRole("button", { name: "Confirm Account" });
     expect(submit.disabled).toBe(true);
 
     const boxes = container.querySelectorAll("input");
@@ -29,50 +61,36 @@ describe("ConfirmEmailView", () => {
     await waitFor(() => expect(submit.disabled).toBe(false));
     fireEvent.click(submit);
     await waitFor(() => expect(onConfirmed).toHaveBeenCalled());
-    expect(verifySignupCode).toHaveBeenCalledWith("new@example.com", "123456");
+    expect(verifySignupCode).toHaveBeenCalledWith("ref-1", "123456");
   });
 
-  it("asks for the address when a refresh lost it", async () => {
-    const { container } = render(<ConfirmEmailView email="" onConfirmed={() => {}} onOpenLogin={() => {}} />);
-    const submit = screen.getByRole("button", { name: "Confirm Email" });
-    fireEvent.paste(container.querySelector("input[inputmode=numeric]"), { clipboardData: { getData: () => "654321" } });
-    expect(submit.disabled).toBe(true);
-    fireEvent.change(screen.getByLabelText("Email address"), { target: { value: "new@example.com" } });
-    await waitFor(() => expect(submit.disabled).toBe(false));
-    fireEvent.click(submit);
-    await waitFor(() => expect(verifySignupCode).toHaveBeenCalledWith("new@example.com", "654321"));
+  it("keeps the channel on resend, waits out the cooldown and can switch", async () => {
+    sendSignupCode.mockResolvedValue(sentReply());
+    renderView();
+    fireEvent.click(screen.getByRole("button", { name: "Send Code" }));
+    const resend = await screen.findByRole("button", { name: /Resend code in \d+s/ });
+    // The backend's wait of a minute applies to both buttons.
+    expect(resend.disabled).toBe(true);
+    expect(screen.getByRole("button", { name: "Send by text message instead" }).disabled).toBe(true);
   });
 
-  it("can ask for another code", async () => {
-    render(<ConfirmEmailView email="new@example.com" onConfirmed={() => {}} onOpenLogin={() => {}} />);
-    fireEvent.click(screen.getByRole("button", { name: "Didn't get a code? Send another" }));
-    expect(
-      await screen.findByText("A new code is on its way to new@example.com. Use the newest code."),
-    ).toBeTruthy();
-    expect(resendSignupCode).toHaveBeenCalledWith("new@example.com");
-    expect(screen.queryByText(/by text/)).toBeNull();
+  it("asks for the email or username when a refresh lost the account", async () => {
+    findSignupAccount.mockResolvedValueOnce({ account_ref: "ref-2", options: [EMAIL_OPTION] });
+    renderView({ accountRef: "", options: [] });
+    const input = screen.getByLabelText("Email or username");
+    fireEvent.change(input, { target: { value: "new@example.com" } });
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    await waitFor(() => expect(findSignupAccount).toHaveBeenCalledWith("new@example.com"));
+    expect(await screen.findByText("Where should we send your code?")).toBeTruthy();
   });
 
-  it("mentions the text only while SMS is on", async () => {
-    useSmsEnabled.mockReturnValue(true);
-    render(<ConfirmEmailView email="new@example.com" onConfirmed={() => {}} onOpenLogin={() => {}} />);
-    fireEvent.click(screen.getByRole("button", { name: "Didn't get a code? Send another" }));
-    expect(
-      await screen.findByText(
-        "A new code is on its way to new@example.com, and by text if your number is on file. Use the newest code.",
-      ),
-    ).toBeTruthy();
-  });
-
-  it("says where the backend sent the code, text included", () => {
-    render(
-      <ConfirmEmailView
-        email="new@example.com"
-        sentTo="new@example.com and by text to +63 9•• ••• 4567"
-        onConfirmed={() => {}}
-        onOpenLogin={() => {}}
-      />,
-    );
-    expect(screen.getByText("We sent it to new@example.com and by text to +63 9•• ••• 4567.")).toBeTruthy();
+  it("shows the backend's reason when a code can't be sent", async () => {
+    const error = Object.assign(new Error("We couldn't send the code by text message right now. Try email instead."), {
+      code: "send_failed",
+    });
+    sendSignupCode.mockRejectedValueOnce(error);
+    renderView();
+    fireEvent.click(screen.getByRole("button", { name: "Send Code" }));
+    expect((await screen.findByRole("alert")).textContent).toMatch(/Try email instead/);
   });
 });

@@ -356,19 +356,17 @@ class _ReviewSheetState extends State<_ReviewSheet> {
     }
   }
 
-  /// [durationDays] of 7 or [durationMinutes] of 5 is a timed suspension that
-  /// lifts itself; neither is a permanent block.
-  Future<void> _suspend({int? durationDays, int? durationMinutes}) async {
+  /// [durationDays] of 3 or 7 is a timed suspension that lifts itself;
+  /// null is a permanent block.
+  Future<void> _suspend(int? durationDays) async {
     final complaint = _current;
     if (complaint.respondentUsername.isEmpty) return;
 
     // Worded like the web dialog: a permanent block says so, and the button
     // names the action. The reason is required here rather than refused by
     // the server after the dialog closed (mobile admin audit, 2026-11-22).
-    final permanent = durationDays == null && durationMinutes == null;
-    final length = durationMinutes != null
-        ? '$durationMinutes minutes'
-        : '$durationDays days';
+    final permanent = durationDays == null;
+    final length = '$durationDays days';
     final username = complaint.respondentUsername;
     final actionLabel = permanent ? 'Block permanently' : 'Suspend $length';
     String reason = '';
@@ -440,7 +438,6 @@ class _ReviewSheetState extends State<_ReviewSheet> {
       blocked: true,
       reason: reason,
       durationDays: durationDays,
-      durationMinutes: durationMinutes,
     );
   }
 
@@ -448,7 +445,6 @@ class _ReviewSheetState extends State<_ReviewSheet> {
     required bool blocked,
     String reason = '',
     int? durationDays,
-    int? durationMinutes,
   }) async {
     setState(() {
       _saving = true;
@@ -460,7 +456,6 @@ class _ReviewSheetState extends State<_ReviewSheet> {
         blocked: blocked,
         reason: reason,
         durationDays: durationDays,
-        durationMinutes: durationMinutes,
       );
       if (mounted) setState(() => _current = updated);
     } catch (error) {
@@ -627,17 +622,17 @@ class _ReviewSheetState extends State<_ReviewSheet> {
                         onPressed:
                             _saving || _current.respondentUsername.isEmpty
                             ? null
-                            : () => _suspend(durationMinutes: 5),
+                            : () => _suspend(3),
                         icon: const Icon(Icons.schedule, size: 18),
                         label: Text(
-                          'Suspend ${_current.respondentUsername} 5 Minutes',
+                          'Suspend ${_current.respondentUsername} 3 Days',
                         ),
                       ),
                       OutlinedButton.icon(
                         onPressed:
                             _saving || _current.respondentUsername.isEmpty
                             ? null
-                            : () => _suspend(durationDays: 7),
+                            : () => _suspend(7),
                         icon: const Icon(Icons.schedule, size: 18),
                         label: const Text('Suspend 7 Days'),
                       ),
@@ -645,7 +640,7 @@ class _ReviewSheetState extends State<_ReviewSheet> {
                         onPressed:
                             _saving || _current.respondentUsername.isEmpty
                             ? null
-                            : () => _suspend(),
+                            : () => _suspend(null),
                         icon: const Icon(Icons.block, size: 18),
                         label: const Text('Block Permanently'),
                       ),
