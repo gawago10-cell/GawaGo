@@ -147,7 +147,11 @@ export default function HomeView({
                 />
               </div>
               <div className="admin-portal-form-row">
-                <button className="btn btn-link btn-sm text-decoration-none p-0" type="button" onClick={onOpenForgotPassword}>
+                <button
+                  className="btn btn-link btn-sm text-decoration-none p-0"
+                  type="button"
+                  onClick={() => onOpenForgotPassword({ identifier: loginForm.username })}
+                >
                   Forgot password?
                 </button>
               </div>
@@ -332,7 +336,11 @@ export default function HomeView({
                       />
                     </div>
                     <div className="text-end mb-3">
-                      <button className="btn btn-link btn-sm text-decoration-none p-0" type="button" onClick={onOpenForgotPassword}>
+                      <button
+                        className="btn btn-link btn-sm text-decoration-none p-0"
+                        type="button"
+                        onClick={() => onOpenForgotPassword({ identifier: loginForm.username })}
+                      >
                         Forgot your password?
                       </button>
                     </div>

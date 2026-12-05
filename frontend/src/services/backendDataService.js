@@ -926,28 +926,6 @@ export async function fetchSmsEnabled() {
   }
 }
 
-export async function fetchSmsGatewayStatus() {
-  const response = await apiRequest("common/sms-gateway/", { auth: true, suppressUnauthorized: true });
-  if (!response.ok) {
-    return null;
-  }
-  return readResponseData(response);
-}
-
-/** Sends the fixed GawaGo test text to `phone`; throws with the backend's reason. */
-export async function sendSmsGatewayTest(phone) {
-  const response = await apiRequest("common/sms-gateway/", {
-    method: "POST",
-    auth: true,
-    body: { phone },
-  });
-  const data = await readResponseData(response);
-  if (!response.ok) {
-    throw new Error(data?.detail || "The test text didn't go out.");
-  }
-  return data;
-}
-
 // --- Text blast (superadmin: Admin Management > Text Messages) -----------------
 // Recipients are re-checked on the server when a blast is made; the list here
 // is only for choosing from. Sent = the SMS Gate phone accepted the text.

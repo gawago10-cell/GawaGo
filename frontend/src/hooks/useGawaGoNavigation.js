@@ -81,11 +81,17 @@ export function useGawaGoNavigation({
     setView("login");
   }
 
-  function openForgotPassword() {
+  // The login screen passes what was typed there ({ identifier }), so the
+  // reset starts from that account: the "Which account?" list, or straight to
+  // where to send the code. Buttons that pass their click event (or nothing)
+  // start from a blank form.
+  function openForgotPassword(typed) {
+    const identifier =
+      typed && typeof typed === "object" && !("preventDefault" in typed) ? String(typed.identifier || "").trim() : "";
     setForgotPasswordStep("email");
     setForgotPasswordNotice("");
     setForgotPasswordError("");
-    setForgotPasswordForm({ ...EMPTY_FORGOT_PASSWORD_FORM });
+    setForgotPasswordForm({ ...EMPTY_FORGOT_PASSWORD_FORM, email: identifier, autoLookup: Boolean(identifier) });
     setView("forgot-password");
   }
 

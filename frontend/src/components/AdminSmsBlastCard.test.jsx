@@ -74,7 +74,30 @@ describe("Text blast card", () => {
     expect(screen.getAllByText("Verified").length).toBeGreaterThan(0);
     expect(screen.getByText("Pending")).toBeTruthy();
     expect(screen.getByText("0 selected")).toBeTruthy();
-    expect(screen.getByText("0 recipients · demo accounts skipped")).toBeTruthy();
+    expect(screen.getByText("0 recipients")).toBeTruthy();
+  });
+
+  it("lists accounts that can't be texted too, greyed out with the reason", async () => {
+    fetchSmsBlastLimits.mockResolvedValue({ enabled: true, segment_length: 160, max_length: 300 });
+    fetchSmsBlasts.mockResolvedValue({ results: [], next: null, count: 0 });
+    fetchSmsBlastRecipients.mockResolvedValue([
+      ...PEOPLE,
+      { id: 9, name: "Demo Household", first_name: "Demo", phone: "", role: "household", role_label: "Household", verified: true, blocked: "demo", blocked_label: "Demo account, never texted" },
+      { id: 10, name: "Sam Twin", first_name: "Sam", phone: "0994 727 6312", role: "household", role_label: "Household", verified: true, blocked: "same_number", blocked_label: "Same number as Maria Santos" },
+    ]);
+    render(<AdminSmsBlastCard />);
+    await loaded();
+    expect(screen.getByText("Demo Household")).toBeTruthy();
+    expect(screen.getByText("Demo account, never texted")).toBeTruthy();
+    expect(screen.getByText("Same number as Maria Santos")).toBeTruthy();
+    const demoBox = screen.getByRole("checkbox", { name: /Demo Household/ });
+    expect(demoBox.disabled).toBe(true);
+    expect(screen.getByRole("checkbox", { name: /^Maria Santos/ }).disabled).toBe(false);
+    // Select-all ticks only the people who can be texted.
+    fireEvent.click(screen.getByLabelText("Select all shown"));
+    expect(screen.getByText("3 selected")).toBeTruthy();
+    expect(demoBox.checked).toBe(false);
+    expect(screen.getByText("3 recipients · 2 listed can't be texted (demo, suspended, no usable number or a shared number)")).toBeTruthy();
   });
 
   it("filters with the chips and the search box through the backend", async () => {
@@ -100,7 +123,7 @@ describe("Text blast card", () => {
     await loaded();
     fireEvent.click(screen.getByLabelText("Select all shown"));
     expect(screen.getByText("3 selected")).toBeTruthy();
-    expect(screen.getByText("3 recipients · demo accounts skipped")).toBeTruthy();
+    expect(screen.getByText("3 recipients")).toBeTruthy();
 
     fireEvent.change(screen.getByLabelText("Message"), { target: { value: "Hi {name}, may bagong update." } });
     expect(screen.getByText("3. Preview (Maria)")).toBeTruthy();
@@ -173,6 +196,26 @@ describe("Text blast card", () => {
     expect(screen.getByLabelText("Message").value).toBe("");
     expect(screen.getByText("0 selected")).toBeTruthy();
     expect(fetchSmsBlasts.mock.calls.length).toBeGreaterThan(1);
+  });
+
+  it("counts and sends one text per number when two ticked people share it", async () => {
+    setUp();
+    // Maria (worker) and a household on the same number, ticked under different filters.
+    fetchSmsBlastRecipients.mockResolvedValueOnce(PEOPLE).mockResolvedValue([
+      { id: 5, name: "Maria Home", first_name: "Maria", phone: "0994 727 6312", role: "household", role_label: "Household", verified: true },
+    ]);
+    createSmsBlast.mockResolvedValue({ ...BLAST, id: 9, total: 1, sent: 0, failed: 0, pending: 1, skipped: 0 });
+    await loaded();
+    fireEvent.click(screen.getByRole("checkbox", { name: /Maria Santos/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Households" }));
+    await screen.findByText("Maria Home");
+    fireEvent.click(screen.getByRole("checkbox", { name: /Maria Home/ }));
+    // Two ticks, one number: one recipient.
+    expect(screen.getByText("1 selected")).toBeTruthy();
+    expect(screen.getByText("1 recipient")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Message"), { target: { value: "Hello" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send text blast" }));
+    await waitFor(() => expect(createSmsBlast).toHaveBeenCalledWith({ message: "Hello", recipientIds: [1] }));
   });
 
   it("shows the backend's refusal and keeps what was typed", async () => {

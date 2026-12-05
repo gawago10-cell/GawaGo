@@ -17,7 +17,7 @@ from rest_framework.throttling import ScopedRateThrottle
 
 from apps.accounts.models import UserProfile
 from apps.common.models import AdminActionLog, SmsBlast, SmsBlastRecipient
-from apps.common.sms_blast import INTERRUPTED_NOTE, send_sms_blast
+from apps.common.sms_blast import INTERRUPTED_NOTE, candidates, send_sms_blast
 from apps.common.test_flow_fixes import make_user
 from apps.common.test_sms import SMS_ON, FakeGateway, gateway
 
@@ -111,7 +111,7 @@ class WhoCanBeTextedTests(BlastTestCase):
         by_name = {row["name"]: row for row in data["results"]}
         self.assertFalse(by_name["Ana Reyes"]["verified"])
 
-    def test_demo_suspended_inactive_numberless_and_admin_accounts_are_left_out(self):
+    def test_everyone_is_listed_and_those_who_cannot_be_texted_say_why(self):
         demo = make_user("demo1", HOUSEHOLD, phone=number(10))
         demo.email = "gawago10+demo50.demo1@gmail.com"
         demo.save()
@@ -128,15 +128,49 @@ class WhoCanBeTextedTests(BlastTestCase):
         make_user("badphone", WORKER, phone="12345")
         make_user("staffer", staff=True)
 
-        names = {row["username"] for row in self.listed()["results"]}
-        # An ended suspension doesn't exclude anyone; every other case does.
-        self.assertEqual(names, {"maria", "jun", "ana", "expired"})
+        rows = {row["username"]: row for row in self.listed()["results"]}
+        # Staff and not-yet-active accounts are not "users" here; everyone
+        # else is listed. An ended suspension doesn't block anyone.
+        self.assertEqual(
+            set(rows), {"maria", "jun", "ana", "expired", "demo1", "suspended", "nophone", "badphone"}
+        )
+        self.assertEqual(
+            {name: row["blocked"] for name, row in rows.items() if row["blocked"]},
+            {"demo1": "demo", "suspended": "suspended", "nophone": "no_number", "badphone": "no_number"},
+        )
+        self.assertEqual(rows["demo1"]["blocked_label"], "Demo account, never texted")
+        # A demo account's made-up number is never shown.
+        self.assertEqual(rows["demo1"]["phone"], "")
+        # Those who can be texted come first.
+        order = [row["blocked"] for row in self.listed()["results"]]
+        self.assertEqual(order, sorted(order, key=bool))
 
-    def test_a_shared_number_is_one_recipient(self):
+    def test_the_ticked_list_is_exactly_who_a_blast_would_text(self):
+        demo = make_user("demo1", HOUSEHOLD, phone=number(10))
+        demo.email = "gawago10+demo50.demo1@gmail.com"
+        demo.save()
+        make_user("maria_home", HOUSEHOLD, phone="09171230001")
+        make_user("nophone", WORKER, phone="")
+        for params in ({}, {"role": "worker"}, {"verified": "true"}, {"q": "mar"}):
+            listed = {row["id"] for row in self.listed(**params)["results"] if not row["blocked"]}
+            texted = {
+                entry["id"]
+                for entry in candidates(
+                    role=params.get("role", ""),
+                    verified=True if params.get("verified") == "true" else None,
+                    query=params.get("q", ""),
+                )
+            }
+            self.assertEqual(listed, texted, params)
+
+    def test_a_shared_number_is_listed_once_and_the_other_account_says_so(self):
         twin = make_user("maria_home", HOUSEHOLD, phone="09171230001")
         data = self.listed()
-        self.assertEqual(data["count"], 3)
-        self.assertNotIn(twin.username, {row["username"] for row in data["results"]})
+        rows = {row["username"]: row for row in data["results"]}
+        self.assertEqual(data["count"], 4)
+        self.assertEqual(rows["maria"]["blocked"], "")
+        self.assertEqual(rows[twin.username]["blocked"], "same_number")
+        self.assertEqual(rows[twin.username]["blocked_label"], "Same number as Maria Santos")
 
     def test_filters_and_search(self):
         self.assertEqual({r["username"] for r in self.listed(role="worker")["results"]}, {"maria", "ana"})

@@ -82,6 +82,67 @@ void main() {
     expect(logins.last['username'], 'juan@gmail.com');
   });
 
+  testWidgets('Forgot your password? on login uses the email already typed', (
+    tester,
+  ) async {
+    final lookups = <Map<String, dynamic>>[];
+    GawaGoApi.setClient(
+      MockClient((request) async {
+        if (request.url.path.endsWith('/forgot-password/lookup/')) {
+          lookups.add(jsonDecode(request.body) as Map<String, dynamic>);
+          return http.Response(
+            jsonEncode({
+              'heading': '2 accounts use ju***@gmail.com. Pick the one you want to reset.',
+              'accounts': [
+                {
+                  'account_ref': 'ref-h',
+                  'label': 'Household',
+                  'role': 'household',
+                  'display_name': 'Juan Home',
+                  'username': 'juan_h',
+                  'masked_email': 'ju***@gmail.com',
+                  'masked_phone': '',
+                  'options': [
+                    {'channel': 'email', 'label': 'Email', 'masked': 'ju***@gmail.com'},
+                  ],
+                },
+                {
+                  'account_ref': 'ref-w',
+                  'label': 'Worker',
+                  'role': 'worker',
+                  'display_name': 'Juan Work',
+                  'username': 'juan_w',
+                  'masked_email': 'ju***@gmail.com',
+                  'masked_phone': '',
+                  'options': [
+                    {'channel': 'email', 'label': 'Email', 'masked': 'ju***@gmail.com'},
+                  ],
+                },
+              ],
+            }),
+            200,
+          );
+        }
+        return http.Response('{}', 404);
+      }),
+    );
+    await tester.pumpWidget(const GawaGoApp());
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Login').first);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).at(0), 'juan@gmail.com');
+    final forgot = find.text('Forgot your password?');
+    await tester.ensureVisible(forgot);
+    await tester.tap(forgot);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Which account?'), findsOneWidget);
+    expect(lookups, [
+      {'identifier': 'juan@gmail.com'},
+    ]);
+    expect(find.text('@juan_h'), findsOneWidget);
+  });
+
   testWidgets('sign-up says which role the email has and blocks a repeat', (
     tester,
   ) async {

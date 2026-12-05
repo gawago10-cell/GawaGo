@@ -159,6 +159,62 @@ void main() {
     expect(sends(requests), isEmpty);
   });
 
+  testWidgets('coming from login with an email typed skips the first step', (
+    tester,
+  ) async {
+    final requests = backend(
+      accounts: [
+        account('ref-h', 'Household', 'fe***@gmail.com', [email, sms]),
+        account('ref-w', 'Worker', 'fe***@gmail.com', [email]),
+      ],
+      lookupHeading: '2 accounts use fe***@gmail.com. Pick the one you want to reset.',
+    );
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: ForgotPasswordScreen(initialIdentifier: 'felix@gmail.com'),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Straight to "Which account?": the person typed the email once.
+    expect(find.text('Which account?'), findsOneWidget);
+    expect(find.text('Reset your password'), findsOneWidget);
+    expect(find.text('Email, username or mobile number'), findsNothing);
+    final lookups = [
+      for (final request in requests)
+        if (request.url.path.endsWith('/forgot-password/lookup/')) request,
+    ];
+    expect(lookups, hasLength(1));
+    expect(jsonDecode(lookups.single.body), {'identifier': 'felix@gmail.com'});
+    expect(sends(requests), isEmpty);
+  });
+
+  testWidgets('coming from login with one account goes to where to send it', (
+    tester,
+  ) async {
+    backend(
+      accounts: [account('ref-h', 'Household', 'fe***@gmail.com', [email, sms])],
+    );
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: ForgotPasswordScreen(initialIdentifier: 'felix'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Send the code to'), findsOneWidget);
+    expect(find.text('Resetting the Household account. Only this account gets a code.'), findsOneWidget);
+  });
+
+  testWidgets('with nothing typed on login it still asks first', (tester) async {
+    final requests = backend(accounts: const []);
+    await tester.pumpWidget(
+      const MaterialApp(home: ForgotPasswordScreen()),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Email, username or mobile number'), findsOneWidget);
+    expect(requests, isEmpty);
+  });
+
   testWidgets('sends only through the channel picked and says where', (
     tester,
   ) async {

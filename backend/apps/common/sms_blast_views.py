@@ -1,6 +1,6 @@
 """The superadmin's text blast endpoints, under /api/admin/sms/.
 
-    GET  recipients/                 who can be texted (filters, search, 20 a page)
+    GET  recipients/                 everyone, those who can be texted first (20 a page)
     POST blast/                      record a blast; a background task sends it
     GET  blasts/                     the blast history, newest first
     GET  blasts/<id>/                one blast with its counts
@@ -28,6 +28,7 @@ from apps.common.sms_blast import (
     create_blast,
     fail_stale_sending,
     format_phone,
+    people_list,
     retry_failed,
 )
 
@@ -63,6 +64,9 @@ class RecipientSerializer(serializers.Serializer):
     role_label = serializers.SerializerMethodField()
     verified = serializers.BooleanField()
     phone = serializers.CharField(source="phone_display")
+    # "" for someone who can be texted; otherwise why not (see people_list).
+    blocked = serializers.CharField()
+    blocked_label = serializers.CharField()
 
     def get_role_label(self, entry):
         return ROLE_LABELS.get(entry["role"], "")
@@ -102,15 +106,16 @@ class ListPagination(PageNumberPagination):
 
 
 class SmsBlastRecipientsView(APIView):
-    """GET /api/admin/sms/recipients/?role=&verified=&q=&page= -- everyone
-    who can be texted. Excluded before they get here: demo accounts, suspended
-    and inactive accounts, accounts with no usable number, and duplicate
-    numbers."""
+    """GET /api/admin/sms/recipients/?role=&verified=&q=&page= -- every Worker
+    and Household account, those who can be texted first. The ones who can't
+    are listed too, with `blocked` and `blocked_label` saying why (demo,
+    suspended, no mobile number, a number already listed); a blast never
+    texts them whatever the client sends."""
 
     permission_classes = [IsAuthenticated, IsPlatformSuperAdmin]
 
     def get(self, request):
-        entries = candidates(**_filters(request.query_params))
+        entries = people_list(**_filters(request.query_params))
         paginator = ListPagination()
         page = paginator.paginate_queryset(entries, request)
         return paginator.get_paginated_response(RecipientSerializer(page, many=True).data)

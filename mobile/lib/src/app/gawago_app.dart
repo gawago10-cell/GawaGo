@@ -2226,7 +2226,11 @@ class _LoginPanelState extends State<_LoginPanel> {
 
   Future<void> _openForgotPassword() async {
     final username = await Navigator.of(context).push<String>(
-      MaterialPageRoute(builder: (_) => const ForgotPasswordScreen()),
+      MaterialPageRoute(
+        builder: (_) => ForgotPasswordScreen(
+          initialIdentifier: _usernameController.text,
+        ),
+      ),
     );
     // After a reset, the account's username comes back to be filled in.
     if (!mounted || username == null || username.isEmpty) return;
@@ -2822,7 +2826,12 @@ DateTime? _expiryFrom(int expiresIn) =>
 /// is shared, pick where to send the code (email or text message), enter the
 /// code in boxed digit fields, then set a new password.
 class ForgotPasswordScreen extends StatefulWidget {
-  const ForgotPasswordScreen({super.key});
+  /// [initialIdentifier] is what was already typed on the login screen: it is
+  /// looked up at once, so the person goes straight to "Which account?" (two
+  /// accounts) or "Send the code to" (one) without typing it again.
+  const ForgotPasswordScreen({super.key, this.initialIdentifier = ''});
+
+  final String initialIdentifier;
 
   @override
   State<ForgotPasswordScreen> createState() => _ForgotPasswordScreenState();
@@ -2860,6 +2869,18 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
   bool _busy = false;
   String? _notice;
   String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    final typed = widget.initialIdentifier.trim();
+    if (typed.isNotEmpty) {
+      _identifier.text = typed;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _lookUp();
+      });
+    }
+  }
 
   @override
   void dispose() {

@@ -155,9 +155,22 @@ export default function AdminSmsBlastCard() {
     }
   }
 
-  const chosen = useMemo(() => Object.values(selected), [selected]);
-  const shownSelectedCount = recipients.filter((person) => selected[person.id]).length;
-  const allShownSelected = recipients.length > 0 && shownSelectedCount === recipients.length;
+  // One text per number: two ticked people who share a number (ticked under
+  // different filters) count, and are sent, once.
+  const chosen = useMemo(() => {
+    const seen = new Set();
+    return Object.values(selected).filter((person) => {
+      if (!person.phone) return true;
+      if (seen.has(person.phone)) return false;
+      seen.add(person.phone);
+      return true;
+    });
+  }, [selected]);
+  // Everyone is listed; only those without a `blocked` reason can be ticked.
+  const tickable = recipients.filter((person) => !person.blocked);
+  const blockedCount = recipients.length - tickable.length;
+  const shownSelectedCount = tickable.filter((person) => selected[person.id]).length;
+  const allShownSelected = tickable.length > 0 && shownSelectedCount === tickable.length;
   const segmentLength = limits?.segment_length || 160;
   const maxLength = limits?.max_length || 300;
   const previewPerson = chosen[0] || null;
@@ -182,9 +195,9 @@ export default function AdminSmsBlastCard() {
     setSelected((prev) => {
       const next = { ...prev };
       if (allShownSelected) {
-        recipients.forEach((person) => delete next[person.id]);
+        tickable.forEach((person) => delete next[person.id]);
       } else {
-        recipients.forEach((person) => {
+        tickable.forEach((person) => {
           next[person.id] = person;
         });
       }
@@ -216,7 +229,7 @@ export default function AdminSmsBlastCard() {
     setSending(true);
     try {
       const blast = await createSmsBlast({ message: message.trim(), recipientIds: chosen.map((person) => person.id) });
-      const skipped = blast.skipped ? ` ${blast.skipped} could no longer be texted and were left out.` : "";
+      const skipped = blast.skipped ? ` ${blast.skipped} couldn't be texted (suspended since, a demo account, no usable number or a number already chosen) and were left out.` : "";
       setNotice(`Text blast started for ${blast.total} ${blast.total === 1 ? "person" : "people"}. They go out one at a time; watch the history below.${skipped}`);
       setMessage("");
       setSelected({});
@@ -278,7 +291,7 @@ export default function AdminSmsBlastCard() {
                     type="checkbox"
                     checked={allShownSelected}
                     onChange={toggleAllShown}
-                    disabled={recipients.length === 0}
+                    disabled={tickable.length === 0}
                   />
                   Select all shown
                 </label>
@@ -288,18 +301,28 @@ export default function AdminSmsBlastCard() {
                 {recipientsError && <div className="p-3 small text-danger">{recipientsError}</div>}
                 {!recipientsError && !loadingRecipients && recipients.length === 0 && (
                   <div className="p-3 small text-muted">
-                    No one to text here. Demo, suspended and number-less accounts are left out, and a number shared by
-                    several accounts is listed once.
+                    No one matches here.
                   </div>
                 )}
                 {recipients.map((person) => (
-                  <label key={person.id} className="sms-blast-row" role="listitem">
-                    <input type="checkbox" checked={Boolean(selected[person.id])} onChange={() => toggle(person)} />
+                  <label
+                    key={person.id}
+                    className={`sms-blast-row${person.blocked ? " is-blocked" : ""}`}
+                    role="listitem"
+                    title={person.blocked ? person.blocked_label : undefined}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={!person.blocked && Boolean(selected[person.id])}
+                      disabled={Boolean(person.blocked)}
+                      onChange={() => toggle(person)}
+                    />
                     <span className="sms-blast-person">
                       <strong>{person.name}</strong>
                       <span className="small text-muted">
-                        {person.phone} · {person.role_label}
+                        {[person.phone, person.role_label].filter(Boolean).join(" · ")}
                       </span>
+                      {person.blocked && <span className="small sms-blast-blocked-note">{person.blocked_label}</span>}
                     </span>
                     <span className={`badge ${person.verified ? "text-bg-success" : "text-bg-warning"}`}>
                       {person.verified ? "Verified" : "Pending"}
@@ -352,14 +375,18 @@ export default function AdminSmsBlastCard() {
           <hr />
           <div className="d-flex justify-content-between align-items-center gap-3 flex-wrap">
             <span className="small text-muted">
-              {chosen.length} {chosen.length === 1 ? "recipient" : "recipients"} · demo accounts skipped
+              {chosen.length} {chosen.length === 1 ? "recipient" : "recipients"}
+              {blockedCount > 0 && ` · ${blockedCount} listed can't be texted (demo, suspended, no usable number or a shared number)`}
             </span>
             <button className="btn btn-primary" type="submit" disabled={sending || !enabled}>
               {sending ? "Starting..." : "Send text blast"}
             </button>
           </div>
           {limits && !enabled && (
-            <div className="small text-muted mt-2">Turn SMS on first (see above); until then nothing can be sent.</div>
+            <div className="small text-muted mt-2">
+              SMS is off, so nothing can be sent yet. Install SMS Gate on an Android phone with a loaded SIM, switch on
+              its Cloud Server, and set SMSGATE_USERNAME and SMSGATE_PASSWORD on the backend.
+            </div>
           )}
           {notice && (
             <div className="alert alert-success small mt-3 mb-0" role="status">

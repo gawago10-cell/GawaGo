@@ -29,7 +29,7 @@ from apps.accounts.models import UserProfile
 from apps.common.audit import log_admin_action
 from apps.common.background import enqueue
 from apps.common.models import AdminActionLog, SmsBlast, SmsBlastRecipient
-from apps.common.sms import MAX_TEXT_LENGTH, SMSError, phone_for_user, send_sms
+from apps.common.sms import MAX_TEXT_LENGTH, SMSError, is_demo_account, phone_for_user, phone_to_e164, send_sms
 
 logger = logging.getLogger(__name__)
 
@@ -69,10 +69,10 @@ def render_text(template: str, user: User) -> str:
 # --- who can be texted --------------------------------------------------------
 
 
-def candidates(*, role="", verified=None, query="", ids=None) -> list[dict]:
-    """Everyone a blast could text that matches the filters, one entry per
-    number (the lowest account id keeps it), oldest account first."""
-    profiles = UserProfile.objects.not_suspended().filter(
+def _profiles(role="", verified=None):
+    """Active Worker and Household accounts matching the role and
+    verification chips. Suspended ones are still here; candidates() drops them."""
+    profiles = UserProfile.objects.filter(
         user__is_active=True,
         user__is_staff=False,
         role__in=[UserProfile.ROLE_WORKER, UserProfile.ROLE_HOUSEHOLD],
@@ -83,6 +83,13 @@ def candidates(*, role="", verified=None, query="", ids=None) -> list[dict]:
         profiles = profiles.filter(verification_status="verified")
     elif verified is False:
         profiles = profiles.exclude(verification_status="verified")
+    return profiles
+
+
+def candidates(*, role="", verified=None, query="", ids=None) -> list[dict]:
+    """Everyone a blast could text that matches the filters, one entry per
+    number (the lowest account id keeps it), oldest account first."""
+    profiles = _profiles(role, verified).not_suspended()
     if ids is not None:
         profiles = profiles.filter(user_id__in=ids)
 
@@ -117,6 +124,74 @@ def candidates(*, role="", verified=None, query="", ids=None) -> list[dict]:
             }
         )
     return found
+
+
+# Why a listed account can't be ticked. The list shows everyone so nobody
+# seems to be missing; only candidates() is ever texted.
+BLOCKED_SUSPENDED = "suspended"
+BLOCKED_DEMO = "demo"
+BLOCKED_NO_NUMBER = "no_number"
+BLOCKED_SAME_NUMBER = "same_number"
+
+
+def _matches(needle, digits, name, user, phone) -> bool:
+    if not needle:
+        return True
+    by_name = needle in name.lower() or needle in user.username.lower()
+    # Typed as 0917... or 917...: both are inside "0" + the ten digits.
+    by_number = bool(digits) and bool(phone) and digits in "0" + phone[3:]
+    return by_name or by_number
+
+
+def people_list(*, role="", verified=None, query="") -> list[dict]:
+    """What the Text blast screen lists: everyone who can be texted first, then
+    the accounts that can't be, each with `blocked` (a code) and
+    `blocked_label` saying why: suspended, a demo account (never texted), no
+    usable mobile number, or a number already listed for someone else. The
+    textable entries are exactly candidates() for the same filters."""
+    profiles = _profiles(role, verified)
+    textable_ids = set(profiles.not_suspended().values_list("user_id", flat=True))
+    needle = str(query or "").strip().lower()
+    digits = "".join(ch for ch in needle if ch.isdigit())
+
+    owner = {}  # number -> name of the account that keeps it
+    ready, blocked = [], []
+    for profile in profiles.select_related("user").order_by("user_id"):
+        user = profile.user
+        name = display_name(user)
+        number = phone_to_e164(getattr(profile, "phone", ""))
+        if not _matches(needle, digits, name, user, number):
+            continue
+        entry = {
+            "id": user.pk,
+            "user": user,
+            "name": name,
+            "first_name": first_name(user),
+            "username": user.username,
+            "role": profile.role,
+            "verified": profile.verification_status == "verified",
+            "phone": number,
+            "phone_display": "" if is_demo_account(user) else format_phone(number) if number else "",
+            "blocked": "",
+            "blocked_label": "",
+        }
+        reason = ""
+        if user.pk not in textable_ids:
+            reason, label = BLOCKED_SUSPENDED, "Suspended"
+        elif is_demo_account(user):
+            reason, label = BLOCKED_DEMO, "Demo account, never texted"
+        elif not number:
+            reason, label = BLOCKED_NO_NUMBER, "No mobile number"
+        elif number in owner:
+            reason, label = BLOCKED_SAME_NUMBER, f"Same number as {owner[number]}"
+        else:
+            owner[number] = name
+        if reason:
+            entry["blocked"], entry["blocked_label"] = reason, label
+            blocked.append(entry)
+        else:
+            ready.append(entry)
+    return ready + blocked
 
 
 # --- making a blast -------------------------------------------------------------

@@ -257,44 +257,6 @@ class CodeTextTests(TestCase):
         self.assertEqual(self.client.post(reverse("forgot-password-lookup"), {"identifier": "  "}, format="json").status_code, 400)
 
 
-class SuperadminTestTextTests(TestCase):
-    def setUp(self):
-        self.superadmin = make_user("root", superuser=True)
-        self.staff = make_user("staff", staff=True)
-        self.client = APIClient()
-
-    def test_only_superadmins(self):
-        self.client.force_authenticate(self.staff)
-        self.assertEqual(self.client.get(reverse("sms-gateway")).status_code, 403)
-
-    def test_status_and_not_set_up(self):
-        self.client.force_authenticate(self.superadmin)
-        status = self.client.get(reverse("sms-gateway"))
-        self.assertEqual(status.data["enabled"], False)
-        self.assertEqual(self.client.post(reverse("sms-gateway"), {"phone": "09171234567"}, format="json").status_code, 400)
-
-    @override_settings(**SMS_ON)
-    def test_sends_the_fixed_test_text(self):
-        self.client.force_authenticate(self.superadmin)
-        fake, patch = gateway()
-        with patch:
-            sent = self.client.post(reverse("sms-gateway"), {"phone": "0917 123 4567", "message": "ignored"}, format="json")
-        self.assertEqual(sent.status_code, 200, sent.data)
-        self.assertEqual(fake.sent[0]["text"], "GawaGo test message: text messages from GawaGo are working.")
-        self.assertEqual(self.client.post(reverse("sms-gateway"), {"phone": "123"}, format="json").status_code, 400)
-
-    @override_settings(**SMS_ON)
-    def test_gateway_failure_is_explained(self):
-        from urllib import error
-
-        self.client.force_authenticate(self.superadmin)
-        _fake, patch = gateway(fail_with=error.URLError("offline"))
-        with patch:
-            sent = self.client.post(reverse("sms-gateway"), {"phone": "09171234567"}, format="json")
-        self.assertEqual(sent.status_code, 502)
-        self.assertIn("SMS Gate phone", sent.data["detail"])
-
-
 class PublicSmsStatusTests(TestCase):
     """The sign-up and reset screens promise "and by text" only while SMS is
     on, so they ask this public endpoint first."""

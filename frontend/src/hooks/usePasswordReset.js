@@ -1,3 +1,4 @@
+import { useEffect, useRef } from "react";
 import { lookupResetAccounts, resetPassword, sendResetCode, verifyPasswordResetToken } from "../services/backendDataService";
 
 // 09XXXXXXXXX, 9XXXXXXXXX or +639XXXXXXXXX, with any spaces or dashes --
@@ -28,6 +29,9 @@ export const EMPTY_FORGOT_PASSWORD_FORM = {
   roleLabel: "",
   resetToken: "",
   note: "",
+  // Set when the login screen's "Forgot your password?" brings what was typed
+  // there: the lookup runs at once, so nobody types it twice.
+  autoLookup: false,
 };
 
 // Seconds to wait before another code if the backend didn't say.
@@ -81,8 +85,28 @@ export function usePasswordReset({
 
   async function handleForgotPasswordEmailSubmit(event) {
     event.preventDefault();
+    await lookUpAccount(forgotPasswordForm.email);
+  }
+
+  // Coming from the login screen with the email or username already typed:
+  // look it up right away instead of asking for it again.
+  const autoLookupStarted = useRef(false);
+  useEffect(() => {
+    if (!forgotPasswordForm.autoLookup) {
+      autoLookupStarted.current = false;
+      return;
+    }
+    if (autoLookupStarted.current) {
+      return;
+    }
+    autoLookupStarted.current = true;
+    setForgotPasswordForm((prev) => ({ ...prev, autoLookup: false }));
+    lookUpAccount(forgotPasswordForm.email);
+  }, [forgotPasswordForm.autoLookup]);
+
+  async function lookUpAccount(typed) {
     // The account can be named by its email, its username or its mobile number.
-    const identifier = forgotPasswordForm.email.trim();
+    const identifier = String(typed || "").trim();
     if (!identifier) {
       setForgotPasswordError("Enter your email address, username or mobile number.");
       return;
