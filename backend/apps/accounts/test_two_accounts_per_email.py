@@ -37,7 +37,7 @@ def make_pair(email=SHARED, phone=PHONE):
     return worker, household
 
 
-def signup_payload(role, email=SHARED, username=None):
+def signup_payload(role, email=SHARED, username=None, phone="09171234567"):
     payload = {
         "username": username or f"jojo_{role}",
         "email": email,
@@ -45,7 +45,7 @@ def signup_payload(role, email=SHARED, username=None):
         "first_name": "Jojo",
         "last_name": "Reyes",
         "role": role,
-        "phone": "09171234567",
+        "phone": phone,
     }
     if role == WORKER:
         payload.update(
@@ -407,25 +407,51 @@ class ResetForTwoAccountsTests(OtpTestCase):
 
 @override_settings(**SMS_ON, EMAIL_BACKEND=LOCMEM, REQUIRE_SIGNUP_EMAIL_CODE=True)
 class SignupCodeForTwoAccountsTests(OtpTestCase):
-    def register(self, role):
-        return self.post("register", signup_payload(role))
+    def register(self, role, phone="09171234567"):
+        return self.post("register", signup_payload(role, phone=phone))
 
-    def test_a_second_account_on_an_email_can_only_confirm_by_email(self):
+    def test_a_second_account_with_the_same_number_can_confirm_by_text_or_email(self):
         first = self.register(WORKER)
         self.assertEqual([option["channel"] for option in first.data["options"]], ["email", "sms"])
 
         second = self.register(HOUSEHOLD)
         self.assertEqual(second.status_code, 201, second.content)
-        self.assertEqual([option["channel"] for option in second.data["options"]], ["email"])
+        self.assertEqual([option["channel"] for option in second.data["options"]], ["email", "sms"])
 
         fake, patch_gateway = gateway()
         with patch_gateway:
             by_text = self.post("send-signup-code", {"account_ref": second.data["account_ref"], "channel": "sms"})
+        self.assertEqual(by_text.status_code, 200, by_text.content)
+        # Only the number both accounts hold is texted, and nobody is emailed.
+        self.assertEqual([item["to"] for item in fake.sent], [["+639171234567"]])
+        self.assertEqual(mail.outbox, [])
+
+    def test_a_second_account_with_another_number_can_only_confirm_by_email(self):
+        self.register(WORKER)
+        stranger = self.register(HOUSEHOLD, phone="09991112222")
+        self.assertEqual(stranger.status_code, 201, stranger.content)
+        self.assertEqual([option["channel"] for option in stranger.data["options"]], ["email"])
+
+        fake, patch_gateway = gateway()
+        with patch_gateway:
+            by_text = self.post("send-signup-code", {"account_ref": stranger.data["account_ref"], "channel": "sms"})
         self.assertEqual((by_text.status_code, by_text.data["code"]), (400, "channel_unavailable"))
         self.assertEqual(fake.sent, [])
-        by_email = self.post("send-signup-code", {"account_ref": second.data["account_ref"], "channel": "email"})
+        by_email = self.post("send-signup-code", {"account_ref": stranger.data["account_ref"], "channel": "email"})
         self.assertEqual(by_email.status_code, 200, by_email.content)
         self.assertEqual([message.to for message in mail.outbox], [[SHARED]])
+
+    def test_an_admins_email_never_gets_the_text_option(self):
+        make_user("boss", staff=True)
+        User.objects.filter(username="boss").update(email="boss@example.com")
+        # Registering on an admin's email is refused outright (see the sign-up
+        # rules); the option check itself also says no for a number-less sibling.
+        from apps.accounts.otp import sms_allowed_for_signup
+
+        admin_sibling = make_user("sibling", WORKER, phone="09171234567")
+        User.objects.filter(pk=admin_sibling.pk).update(email="boss@example.com")
+        admin_sibling.refresh_from_db()
+        self.assertFalse(sms_allowed_for_signup(admin_sibling))
 
     def test_two_accounts_waiting_on_one_email_are_offered_as_a_choice(self):
         self.register(WORKER)

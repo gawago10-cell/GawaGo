@@ -155,20 +155,44 @@ def email_is_shared(user: User) -> bool:
     return bool(email) and User.objects.filter(email__iexact=email).exclude(pk=user.pk).exists()
 
 
+def shares_number_with_every_other_account_on_email(user: User) -> bool:
+    """True when each other account on this account's email has this account's
+    mobile number: the same person's Worker and Household accounts. An account
+    with no number, or a sibling with a different or no number (an admin's
+    account has none), is not that."""
+    mine = phone_for_user(user)
+    if not mine:
+        return False
+    email = (user.email or "").strip()
+    others = User.objects.filter(email__iexact=email).exclude(pk=user.pk).select_related("profile")
+    return all(phone_to_e164(getattr(getattr(other, "profile", None), "phone", "")) == mine for other in others)
+
+
+def sms_allowed_for_signup(user: User) -> bool:
+    """Whether a sign-up code may be texted to this account's number.
+
+    A new account that shares its email with another can be texted only when
+    its number is the one the other account already has (2026-12-05). Otherwise
+    anyone could open a second account on a stranger's address and confirm it
+    with their own phone, and the stranger would then get that account's
+    notices. With the same number, the code can only reach the person who
+    already holds the other account."""
+    return not email_is_shared(user) or shares_number_with_every_other_account_on_email(user)
+
+
 def channel_options(user: User, purpose: str = PURPOSE_RESET) -> list[dict]:
     """The ways this account can be sent a code, masked: its own email, and
     its own mobile number when texting works. An option the account has
     nothing for is left out.
 
-    A new account that shares its email with another can only confirm by
-    email (2026-12-05). Otherwise anyone could open a second account on a
-    stranger's address and confirm it with their own phone, and the stranger
-    would then get that account's notices."""
+    A new account that shares its email with another can confirm by text only
+    with the number the other account already has (sms_allowed_for_signup);
+    otherwise by email."""
     options = []
     email = (user.email or "").strip()
     if email:
         options.append({"channel": CHANNEL_EMAIL, "label": CHANNEL_LABELS[CHANNEL_EMAIL], "masked": mask_email(email)})
-    if sms_enabled() and not (purpose == PURPOSE_SIGNUP and email_is_shared(user)):
+    if sms_enabled() and (purpose != PURPOSE_SIGNUP or sms_allowed_for_signup(user)):
         phone = phone_for_user(user)
         if phone:
             options.append({"channel": CHANNEL_SMS, "label": CHANNEL_LABELS[CHANNEL_SMS], "masked": mask_phone_local(phone)})
