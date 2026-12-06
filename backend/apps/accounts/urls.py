@@ -15,6 +15,8 @@ from apps.accounts.views import (
     UserProfileListView,
     VerifyResetTokenView,
     VerifySignupView,
+    AcceptTermsView,
+    TermsView,
     SendSignupCodeView,
     SignupCodeOptionsView,
     ChangePasswordView,
@@ -48,6 +50,8 @@ urlpatterns = [
     path("check-email/", CheckEmailView.as_view(), name="check-email"),
     path("logout/", LogoutView.as_view(), name="logout"),
     path("verify-signup/", VerifySignupView.as_view(), name="verify-signup"),
+    path("terms/", TermsView.as_view(), name="terms"),
+    path("accept-terms/", AcceptTermsView.as_view(), name="accept-terms"),
     path("signup-code-options/", SignupCodeOptionsView.as_view(), name="signup-code-options"),
     path("send-signup-code/", SendSignupCodeView.as_view(), name="send-signup-code"),
     # The name the first version of this endpoint went by.

@@ -5,9 +5,17 @@ vi.mock("../services/backendDataService", () => ({
   findSignupAccount: vi.fn(),
   sendSignupCode: vi.fn(),
   verifySignupCode: vi.fn(async () => ({ detail: "ok" })),
+  fetchTerms: vi.fn(),
+  acceptTerms: vi.fn(),
 }));
 
-import { findSignupAccount, sendSignupCode, verifySignupCode } from "../services/backendDataService";
+import {
+  acceptTerms,
+  fetchTerms,
+  findSignupAccount,
+  sendSignupCode,
+  verifySignupCode,
+} from "../services/backendDataService";
 import ConfirmEmailView from "./ConfirmEmailView";
 
 const EMAIL_OPTION = { channel: "email", label: "Email", masked: "ne***@example.com" };
@@ -112,5 +120,108 @@ describe("ConfirmEmailView", () => {
     renderView();
     fireEvent.click(screen.getByRole("button", { name: "Send Code" }));
     expect((await screen.findByRole("alert")).textContent).toMatch(/Try email instead/);
+  });
+
+  describe("Terms & Agreements after the code", () => {
+    const TERMS = {
+      version: "2026-12-06",
+      title: "Terms & Agreements",
+      agreement_label: "I have read and agree to the Terms and Agreements",
+      sections: [
+        { heading: "About GawaGo", paragraphs: ["GawaGo is a platform, not an employer."] },
+        { heading: "Your account", bullets: ["GawaGo serves Tayabas City only."] },
+      ],
+    };
+
+    async function enterRightCode(props) {
+      sendSignupCode.mockResolvedValueOnce(sentReply());
+      verifySignupCode.mockResolvedValueOnce({ terms_required: true, terms_token: "tok-1", terms_version: TERMS.version });
+      fetchTerms.mockResolvedValueOnce(TERMS);
+      const view = renderView(props);
+      fireEvent.click(screen.getByRole("button", { name: "Send Code" }));
+      const submit = await screen.findByRole("button", { name: "Confirm Account" });
+      fireEvent.paste(view.container.querySelectorAll("input")[0], { clipboardData: { getData: () => "123456" } });
+      await waitFor(() => expect(submit.disabled).toBe(false));
+      fireEvent.click(submit);
+      return view;
+    }
+
+    it("shows the terms after the right code and does not confirm yet", async () => {
+      const onConfirmed = vi.fn();
+      await enterRightCode({ onConfirmed });
+
+      expect(await screen.findByRole("dialog")).toBeTruthy();
+      expect(screen.getByText("Terms & Agreements")).toBeTruthy();
+      expect(screen.getByText("About GawaGo")).toBeTruthy();
+      expect(screen.getByText("GawaGo serves Tayabas City only.")).toBeTruthy();
+      expect(onConfirmed).not.toHaveBeenCalled();
+    });
+
+    it("keeps Accept & Create Account off until the box is ticked, then confirms with the token and version", async () => {
+      const onConfirmed = vi.fn();
+      acceptTerms.mockResolvedValueOnce({ detail: "Account confirmed." });
+      await enterRightCode({ onConfirmed });
+      const accept = await screen.findByRole("button", { name: "Accept & Create Account" });
+      expect(accept.disabled).toBe(true);
+
+      fireEvent.click(screen.getByLabelText("I have read and agree to the Terms and Agreements"));
+      expect(accept.disabled).toBe(false);
+      fireEvent.click(accept);
+
+      await waitFor(() => expect(acceptTerms).toHaveBeenCalledWith("tok-1", "2026-12-06"));
+      await waitFor(() => expect(onConfirmed).toHaveBeenCalled());
+    });
+
+    it("accepts nothing when cancelled and says the terms are needed", async () => {
+      const onConfirmed = vi.fn();
+      await enterRightCode({ onConfirmed });
+      fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect((await screen.findByRole("alert")).textContent).toMatch(/accept the Terms & Agreements/);
+      expect(acceptTerms).not.toHaveBeenCalled();
+      expect(onConfirmed).not.toHaveBeenCalled();
+    });
+
+    it("reloads the text when it changed while the dialog was open", async () => {
+      const changed = Object.assign(new Error("updated"), { code: "terms_changed" });
+      acceptTerms.mockRejectedValueOnce(changed);
+      await enterRightCode();
+      fetchTerms.mockResolvedValueOnce({ ...TERMS, version: "2027-01-01" });
+      fireEvent.click(await screen.findByLabelText("I have read and agree to the Terms and Agreements"));
+      fireEvent.click(screen.getByRole("button", { name: "Accept & Create Account" }));
+
+      expect(await screen.findByText(/were updated\. Please read them again/)).toBeTruthy();
+      // The person must tick the box again for the new text.
+      await waitFor(() =>
+        expect(screen.getByRole("button", { name: "Accept & Create Account" }).disabled).toBe(true),
+      );
+    });
+
+    it("goes back to the code when the page timed out", async () => {
+      const expired = Object.assign(new Error("timed out"), { code: "terms_expired" });
+      acceptTerms.mockRejectedValueOnce(expired);
+      await enterRightCode();
+      fireEvent.click(await screen.findByLabelText("I have read and agree to the Terms and Agreements"));
+      fireEvent.click(screen.getByRole("button", { name: "Accept & Create Account" }));
+
+      expect(await screen.findByText(/Enter your code again/)).toBeTruthy();
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+
+    it("says so when the terms can't be loaded and shows no dialog", async () => {
+      sendSignupCode.mockResolvedValueOnce(sentReply());
+      verifySignupCode.mockResolvedValueOnce({ terms_required: true, terms_token: "tok-1", terms_version: "x" });
+      fetchTerms.mockRejectedValueOnce(new Error("We couldn't load the Terms & Agreements."));
+      const { container } = renderView();
+      fireEvent.click(screen.getByRole("button", { name: "Send Code" }));
+      const submit = await screen.findByRole("button", { name: "Confirm Account" });
+      fireEvent.paste(container.querySelectorAll("input")[0], { clipboardData: { getData: () => "123456" } });
+      await waitFor(() => expect(submit.disabled).toBe(false));
+      fireEvent.click(submit);
+
+      expect((await screen.findByRole("alert")).textContent).toMatch(/couldn't load the Terms/);
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
   });
 });

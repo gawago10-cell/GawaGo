@@ -17703,3 +17703,80 @@ button.otp-channel-card {
   background: var(--gg-other-tint);
   color: var(--gg-gold-text);
 }
+
+/* Terms & Agreements, shown after the sign-up code (2026-12-06). */
+.terms-dialog-backdrop { z-index: 1100; }
+.terms-dialog-panel {
+  max-width: 760px;
+  max-height: 90vh;
+  background: #ffffff;
+  color: var(--gg-text, #1f2a19);
+}
+.terms-dialog-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 1.1rem 1.6rem;
+  border-bottom: 1px solid #e3e3e3;
+}
+.terms-dialog-head h2 { margin: 0; font-size: 1.5rem; font-weight: 600; color: #1f2a19; }
+.terms-dialog-close {
+  background: none;
+  border: 0;
+  padding: 0 0.25rem;
+  font-size: 2rem;
+  line-height: 1;
+  color: #4b5563;
+}
+.terms-dialog-close:hover { color: #111827; }
+.terms-dialog-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 1.1rem 1.6rem 1.25rem;
+  font-size: 0.97rem;
+  line-height: 1.55;
+}
+.terms-section h3 { margin: 1.1rem 0 0.45rem; font-size: 1.05rem; font-weight: 800; color: #1f2a19; }
+.terms-section:first-child h3 { margin-top: 0; }
+.terms-section p { margin: 0 0 0.7rem; }
+.terms-section ul { margin: 0 0 0.7rem; padding-left: 1.4rem; }
+.terms-section li { margin-bottom: 0.3rem; }
+.terms-dialog-body hr { margin: 1.1rem 0 0.9rem; border-color: #c9c9c9; opacity: 1; }
+.terms-agree {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+.terms-agree input { width: 1.2rem; height: 1.2rem; flex: 0 0 auto; accent-color: #2563eb; cursor: pointer; }
+.terms-dialog-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.6rem;
+  padding: 0.9rem 1.6rem;
+  border-top: 1px solid #e3e3e3;
+  background: #ffffff;
+}
+.terms-btn {
+  border: 0;
+  border-radius: 8px;
+  padding: 0.6rem 1.1rem;
+  font-weight: 700;
+  color: #ffffff;
+}
+.terms-btn:disabled { opacity: 0.55; cursor: not-allowed; }
+.terms-btn-cancel { background: #6b7280; }
+.terms-btn-accept { background: var(--gg-primary-strong, #2d7a4f); }
+.terms-btn-accept:not(:disabled):hover { filter: brightness(0.94); }
+@media (max-width: 575px) {
+  .terms-dialog-backdrop { padding: 0.75rem; }
+  .terms-dialog-head, .terms-dialog-body, .terms-dialog-foot { padding-left: 1rem; padding-right: 1rem; }
+  .terms-dialog-head h2 { font-size: 1.25rem; }
+  .terms-dialog-foot { flex-direction: column-reverse; }
+  .terms-btn { width: 100%; }
+}

@@ -113,6 +113,11 @@ class UserProfile(models.Model):
     # still goes through User.email__iexact; this column is never read for
     # anything else.
     email_key = models.CharField(max_length=254, blank=True, default="", editable=False)
+    # The Terms & Agreements the person accepted to finish signing up
+    # (apps/accounts/terms.py): which version, and when. Empty for accounts
+    # that signed up before the terms step existed.
+    terms_version = models.CharField(max_length=20, blank=True, default="")
+    terms_accepted_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         constraints = [

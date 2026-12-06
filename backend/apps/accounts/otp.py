@@ -414,3 +414,31 @@ def verify_signup_code(user: User, token: str) -> SignupVerificationRequest:
         SignupVerificationRequest.objects.filter(pk=row.pk).update(attempts=F("attempts") + 1)
         raise OtpError("Invalid or expired verification code.", code="invalid_code")
     return row
+
+
+# --- accepting the terms after the code ---------------------------------------
+
+TERMS_TOKEN_SALT = "gawago.otp.terms"
+TERMS_TOKEN_MAX_AGE_SECONDS = 15 * 60
+
+
+def make_terms_token(user: User, signup_request: SignupVerificationRequest, version: str) -> str:
+    """Proof that this account's sign-up code was entered correctly just now.
+    It names the account, the one code row and the terms version shown, so it
+    is worth nothing once the account is confirmed or the code is replaced."""
+    return signing.dumps({"u": user.pk, "r": signup_request.pk, "v": version}, salt=TERMS_TOKEN_SALT)
+
+
+def load_terms_token(token) -> tuple[User, SignupVerificationRequest, str]:
+    """The account, its still-unconfirmed code row and the terms version a
+    token was made for; OtpError if it is forged, too old, spent, or the code
+    was replaced by a newer one."""
+    try:
+        data = signing.loads(str(token or ""), salt=TERMS_TOKEN_SALT, max_age=TERMS_TOKEN_MAX_AGE_SECONDS)
+        signup_request = SignupVerificationRequest.objects.select_related("user").get(
+            pk=data["r"], user_id=data["u"], verified_at__isnull=True
+        )
+        version = str(data["v"])
+    except (signing.BadSignature, KeyError, TypeError, SignupVerificationRequest.DoesNotExist):
+        raise OtpError("This page timed out. Enter your code again.", code="terms_expired") from None
+    return signup_request.user, signup_request, version

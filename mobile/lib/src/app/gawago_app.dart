@@ -18,6 +18,7 @@ import '../shared/widgets/authenticated_shell.dart' show gawagoTextTheme;
 import '../shared/widgets/intro_splash.dart';
 import '../shared/widgets/otp_channel_widgets.dart';
 import '../shared/widgets/otp_code_field.dart';
+import '../shared/widgets/terms_agreement_dialog.dart';
 import '../features/worker/presentation/worker_home_screen.dart';
 import '../features/household/presentation/household_home_screen.dart';
 import '../features/admin/presentation/admin_home_screen.dart';
@@ -2591,8 +2592,46 @@ class _ConfirmEmailScreenState extends State<ConfirmEmailScreen> {
       _error = null;
     });
     try {
-      await GawaGoApi.verifySignupCode(accountRef: _accountRef, token: _code);
-      if (mounted) Navigator.of(context).pop(true);
+      final result = await GawaGoApi.verifySignupCode(
+        accountRef: _accountRef,
+        token: _code,
+      );
+      if (!mounted) return;
+      if (!result.termsRequired) {
+        // A backend without the terms step has already confirmed the account.
+        Navigator.of(context).pop(true);
+        return;
+      }
+      // The code was right. The account is confirmed only once the person
+      // reads and accepts the Terms & Agreements.
+      final terms = await GawaGoApi.fetchTerms();
+      if (!mounted) return;
+      final outcome = await showTermsAgreementDialog(
+        context,
+        terms: terms,
+        accept: (shown) => GawaGoApi.acceptTerms(
+          termsToken: result.termsToken,
+          termsVersion: shown.version,
+        ),
+        reload: GawaGoApi.fetchTerms,
+      );
+      if (!mounted) return;
+      switch (outcome) {
+        case TermsOutcome.accepted:
+          Navigator.of(context).pop(true);
+        case TermsOutcome.expired:
+          setState(() {
+            _code = '';
+            _sendCount++; // a fresh, empty code field
+            _error = 'That took too long. Enter your code again.';
+          });
+        case TermsOutcome.cancelled:
+          // Nothing was accepted: the code stays and the account waits.
+          setState(
+            () => _error =
+                'You need to accept the Terms & Agreements to finish creating your account.',
+          );
+      }
     } catch (error) {
       if (mounted) setState(() => _error = friendlyApiError(error));
     } finally {

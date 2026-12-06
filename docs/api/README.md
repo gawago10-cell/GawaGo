@@ -117,6 +117,23 @@ Response `200`:
 }
 ```
 
+#### Terms & Agreements after the code
+
+Clients that show the Terms & Agreements add `"terms_step": true` to the verify body. The code is then only checked: the account stays inactive and the reply is `200`:
+
+```json
+{
+  "detail": "Code confirmed. Read and accept the Terms & Agreements to finish.",
+  "terms_required": true,
+  "terms_version": "2026-12-06",
+  "terms_token": "<signed, valid 15 minutes>"
+}
+```
+
+- `GET /api/accounts/terms/` (public) returns `{"version", "title", "agreement_label", "sections": [{"heading", "paragraphs": [...], "bullets": [...]}]}`. It is the one copy of the text (`apps/accounts/terms.py`) that web and mobile both render.
+- `POST /api/accounts/accept-terms/` (public, throttled) with `{"terms_token", "terms_version"}` confirms the account, activates it and stores `terms_version` and `terms_accepted_at` on the profile. `400` with `"code": "terms_expired"` when the token is forged, too old or already used (enter the code again); `409` with `"code": "terms_changed"` when the text was updated while the dialog was open (fetch it again).
+- Cancelling the dialog accepts nothing: the same code can be entered again. Older clients that omit `terms_step` still have the code confirm the account directly, with no terms recorded.
+
 ### Login
 
 `POST /api/accounts/login/`

@@ -47,6 +47,7 @@ from apps.accounts.serializers import (
     UserProfileSerializer,
     VerifyResetTokenSerializer,
     VerifySignupSerializer,
+    AcceptTermsSerializer,
     WorkerAvailabilityBulkSerializer,
     WorkerAvailabilitySerializer,
     WorkerSkillSerializer,
@@ -70,13 +71,16 @@ from apps.accounts.otp import (
     find_pending_signup_accounts,
     load_account,
     load_reset_token,
+    load_terms_token,
     lookup_heading,
     make_reset_token,
+    make_terms_token,
     other_accounts_note,
     role_label,
     send_code,
     verify_signup_code,
 )
+from apps.accounts.terms import TERMS_VERSION, terms_payload
 from apps.accounts.services import (
     ROLE_LABELS,
     SuspensionValidationError,
@@ -613,10 +617,67 @@ class VerifySignupView(APIView):
             request_obj = verify_signup_code(user, serializer.validated_data["token"])
         except OtpError as error:
             return otp_error_response(error)
+        if serializer.validated_data["terms_step"]:
+            # The code was right. The account is confirmed only once the
+            # person accepts the Terms & Agreements (AcceptTermsView); the
+            # code row stays unconfirmed until then, so cancelling the
+            # dialog loses nothing.
+            return Response(
+                {
+                    "detail": "Code confirmed. Read and accept the Terms & Agreements to finish.",
+                    "terms_required": True,
+                    "terms_version": TERMS_VERSION,
+                    "terms_token": make_terms_token(user, request_obj, TERMS_VERSION),
+                },
+                status=status.HTTP_200_OK,
+            )
         request_obj.verified_at = request_obj.verified_at or timezone.now()
         request_obj.save(update_fields=["verified_at"])
         user.is_active = True
         user.save(update_fields=["is_active"])
+        return Response({"detail": "Account confirmed. You can now sign in."}, status=status.HTTP_200_OK)
+
+
+class TermsView(APIView):
+    """GET: the Terms & Agreements text and its version, for the sign-up
+    dialog on web and mobile."""
+
+    permission_classes = [AllowAny]
+
+    def get(self, request):
+        return Response(terms_payload())
+
+
+class AcceptTermsView(APIView):
+    """POST {terms_token, terms_version}: the person read and accepted the
+    terms after entering their sign-up code. This is what confirms the
+    account and records the version they accepted."""
+
+    permission_classes = [AllowAny]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "password_reset"
+
+    def post(self, request):
+        serializer = AcceptTermsSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        try:
+            user, signup_request, shown_version = load_terms_token(serializer.validated_data["terms_token"])
+        except OtpError as error:
+            return otp_error_response(error)
+        accepted_version = serializer.validated_data["terms_version"]
+        if accepted_version != shown_version or accepted_version != TERMS_VERSION:
+            # The text changed while the dialog was open: show it again.
+            return Response(
+                {"detail": "The Terms & Agreements were updated. Please read them again.", "code": "terms_changed"},
+                status=status.HTTP_409_CONFLICT,
+            )
+        now = timezone.now()
+        with transaction.atomic():
+            signup_request.verified_at = now
+            signup_request.save(update_fields=["verified_at"])
+            user.is_active = True
+            user.save(update_fields=["is_active"])
+            UserProfile.objects.filter(user=user).update(terms_version=accepted_version, terms_accepted_at=now)
         return Response({"detail": "Account confirmed. You can now sign in."}, status=status.HTTP_200_OK)
 
 

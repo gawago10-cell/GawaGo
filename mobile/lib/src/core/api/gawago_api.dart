@@ -12,6 +12,7 @@ import '../config/api_config.dart';
 import '../errors/api_error.dart';
 import '../storage/session_storage.dart';
 import 'otp_models.dart';
+import 'terms_models.dart';
 
 class AuthResult {
   const AuthResult({required this.token, required this.role});
@@ -261,14 +262,46 @@ class GawaGoApi {
     return OtpSent.fromJson(data);
   }
 
-  static Future<void> verifySignupCode({
+  /// Checks the sign-up code. With `terms_step` the backend keeps the account
+  /// waiting until the Terms & Agreements are accepted ([acceptTerms]); a
+  /// backend that doesn't know the step confirms the account right here.
+  static Future<SignupCodeResult> verifySignupCode({
     required String accountRef,
     required String token,
   }) async {
-    await post(
+    final data = await post(
       '/accounts/verify-signup/',
       authenticated: false,
-      body: {'account_ref': accountRef, 'token': token.trim()},
+      body: {
+        'account_ref': accountRef,
+        'token': token.trim(),
+        'terms_step': true,
+      },
+    );
+    return SignupCodeResult.fromJson(data);
+  }
+
+  /// The Terms & Agreements text and its version.
+  static Future<TermsDocument> fetchTerms() async {
+    final data = await get('/accounts/terms/', authenticated: false);
+    final terms = TermsDocument.fromJson(data);
+    if (terms.sections.isEmpty) {
+      throw const ApiException(
+        "We couldn't load the Terms & Agreements. Check your connection and try again.",
+      );
+    }
+    return terms;
+  }
+
+  /// Accepts the terms shown after the code: this confirms the account.
+  static Future<void> acceptTerms({
+    required String termsToken,
+    required String termsVersion,
+  }) async {
+    await post(
+      '/accounts/accept-terms/',
+      authenticated: false,
+      body: {'terms_token': termsToken, 'terms_version': termsVersion},
     );
   }
 

@@ -642,6 +642,15 @@ class ChangePasswordSerializer(serializers.Serializer):
 class VerifySignupSerializer(serializers.Serializer):
     account_ref = serializers.CharField(max_length=500)
     token = serializers.CharField(min_length=6, max_length=12)
+    # Clients that show the Terms & Agreements after the code send true: the
+    # code is then checked but the account waits for AcceptTermsView. Older
+    # clients leave it out and the code confirms the account as before.
+    terms_step = serializers.BooleanField(required=False, default=False)
+
+
+class AcceptTermsSerializer(serializers.Serializer):
+    terms_token = serializers.CharField(max_length=1000)
+    terms_version = serializers.CharField(max_length=20)
 
 
 class PasswordResetRequestSerializer(serializers.ModelSerializer):

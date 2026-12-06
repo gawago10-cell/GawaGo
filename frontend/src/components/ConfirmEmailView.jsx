@@ -3,7 +3,8 @@ import OtpAccountPicker from "./OtpAccountPicker";
 import OtpChannelPicker from "./OtpChannelPicker";
 import OtpCodeInput from "./OtpCodeInput";
 import OtpResendControls from "./OtpResendControls";
-import { findSignupAccount, sendSignupCode, verifySignupCode } from "../services/backendDataService";
+import TermsAgreementDialog from "./TermsAgreementDialog";
+import { acceptTerms, fetchTerms, findSignupAccount, sendSignupCode, verifySignupCode } from "../services/backendDataService";
 
 const CODE_LENGTH = 6;
 // Seconds to wait before another code if the backend didn't say.
@@ -36,6 +37,13 @@ export default function ConfirmEmailView({ accountRef: initialRef = "", options:
   const [code, setCode] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  // After the right code: the Terms & Agreements, accepted before the account
+  // is confirmed. The token is what the backend gave for this code.
+  const [terms, setTerms] = useState(null);
+  const [termsToken, setTermsToken] = useState("");
+  const [termsOpen, setTermsOpen] = useState(false);
+  const [termsError, setTermsError] = useState("");
+  const [accepting, setAccepting] = useState(false);
 
   // A stale reference can't be used again: ask for the account once more.
   function startOverIf(requestError) {
@@ -118,14 +126,57 @@ export default function ConfirmEmailView({ accountRef: initialRef = "", options:
     setLoading(true);
     setError("");
     try {
-      await verifySignupCode(accountRef, code);
-      onConfirmed?.();
+      const data = await verifySignupCode(accountRef, code);
+      if (!data?.terms_required) {
+        // A backend without the terms step has already confirmed the account.
+        onConfirmed?.();
+        return;
+      }
+      const text = await fetchTerms();
+      setTerms(text);
+      setTermsToken(data.terms_token);
+      setTermsError("");
+      setTermsOpen(true);
     } catch (verifyError) {
       setError(verifyError.message || "That code didn't work. Check it or ask for a new one.");
       startOverIf(verifyError);
     } finally {
       setLoading(false);
     }
+  }
+
+  async function handleAcceptTerms() {
+    setAccepting(true);
+    setTermsError("");
+    try {
+      await acceptTerms(termsToken, terms?.version);
+      setTermsOpen(false);
+      onConfirmed?.();
+    } catch (acceptError) {
+      if (acceptError.code === "terms_changed") {
+        // The text was updated while the dialog was open: show the new one.
+        try {
+          setTerms(await fetchTerms());
+          setTermsError("The Terms & Agreements were updated. Please read them again.");
+        } catch (fetchError) {
+          setTermsError(fetchError.message);
+        }
+      } else if (acceptError.code === "terms_expired") {
+        setTermsOpen(false);
+        setCode("");
+        setError("That took too long. Enter your code again.");
+      } else {
+        setTermsError(acceptError.message || "We couldn't finish creating your account. Try again.");
+      }
+    } finally {
+      setAccepting(false);
+    }
+  }
+
+  // Cancelling accepts nothing: the code stays typed and the account waits.
+  function handleCancelTerms() {
+    setTermsOpen(false);
+    setError("You need to accept the Terms & Agreements to finish creating your account.");
   }
 
   return (
@@ -311,6 +362,14 @@ export default function ConfirmEmailView({ accountRef: initialRef = "", options:
           </div>
         </section>
       </main>
+      <TermsAgreementDialog
+        isOpen={termsOpen}
+        terms={terms}
+        busy={accepting}
+        error={termsError}
+        onAccept={handleAcceptTerms}
+        onCancel={handleCancelTerms}
+      />
     </div>
   );
 }

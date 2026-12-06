@@ -398,8 +398,37 @@ export function sendSignupCode(accountRef, channel) {
   return postOtpRequest("accounts/send-signup-code/", { account_ref: accountRef, channel }, "Unable to send a code.");
 }
 
+/**
+ * Check the sign-up code. With `terms_step` the backend holds the account
+ * until the Terms & Agreements are accepted and replies
+ * `{ terms_required, terms_token, terms_version }`; an older backend that
+ * doesn't know the step confirms the account and replies without them.
+ */
 export function verifySignupCode(accountRef, token) {
-  return postOtpRequest("accounts/verify-signup/", { account_ref: accountRef, token }, "That code didn't work.");
+  return postOtpRequest(
+    "accounts/verify-signup/",
+    { account_ref: accountRef, token, terms_step: true },
+    "That code didn't work."
+  );
+}
+
+/** The Terms & Agreements text and its version (the same copy the app shows). */
+export async function fetchTerms() {
+  const response = await apiRequest("accounts/terms/", { auth: false });
+  const data = await readResponseData(response);
+  if (!response.ok || !Array.isArray(data?.sections)) {
+    throw new Error("We couldn't load the Terms & Agreements. Check your connection and try again.");
+  }
+  return data;
+}
+
+/** Accept the terms shown after the code: this is what confirms the account. */
+export function acceptTerms(termsToken, termsVersion) {
+  return postOtpRequest(
+    "accounts/accept-terms/",
+    { terms_token: termsToken, terms_version: termsVersion },
+    "We couldn't finish creating your account."
+  );
 }
 
 /** Home page totals anyone may see: counts only, no profiles. */
