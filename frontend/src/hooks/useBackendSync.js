@@ -353,6 +353,10 @@ export function useBackendSync({
             aiSkillSimilarity: result.skill_similarity,
             aiSkillContribution: result.skill_contribution,
             aiProximityContribution: result.proximity_contribution,
+            aiCertificateContribution: result.certificate_contribution,
+            aiHistoryContribution: result.history_contribution,
+            aiCertificateMatch: result.certificate_match,
+            aiHistoryJobs: result.history_jobs,
             aiExactSkillMatch: result.exact_skill_match,
           };
         }),

@@ -7,9 +7,10 @@ directions:
 
 Both compare each of a worker's skills against a job's required skill using
 TF-IDF + cosine similarity, keep the best fit, then blend that with a
-proximity score computed
-from real road distance (reusing the existing Smart Matching distance
-pipeline in apps.matching.services). Because the score is symmetric in
+proximity score computed from real road distance (reusing the existing Smart
+Matching distance pipeline in apps.matching.services) and two credential
+scores: the worker's approved certificates and their completed jobs in the
+job's skill. Because the score is symmetric in
 (job, worker), both directions share the same weights and the same
 explainability breakdown via _build_score_result().
 """
@@ -28,11 +29,44 @@ from apps.matching.services import (
     straight_line_distance_km,
 )
 
-# Relative importance of skill fit vs. proximity in the final score.
-# A skill mismatch makes a job irrelevant regardless of distance, so
-# skill similarity is weighted more heavily than proximity.
-SKILL_WEIGHT = 0.7
-PROXIMITY_WEIGHT = 0.3
+# Smart Matching's four categories and what each is worth in the final score
+# (AGENTS.md I.C). They add up to 1, so the score is a plain percentage.
+# Skill fit stays the heaviest -- a skill mismatch makes a job irrelevant
+# whatever else is true -- and the two credential categories together can't
+# lift a worker whose skill doesn't fit past 0.4 (0.2 + 0.1 + 0.1), under the 0.5 bar the
+# job-match alert uses.
+SKILL_WEIGHT = 0.6
+PROXIMITY_WEIGHT = 0.2
+CERTIFICATE_WEIGHT = 0.1
+HISTORY_WEIGHT = 0.1
+
+# Certificates: an approved, unexpired certificate that names the job's skill
+# earns the full category; any other approved, unexpired certificate earns
+# this share of it (it shows the worker's papers are checked, not that they
+# fit this job).
+CERTIFICATE_OTHER_CREDIT = 0.5
+# Employment history: completed GawaGo jobs in the job's skill. This many
+# earns the full category; fewer earn their share (3 of 5 = 60%).
+HISTORY_FULL_AT = 5
+
+# Words that mark a certificate as being for a catalog skill, matched against
+# the certificate's name (TESDA names read "Plumbing NC II", "Housekeeping NC
+# II", "Cookery NC II"). A skill outside the catalog uses its own words.
+CERTIFICATE_KEYWORDS = {
+    "house_cleaning": ("clean", "housekeeping", "janitor"),
+    "laundry": ("laundry", "launder"),
+    "cooking": ("cook", "culinary", "chef", "pastry", "baking"),
+    "childcare": ("child", "nanny", "caregiv", "early childhood"),
+    "elder_care": ("elder", "caregiv", "geriatric", "nursing"),
+    "gardening": ("garden", "landscap", "horticultur"),
+    "driving": ("driving", "driver"),
+    "electrical_work": ("electric",),
+    "plumbing": ("plumb",),
+    "carpentry": ("carpent",),
+    "painting": ("paint",),
+    "aircon_repair": ("aircon", "air-con", "air con", "refrigeration", "hvac"),
+    "welding": ("weld",),
+}
 
 
 def _tfidf():
@@ -74,6 +108,91 @@ def _worker_skill_documents(profile):
 def _job_skill_document(job):
     """Turn a job's single required skill into a TF-IDF text document."""
     return normalize_skill_label(job.required_skill)
+
+
+class WorkerCredentials:
+    """What a worker can show besides skills: the names of their approved,
+    unexpired certificates, and how many jobs they have completed on GawaGo
+    in each skill (their employment history, AGENTS.md II.C)."""
+
+    __slots__ = ("certificate_names", "completed_by_skill")
+
+    def __init__(self, certificate_names=(), completed_by_skill=None):
+        self.certificate_names = list(certificate_names)
+        self.completed_by_skill = dict(completed_by_skill or {})
+
+
+def load_credentials(profiles):
+    """Credentials for many workers in two queries, keyed by user id. Callers
+    that score a worker against many jobs (or many workers against one job)
+    load once and pass the result down, rather than asking per pair."""
+    from django.db.models import Q
+    from django.utils import timezone
+
+    from apps.accounts.models import WorkerCertification
+
+    user_ids = [profile.user_id for profile in profiles]
+    credentials = {user_id: WorkerCredentials() for user_id in user_ids}
+    if not user_ids:
+        return credentials
+
+    today = timezone.localdate()
+    certificates = (
+        WorkerCertification.objects.filter(
+            worker_id__in=user_ids, verification_status=WorkerCertification.STATUS_APPROVED
+        )
+        .filter(Q(expiry_date__isnull=True) | Q(expiry_date__gte=today))
+        .values_list("worker_id", "certificate_name")
+    )
+    for worker_id, name in certificates:
+        credentials[worker_id].certificate_names.append(str(name or "").lower())
+
+    completed = JobApplication.objects.filter(
+        worker_id__in=user_ids, status=JobApplication.STATUS_COMPLETED
+    ).values_list("worker_id", "job__required_skill")
+    for worker_id, skill in completed:
+        key = normalize_skill_label(skill)
+        if key:
+            by_skill = credentials[worker_id].completed_by_skill
+            by_skill[key] = by_skill.get(key, 0) + 1
+    return credentials
+
+
+def _certificate_keywords(job):
+    key = normalize_skill_label(job.required_skill)
+    if key in CERTIFICATE_KEYWORDS:
+        return CERTIFICATE_KEYWORDS[key]
+    # A skill outside the catalog: its own words, ignoring short filler.
+    return tuple(word for word in str(job.required_skill or "").lower().split() if len(word) >= 4)
+
+
+def certificate_match(job, credentials):
+    """"relevant" when an approved certificate names the job's skill, "other"
+    when the worker only has certificates for something else, "none" when
+    they have no approved, unexpired certificate."""
+    if not credentials.certificate_names:
+        return "none"
+    keywords = _certificate_keywords(job)
+    for name in credentials.certificate_names:
+        if any(keyword in name for keyword in keywords):
+            return "relevant"
+    return "other"
+
+
+def certificate_score(job, credentials):
+    """1 for a certificate that names the job's skill, CERTIFICATE_OTHER_CREDIT
+    for any other approved one, 0 for none."""
+    return {"relevant": 1.0, "other": CERTIFICATE_OTHER_CREDIT, "none": 0.0}[certificate_match(job, credentials)]
+
+
+def history_jobs(job, credentials):
+    """Jobs the worker has completed in this job's skill."""
+    return credentials.completed_by_skill.get(normalize_skill_label(job.required_skill), 0)
+
+
+def history_score(job, credentials):
+    """completed jobs in the job's skill / HISTORY_FULL_AT, at most 1."""
+    return min(history_jobs(job, credentials), HISTORY_FULL_AT) / HISTORY_FULL_AT
 
 
 def _has_exact_skill_match(profile, job):
@@ -125,7 +244,7 @@ def _proximity_score(distance_km):
     return 1.0 / (1.0 + distance_km)
 
 
-def score_job_for_worker(job, profile):
+def score_job_for_worker(job, profile, credentials=None):
     """Score a single (job, worker profile) pair using the same content-based
     algorithm as get_recommended_jobs(): TF-IDF skill similarity blended with
     road-distance proximity, gated by the job's hard radius filter.
@@ -151,10 +270,10 @@ def score_job_for_worker(job, profile):
     if not _within_radius(job, distance_km):
         return None
 
-    return score_pair_with_distance(job, profile, distance_km)
+    return score_pair_with_distance(job, profile, distance_km, credentials)
 
 
-def score_pair_with_distance(job, profile, distance_km):
+def score_pair_with_distance(job, profile, distance_km, credentials=None):
     """The scoring half of score_job_for_worker(), for callers that already
     resolved the road distance themselves.
 
@@ -170,7 +289,12 @@ def score_pair_with_distance(job, profile, distance_km):
     if not worker_documents:
         return None
 
-    return _build_score_result(job, profile, _skill_similarity(worker_documents, job), distance_km)
+    # Callers scoring many pairs hand the credentials in; a single pair looks
+    # them up here (two queries).
+    if credentials is None:
+        user_id = getattr(profile, "user_id", None)
+        credentials = load_credentials([profile])[user_id] if user_id else WorkerCredentials()
+    return _build_score_result(job, profile, _skill_similarity(worker_documents, job), distance_km, credentials)
 
 
 def _skill_similarity(worker_documents, job):
@@ -193,14 +317,17 @@ def _skill_similarity(worker_documents, job):
     return skill_similarity
 
 
-def _build_score_result(job, profile, skill_similarity, distance_km):
+def _build_score_result(job, profile, skill_similarity, distance_km, credentials):
     """Assemble the score + explainability breakdown shared by
     score_job_for_worker() and get_recommended_jobs().
 
-    "skill_contribution" and "proximity_contribution" are the two weighted
-    terms that sum to ai_score -- exposing them lets the UI explain *why*
-    a job matched (e.g. "mostly skill fit" vs. "mostly proximity") instead
-    of showing only the combined score.
+    The four "..._contribution" values are the weighted terms that sum to
+    ai_score -- exposing them lets the UI explain *why* a job matched (skill
+    fit, distance, certificates, employment history) instead of showing only
+    the combined score:
+
+        ai_score = 0.6 x skill fit + 0.2 x 1/(1 + km)
+                 + 0.1 x certificate score + 0.1 x history score
     """
     # The proximity score itself is computed from the precise distance --
     # only the *displayed* distance_km is coarsened. A worker controls their
@@ -209,15 +336,23 @@ def _build_score_result(job, profile, skill_similarity, distance_km):
     # they're hired (SEC-13); 0.1 km resolution is enough to compare
     # candidates without that.
     proximity_score = _proximity_score(distance_km)
+    cert_score = certificate_score(job, credentials)
+    hist_score = history_score(job, credentials)
     skill_contribution = skill_similarity * SKILL_WEIGHT
     proximity_contribution = proximity_score * PROXIMITY_WEIGHT
-    ai_score = skill_contribution + proximity_contribution
+    certificate_contribution = cert_score * CERTIFICATE_WEIGHT
+    history_contribution = hist_score * HISTORY_WEIGHT
+    ai_score = skill_contribution + proximity_contribution + certificate_contribution + history_contribution
     return {
         "ai_score": round(ai_score, 4),
         "skill_similarity": round(skill_similarity, 4),
         "distance_km": rounded_distance_km(distance_km),
         "skill_contribution": round(skill_contribution, 4),
         "proximity_contribution": round(proximity_contribution, 4),
+        "certificate_contribution": round(certificate_contribution, 4),
+        "history_contribution": round(history_contribution, 4),
+        "certificate_match": certificate_match(job, credentials),
+        "history_jobs": history_jobs(job, credentials),
         "exact_skill_match": _has_exact_skill_match(profile, job),
     }
 
@@ -239,7 +374,9 @@ def get_recommended_jobs(worker: User, limit: int = 20):
          OSRM-backed, cached road-distance lookup the rule-based Smart
          Matching feature already uses -- "distance" means the same
          thing in both algorithms.
-      5. ai_score = skill_similarity * 0.7 + proximity_score * 0.3.
+      5. ai_score = 0.6 * skill_similarity + 0.2 * proximity_score
+         + 0.1 * certificate_score + 0.1 * history_score (the worker's
+         approved certificates and completed jobs in the job's skill).
       6. Jobs outside their own configured search radius are dropped
          BEFORE scoring/ranking (see _within_radius) -- a hard filter,
          not a ranking penalty.
@@ -283,6 +420,7 @@ def get_recommended_jobs(worker: User, limit: int = 20):
     if not open_jobs:
         return []
 
+    credentials = load_credentials([profile])[profile.user_id]
     results = []
     for job in open_jobs:
         if _beyond_radius_in_a_straight_line(job, profile):
@@ -293,7 +431,7 @@ def get_recommended_jobs(worker: User, limit: int = 20):
         if not _within_radius(job, distance_km):
             continue
 
-        scored = score_pair_with_distance(job, profile, distance_km)
+        scored = score_pair_with_distance(job, profile, distance_km, credentials)
         # A job none of the worker's skills fit isn't a recommendation, however
         # close it is -- the household direction drops these too
         # (RecommendedWorkersView). Browsing still lists it.
@@ -424,6 +562,7 @@ def get_recommended_workers(job, worker_profiles, limit: int = 20):
     if not candidates:
         return []
 
+    credentials = load_credentials(candidates)
     results = []
     for profile in candidates:
         if _beyond_radius_in_a_straight_line(job, profile):
@@ -434,7 +573,7 @@ def get_recommended_workers(job, worker_profiles, limit: int = 20):
         if not _within_radius(job, distance_km):
             continue
 
-        scored = score_pair_with_distance(job, profile, distance_km)
+        scored = score_pair_with_distance(job, profile, distance_km, credentials[profile.user_id])
         if scored is None:
             continue
         results.append({"profile": profile, **scored})

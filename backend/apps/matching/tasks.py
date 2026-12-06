@@ -20,7 +20,7 @@ from django.db import IntegrityError, transaction
 from apps.accounts.models import UserProfile
 from apps.jobs.models import JobPosting
 from apps.jobs.services import workers_held_from
-from apps.matching.recommendations import _within_radius, score_pair_with_distance
+from apps.matching.recommendations import _within_radius, load_credentials, score_pair_with_distance
 from apps.matching.services import get_road_route_for_match, straight_line_distance_km
 from apps.notifications.models import Notification
 from apps.notifications.services import create_notification
@@ -97,9 +97,15 @@ def run_job_match_notifications(job_id):
     )
     scored = sent = fallbacks = failed = 0
 
-    for profile in eligible_workers(job):
-        if profile.user_id in already_notified or not profile.has_location:
-            continue
+    workers = [
+        profile
+        for profile in eligible_workers(job)
+        if profile.user_id not in already_notified and profile.has_location
+    ]
+    # Certificates and completed jobs for everyone in two queries, not two
+    # per worker.
+    credentials = load_credentials(workers)
+    for profile in workers:
         # The road is never shorter than the straight line, so a worker
         # already outside the radius as the crow flies is skipped without a
         # routing call -- one call per worker in the city is what pushed a
@@ -112,7 +118,7 @@ def run_job_match_notifications(job_id):
             fallbacks += used_fallback
             if not _within_radius(job, distance_km):
                 continue
-            result = score_pair_with_distance(job, profile, distance_km)
+            result = score_pair_with_distance(job, profile, distance_km, credentials[profile.user_id])
             scored += 1
         except Exception:
             # One worker's bad data must never stop everyone else's.

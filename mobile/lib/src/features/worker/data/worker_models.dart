@@ -406,7 +406,7 @@ class RecommendedJobs {
   final String emptyMessage;
 }
 
-/// One AI-ranked job from GET /matching/recommended-jobs/ -- the worker-side
+/// One Smart Matching-ranked job from GET /matching/recommended-jobs/ -- the worker-side
 /// mirror of the household's RecommendedWorker, scored by the same engine.
 class RecommendedJob {
   const RecommendedJob({
@@ -416,18 +416,31 @@ class RecommendedJob {
     required this.distanceKm,
     required this.skillContribution,
     required this.proximityContribution,
+    this.certificateContribution = 0,
+    this.historyContribution = 0,
+    this.certificateMatch = 'none',
+    this.historyJobs = 0,
     required this.exactSkillMatch,
   });
 
   final WorkerJob job;
 
-  /// Content-based match score in [0, 1], with the two weighted terms that
-  /// sum to it.
+  /// Smart Matching score in [0, 1], with the four weighted terms that sum to
+  /// it (skill fit, distance, certificates, employment history).
   final double aiScore;
   final double skillSimilarity;
   final double? distanceKm;
   final double skillContribution;
   final double proximityContribution;
+  final double certificateContribution;
+  final double historyContribution;
+
+  /// 'relevant' (an approved certificate names the job's skill), 'other' (an
+  /// approved certificate for something else) or 'none'.
+  final String certificateMatch;
+
+  /// Jobs the worker has completed in this job's skill.
+  final int historyJobs;
   final bool exactSkillMatch;
 
   int get matchPercent => (aiScore * 100).round();
@@ -440,6 +453,12 @@ class RecommendedJob {
       distanceKm: _number(json['distance_km']),
       skillContribution: _number(json['skill_contribution']) ?? 0,
       proximityContribution: _number(json['proximity_contribution']) ?? 0,
+      certificateContribution: _number(json['certificate_contribution']) ?? 0,
+      historyContribution: _number(json['history_contribution']) ?? 0,
+      certificateMatch: _text(json['certificate_match']).isEmpty
+          ? 'none'
+          : _text(json['certificate_match']),
+      historyJobs: _integer(json['history_jobs']),
       exactSkillMatch: json['exact_skill_match'] == true,
     );
   }

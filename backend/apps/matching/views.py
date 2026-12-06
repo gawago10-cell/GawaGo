@@ -36,7 +36,7 @@ def _ai_rank_key(result):
     Households used to choose between "AI match" and "Smart Matching"; one
     list is clearer, and it must still honour both. Skill match comes first,
     then verified workers (AGENTS.md I.B keeps verification above distance),
-    then the AI score (skill fit 70% + travel distance 30%, AGENTS.md I.C),
+    then the Smart Matching score (skill fit 60% + distance 20% + certificates 10% + employment history 10%, AGENTS.md I.C),
     and finally rating and rate as tie-breakers.
     """
     return (
@@ -182,11 +182,11 @@ def _merge_ai_scores(job, worker_profiles, match_results):
     }
 
     # Two decimals (the UI shows whole percentages): proximity_contribution
-    # is 0.3 / (1 + distance_km), so at 4 decimals it -- or ai_score minus
-    # skill_contribution -- gives back the worker's distance to within a few
+    # is 0.2 / (1 + distance_km), so at 4 decimals it -- or ai_score minus
+    # the other parts -- gives back the worker's distance to within a few
     # metres, undoing the rounding of distance_km.
     # ai_score is the whole score rounded once, exactly as the applicant
-    # card and "Find Jobs for Me" round it. It used to be the sum of the two
+    # card and "Find Jobs for Me" round it. It used to be the sum of the
     # rounded parts (0.41 + 0.20 = 0.61 for a 0.6012 pair), so one pair read
     # 61% here and 60% elsewhere. The proximity part takes the remainder so
     # the breakdown still adds up. The unrounded score is kept
@@ -195,12 +195,25 @@ def _merge_ai_scores(job, worker_profiles, match_results):
         scored = ai_by_worker.get(result["worker_id"])
         ai_score = round(scored["ai_score"], 2) if scored else 0.0
         skill_contribution = round(scored["skill_contribution"], 2) if scored else 0.0
-        proximity_contribution = round(ai_score - skill_contribution, 2) if scored else 0.0
+        certificate_contribution = round(scored["certificate_contribution"], 2) if scored else 0.0
+        history_contribution = round(scored["history_contribution"], 2) if scored else 0.0
+        proximity_contribution = 0.0
+        if scored:
+            proximity_contribution = round(ai_score - skill_contribution - certificate_contribution - history_contribution, 2)
+            if proximity_contribution < 0:
+                # Rounding four parts can overshoot the total by a cent; take
+                # it from the skill part so the parts still add up.
+                skill_contribution = round(skill_contribution + proximity_contribution, 2)
+                proximity_contribution = 0.0
         result["_ai_sort"] = scored["ai_score"] if scored else 0.0
         result["ai_score"] = ai_score
         result["skill_similarity"] = round(scored["skill_similarity"], 2) if scored else 0.0
         result["skill_contribution"] = skill_contribution
         result["proximity_contribution"] = proximity_contribution
+        result["certificate_contribution"] = certificate_contribution
+        result["history_contribution"] = history_contribution
+        result["certificate_match"] = scored["certificate_match"] if scored else "none"
+        result["history_jobs"] = scored["history_jobs"] if scored else 0
         result["exact_skill_match"] = scored["exact_skill_match"] if scored else False
 
     return match_results

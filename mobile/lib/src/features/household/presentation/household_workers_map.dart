@@ -7,6 +7,7 @@ import 'package:latlong2/latlong.dart';
 import '../../../core/theme/gawago_colors.dart';
 import '../../../shared/utils/map_tile_guard.dart';
 import '../../../shared/widgets/authenticated_shell.dart';
+import '../../../shared/widgets/map_filter_widgets.dart';
 import '../data/household_models.dart';
 
 const _tayabasCenter = LatLng(14.0269, 121.5926);
@@ -227,14 +228,14 @@ class _HouseholdWorkersMapState extends State<HouseholdWorkersMap> {
                       Wrap(
                         spacing: 6,
                         children: [
-                          _MapFilterChip(
+                          MapFilterChip(
                             label: 'Match',
                             count: matchCount,
                             color: GawaGoColors.primary,
                             on: _showMatch,
                             onPressed: _toggleMatch,
                           ),
-                          _MapFilterChip(
+                          MapFilterChip(
                             label: 'Non-match',
                             count: otherCount,
                             color: _otherPinColor,
@@ -249,7 +250,7 @@ class _HouseholdWorkersMapState extends State<HouseholdWorkersMap> {
                         runSpacing: 6,
                         children: [
                           if (widget.onRadiusChange != null)
-                            _RadiusDropdown(
+                            MapRadiusDropdown(
                               radius: widget.radius ?? '1km',
                               saving: widget.radiusSaving,
                               onChanged: widget.onRadiusChange!,
@@ -292,180 +293,6 @@ class _HouseholdWorkersMapState extends State<HouseholdWorkersMap> {
           unmappedCount: grouped.unmapped.length,
         ),
       ],
-    );
-  }
-}
-
-/// Search radius dropdown on the map. A job's radius is a hard boundary for
-/// matching (AGENTS.md I.B), so changing it here is what brings new pins in --
-/// the household sees the result immediately.
-class _RadiusDropdown extends StatelessWidget {
-  const _RadiusDropdown({
-    required this.radius,
-    required this.saving,
-    required this.onChanged,
-  });
-
-  static const options = <List<String>>[
-    ['1km', '1 km'],
-    ['2km', '2 km'],
-    ['5km', '5 km'],
-    ['10km', '10 km'],
-    ['unlimited', 'All'],
-  ];
-
-  final String radius;
-  final bool saving;
-  final ValueChanged<String> onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    final current = options.firstWhere(
-      (option) => option[0] == radius,
-      orElse: () => options.first,
-    );
-    return PopupMenuButton<String>(
-      enabled: !saving,
-      color: GawaGoColors.surface,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(14),
-        side: const BorderSide(color: GawaGoColors.lineStrong),
-      ),
-      // Also what a screen reader says: the one label, with the current value.
-      tooltip: 'Search radius, ${current[1]}',
-      initialValue: radius,
-      onSelected: onChanged,
-      itemBuilder: (context) => [
-        for (final option in options)
-          PopupMenuItem<String>(
-            value: option[0],
-            child: Text(
-              option[1],
-              style: TextStyle(
-                color: GawaGoColors.ink,
-                fontWeight: option[0] == radius
-                    ? FontWeight.w800
-                    : FontWeight.w500,
-              ),
-            ),
-          ),
-      ],
-      child: ExcludeSemantics(
-        child: Material(
-          color: GawaGoColors.surface,
-          shape: const StadiumBorder(
-            side: BorderSide(color: GawaGoColors.lineStrong),
-          ),
-          elevation: 2,
-          shadowColor: const Color(0x331F2A19),
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(12, 7, 8, 7),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  saving ? 'Updating…' : 'Search radius',
-                  style: const TextStyle(
-                    color: GawaGoColors.ink,
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Text(
-                  current[1],
-                  style: const TextStyle(
-                    color: GawaGoColors.ink,
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w500,
-                  ),
-                ),
-                const Icon(
-                  Icons.arrow_drop_down,
-                  size: 18,
-                  color: GawaGoColors.ink,
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// A Match / Non-match toggle over the map: a coloured dot, the word and how
-/// many workers it covers. Off, it reads as a plain outlined pill.
-class _MapFilterChip extends StatelessWidget {
-  const _MapFilterChip({
-    required this.label,
-    required this.count,
-    required this.color,
-    required this.on,
-    required this.onPressed,
-  });
-
-  final String label;
-  final int count;
-  final Color color;
-  final bool on;
-  final VoidCallback onPressed;
-
-  @override
-  Widget build(BuildContext context) {
-    return Semantics(
-      button: true,
-      selected: on,
-      label: '$label, $count',
-      onTap: onPressed,
-      child: ExcludeSemantics(
-        child: Material(
-          color: on ? color.withValues(alpha: 0.18) : GawaGoColors.surface,
-          shape: StadiumBorder(
-            side: BorderSide(color: on ? color : GawaGoColors.lineStrong),
-          ),
-          elevation: 2,
-          shadowColor: const Color(0x331F2A19),
-          child: InkWell(
-            customBorder: const StadiumBorder(),
-            onTap: onPressed,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Container(
-                    width: 9,
-                    height: 9,
-                    decoration: BoxDecoration(
-                      color: on ? color : GawaGoColors.lineStrong,
-                      shape: BoxShape.circle,
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                  Text(
-                    label,
-                    style: TextStyle(
-                      color: on ? GawaGoColors.ink : GawaGoColors.textMuted,
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                  Text(
-                    '$count',
-                    style: const TextStyle(
-                      color: GawaGoColors.textMuted,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
     );
   }
 }

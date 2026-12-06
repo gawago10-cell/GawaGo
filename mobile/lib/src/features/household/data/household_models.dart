@@ -450,6 +450,10 @@ class RecommendedWorker {
     required this.skillSimilarity,
     required this.skillContribution,
     required this.proximityContribution,
+    this.certificateContribution = 0,
+    this.historyContribution = 0,
+    this.certificateMatch = 'none',
+    this.historyJobs = 0,
     required this.exactSkillMatch,
   });
 
@@ -489,11 +493,20 @@ class RecommendedWorker {
       workerRateLabel.isNotEmpty ? workerRateLabel : workerRate;
   final double aiScore;
 
-  /// The skill fit itself in [0, 1], and the two weighted terms that sum to
-  /// [aiScore].
+  /// The skill fit itself in [0, 1], and the four weighted terms that sum to
+  /// [aiScore]: skill fit, distance, certificates and employment history.
   final double skillSimilarity;
   final double skillContribution;
   final double proximityContribution;
+  final double certificateContribution;
+  final double historyContribution;
+
+  /// 'relevant' (an approved certificate names the job's skill), 'other' (an
+  /// approved certificate for something else) or 'none'.
+  final String certificateMatch;
+
+  /// Jobs the worker has completed in the job's skill.
+  final int historyJobs;
   final bool exactSkillMatch;
 
   String get displayName => name.isNotEmpty ? name : username;
@@ -530,6 +543,12 @@ class RecommendedWorker {
       skillSimilarity: _number(json['skill_similarity']) ?? 0,
       skillContribution: _number(json['skill_contribution']) ?? 0,
       proximityContribution: _number(json['proximity_contribution']) ?? 0,
+      certificateContribution: _number(json['certificate_contribution']) ?? 0,
+      historyContribution: _number(json['history_contribution']) ?? 0,
+      certificateMatch: _text(json['certificate_match']).isEmpty
+          ? 'none'
+          : _text(json['certificate_match']),
+      historyJobs: _integer(json['history_jobs']),
       exactSkillMatch: json['exact_skill_match'] == true,
     );
   }

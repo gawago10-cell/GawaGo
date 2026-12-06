@@ -122,7 +122,7 @@ void main() {
     expect(find.text('94%'), findsOneWidget);
     expect(find.text('match'), findsOneWidget);
     expect(find.text('Applied 2 hours ago'), findsOneWidget);
-    expect(find.text('Top AI match'), findsOneWidget);
+    expect(find.text('Top match'), findsOneWidget);
     expect(find.text('72 jobs'), findsOneWidget);
 
     await tester.tap(find.text('Decline'));

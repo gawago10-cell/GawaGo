@@ -1,7 +1,10 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:gawago_mobile/src/features/worker/data/worker_models.dart';
 import 'package:gawago_mobile/src/features/worker/presentation/worker_jobs_map.dart';
+import 'package:gawago_mobile/src/shared/widgets/map_filter_widgets.dart';
+import 'package:latlong2/latlong.dart';
 
 WorkerJob _job(
   int id,
@@ -118,7 +121,10 @@ void main() {
 
     await tester.tap(find.byTooltip('Close'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('2'));
+    // The Match / Non-match toggles show counts too, so pick the pin's "2".
+    await tester.tap(
+      find.descendant(of: find.byType(MarkerLayer), matching: find.text('2')),
+    );
     await tester.pumpAndSettle();
 
     expect(find.text('2 jobs in this area'), findsOneWidget);
@@ -211,4 +217,122 @@ void main() {
       expect(withApplication('hired').listedInFindJobs, isFalse);
     },
   );
+
+  group('search radius and Match / Non-match on the worker map', () {
+    const worker = LatLng(14.0269, 121.5926);
+
+    // Around 0.5 km by road, ~3 km straight line, ~8 km straight line, and
+    // one nowhere on the map.
+    WorkerJob placed(int id, double? lat, double? lng, {double? road}) =>
+        WorkerJob.fromJson({
+          'id': id,
+          'title': 'Job $id',
+          'household_name': 'Household $id',
+          'household_username': 'household_$id',
+          'status': 'open',
+          'can_apply': true,
+          'latitude': lat,
+          'longitude': lng,
+          'route_distance_km': road,
+        });
+
+    final jobs = [
+      placed(1, 14.0289, 121.5926, road: 0.5),
+      placed(2, 14.0539, 121.5926),
+      placed(3, 14.1, 121.5926),
+      placed(4, null, null),
+    ];
+
+    test('every job is in range on All; a limit keeps those within it', () {
+      List<int> ids(String radius) => jobsWithinRadius(
+        jobs,
+        radius,
+        worker,
+      ).map((job) => job.id).toList();
+
+      expect(ids('unlimited'), [1, 2, 3, 4]);
+      expect(ids('1km'), [1]);
+      expect(ids('5km'), [1, 2]);
+      expect(ids('10km'), [1, 2, 3]);
+    });
+
+    test('road distance wins over the straight line, and no place means no distance', () {
+      expect(jobDistanceKm(jobs[0], worker), 0.5);
+      expect(jobDistanceKm(jobs[1], worker)!, closeTo(3, 0.1));
+      expect(jobDistanceKm(jobs[3], worker), isNull);
+      expect(jobDistanceKm(jobs[1], null), isNull);
+      expect(radiusLimitKm('5km'), 5);
+      expect(radiusLimitKm('unlimited'), isNull);
+    });
+
+    Future<void> pump(WidgetTester tester, {LatLng? at = worker}) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SizedBox(
+              width: 400,
+              height: 700,
+              child: WorkerJobsMap(
+                jobs: jobs,
+                matchesSkills: (job) => job.id <= 2,
+                distanceLabel: (_) => '',
+                onViewDetails: (_) {},
+                onApply: (_) {},
+                workerLatitude: at?.latitude,
+                workerLongitude: at?.longitude,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('the toggles count jobs by skill fit and follow the radius', (
+      tester,
+    ) async {
+      await pump(tester);
+      expect(find.bySemanticsLabel('Match, 2'), findsOneWidget);
+      expect(find.bySemanticsLabel('Non-match, 2'), findsOneWidget);
+      expect(find.text('Search radius'), findsOneWidget);
+
+      await tester.tap(find.text('Search radius'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('1 km').last);
+      await tester.pumpAndSettle();
+
+      expect(find.bySemanticsLabel('Match, 1'), findsOneWidget);
+      expect(find.bySemanticsLabel('Non-match, 0'), findsOneWidget);
+    });
+
+    testWidgets('the last toggle left on cannot be switched off', (
+      tester,
+    ) async {
+      await pump(tester);
+      // Switch Non-match off: pins for jobs 3 and 4 go, Match stays.
+      await tester.tap(find.text('Non-match'));
+      await tester.pumpAndSettle();
+      // Match is now the last one on and ignores the tap.
+      await tester.tap(find.text('Match'));
+      await tester.pumpAndSettle();
+
+      final match = tester.widget<Semantics>(
+        find.byWidgetPredicate(
+          (widget) =>
+              widget is Semantics && widget.properties.label == 'Match, 2',
+        ),
+      );
+      expect(match.properties.selected, isTrue);
+    });
+
+    testWidgets('without a pinned location the radius is disabled', (
+      tester,
+    ) async {
+      await pump(tester, at: null);
+      final dropdown = tester.widget<MapRadiusDropdown>(
+        find.byType(MapRadiusDropdown),
+      );
+      expect(dropdown.enabled, isFalse);
+    });
+  });
 }

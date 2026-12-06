@@ -831,7 +831,7 @@ class ApplicantCard extends StatelessWidget {
                     ),
                     // The list is in Smart Matching order; this marks the
                     // highest AI score, so it says so.
-                    if (isTopMatch) const _SoftPill(label: 'Top AI match'),
+                    if (isTopMatch) const _SoftPill(label: 'Top match'),
                     if (settled) ...[
                       if (isTopMatch) const SizedBox(width: 6),
                       _SoftPill(label: statusLabel!),

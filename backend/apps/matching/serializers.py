@@ -14,6 +14,12 @@ class RecommendedJobSerializer(serializers.Serializer):
     distance_km = serializers.FloatField(allow_null=True)
     skill_contribution = serializers.FloatField()
     proximity_contribution = serializers.FloatField()
+    # Smart Matching's other two categories (AGENTS.md I.C): the worker's
+    # approved certificates and their completed jobs in the job's skill.
+    certificate_contribution = serializers.FloatField()
+    history_contribution = serializers.FloatField()
+    certificate_match = serializers.ChoiceField(choices=["relevant", "other", "none"])
+    history_jobs = serializers.IntegerField()
     exact_skill_match = serializers.BooleanField()
 
 
@@ -56,6 +62,10 @@ class MatchResultSerializer(serializers.Serializer):
     skill_similarity = serializers.FloatField()
     skill_contribution = serializers.FloatField()
     proximity_contribution = serializers.FloatField()
+    certificate_contribution = serializers.FloatField()
+    history_contribution = serializers.FloatField()
+    certificate_match = serializers.ChoiceField(choices=["relevant", "other", "none"])
+    history_jobs = serializers.IntegerField()
     exact_skill_match = serializers.BooleanField()
 
     def get_worker_profile_photo_url(self, obj):

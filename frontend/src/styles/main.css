@@ -4298,6 +4298,51 @@ body {
   height: 100%;
 }
 
+.worker-ai-match-breakdown-certificate {
+  background: #d9a526;
+  height: 100%;
+}
+
+.worker-ai-match-breakdown-history {
+  background: var(--gg-tayabas-red, #d08a76);
+  height: 100%;
+}
+
+/* Points each Smart Matching category earned, out of the most it can earn. */
+.worker-ai-match-parts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.15rem 0.7rem;
+  margin: 0 0 0.3rem;
+  padding: 0;
+  list-style: none;
+  font-size: 0.74rem;
+  color: var(--gg-dark-2, #565e4e);
+}
+
+.worker-ai-match-parts li {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.28rem;
+  white-space: nowrap;
+}
+
+.worker-ai-match-parts strong {
+  color: var(--gg-text, #1f2a19);
+}
+
+.worker-ai-match-parts i {
+  width: 0.55rem;
+  height: 0.55rem;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.worker-ai-match-parts .is-skill i { background: var(--gg-primary-strong, #2d7a4f); }
+.worker-ai-match-parts .is-proximity i { background: var(--gg-tayabas-gold, #f0c040); }
+.worker-ai-match-parts .is-certificate i { background: #d9a526; }
+.worker-ai-match-parts .is-history i { background: var(--gg-tayabas-red, #d08a76); }
+
 .household-job-matches-banner {
   border-left: 4px solid var(--gg-primary, #4caf74);
 }
@@ -15896,11 +15941,13 @@ button.otp-channel-card {
    keep the first line and the rest wrap onto a second, with the zoom buttons
    moved clear below them. */
 @media (max-width: 1180px) {
-  .household-workers-map .worker-jobs-map-filters {
+  .household-workers-map .worker-jobs-map-filters,
+  .worker-find-jobs-map .worker-jobs-map-filters {
     left: 58px;
   }
 
-  .household-workers-map .worker-jobs-map-controls {
+  .household-workers-map .worker-jobs-map-controls,
+  .worker-find-jobs-map .worker-jobs-map-controls {
     top: 56px;
     left: 58px;
     justify-content: flex-start;
@@ -15908,15 +15955,18 @@ button.otp-channel-card {
 }
 
 @media (max-width: 767px) {
-  .household-workers-map .worker-jobs-map-filters {
+  .household-workers-map .worker-jobs-map-filters,
+  .worker-find-jobs-map .worker-jobs-map-filters {
     left: 12px;
   }
 
-  .household-workers-map .worker-jobs-map-controls {
+  .household-workers-map .worker-jobs-map-controls,
+  .worker-find-jobs-map .worker-jobs-map-controls {
     left: 12px;
   }
 
-  .household-workers-map .leaflet-top.leaflet-left {
+  .household-workers-map .leaflet-top.leaflet-left,
+  .worker-find-jobs-map .leaflet-top.leaflet-left {
     margin-top: 150px;
   }
 }
@@ -17613,6 +17663,18 @@ button.otp-channel-card {
   background: var(--gg-other);
   color: #3b2a00;
   font-weight: 800;
+}
+
+/* The worker's own map keeps its neutral "other job" pins, so its Non-match
+   toggle is neutral too rather than the household's yellow. */
+.worker-find-jobs-map .worker-jobs-map-filter.is-other.is-on {
+  border-color: #c9c0a0;
+  background: rgba(201, 192, 160, 0.3);
+  color: var(--gg-ink);
+}
+
+.worker-find-jobs-map .worker-jobs-map-filter.is-other.is-on i {
+  background: #c9c0a0;
 }
 
 .household-workers-map .worker-jobs-map-pin.is-other {

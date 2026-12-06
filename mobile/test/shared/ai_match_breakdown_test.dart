@@ -6,14 +6,18 @@ import 'package:gawago_mobile/src/shared/widgets/profile_section.dart';
 Widget _host(Widget child) => MaterialApp(home: Scaffold(body: child));
 
 void main() {
-  testWidgets('an exact match reads as a full skill fit, not its 70% share', (
+  testWidgets('an exact match reads as a full skill fit, not its 60% share', (
     tester,
   ) async {
     await tester.pumpWidget(
       _host(
         const AiMatchBreakdown(
-          skillContribution: 0.7,
-          proximityContribution: 0.3,
+          skillContribution: 0.6,
+          proximityContribution: 0.2,
+          certificateContribution: 0.1,
+          historyContribution: 0.1,
+          certificateMatch: 'relevant',
+          historyJobs: 5,
           skillSimilarity: 1,
           distanceKm: 0,
           exactSkillMatch: true,
@@ -24,13 +28,15 @@ void main() {
     expect(
       find.text(
         'Why this match: 100% skill fit (exact skill match), '
-        'under 0.1 km away',
+        'under 0.1 km away, certificate for this skill, '
+        '5 completed jobs in this skill',
       ),
       findsOneWidget,
     );
     expect(
       find.bySemanticsLabel(
-        '100% match: 70 points from skill fit, 30 from distance',
+        '100% match: 60 points from skill fit, 20 from distance, '
+        '10 from certificates, 10 from employment history',
       ),
       findsOneWidget,
     );

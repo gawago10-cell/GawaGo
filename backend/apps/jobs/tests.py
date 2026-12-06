@@ -1939,10 +1939,22 @@ class WorkerLocationPrivacyTests(TestCase):
     def test_ai_breakdown_is_too_coarse_to_recover_the_exact_distance(self):
         data = self._get(self.household, reverse("recommended-workers"), {"job_id": self.job_a.id, "rank": "ai"})
         for candidate in data["results"]:
-            for key in ("ai_score", "skill_contribution", "proximity_contribution", "skill_similarity"):
+            for key in (
+                "ai_score",
+                "skill_contribution",
+                "proximity_contribution",
+                "certificate_contribution",
+                "history_contribution",
+                "skill_similarity",
+            ):
                 self.assertEqual(candidate[key], round(candidate[key], 2), key)
             self.assertAlmostEqual(
-                candidate["skill_contribution"] + candidate["proximity_contribution"], candidate["ai_score"], places=6
+                candidate["skill_contribution"]
+                + candidate["proximity_contribution"]
+                + candidate["certificate_contribution"]
+                + candidate["history_contribution"],
+                candidate["ai_score"],
+                places=6,
             )
 
     def test_household_sees_location_for_applicants_at_any_status(self):

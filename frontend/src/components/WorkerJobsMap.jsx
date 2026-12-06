@@ -1,12 +1,36 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 
 import { formatCurrency, getHouseholdInitials, rateUnit } from "../utils/formatters";
+import { haversineDistanceKm } from "../utils/locationServices";
 import { loadLeafletAssets } from "../utils/mapAssets";
 import { applyTwoFingerPan } from "../utils/mapGestures";
 import { frameMapToTayabas } from "../utils/tayabasMapFrame";
+import { RADIUS_OPTIONS } from "./HouseholdWorkersMap";
 
 const TAYABAS_CENTER = [14.0269, 121.5926];
 const DEFAULT_ZOOM = 13;
+
+// How far a job is from the worker, for the search radius: the road distance
+// when the backend sent one, else the straight line from the worker's pin to
+// the job (never longer than the road, so it can only keep a borderline job).
+// null when either end has no location.
+export function jobDistanceKm(job, workerPoint) {
+  const road = job.routeDistanceKm ?? job.distanceKm;
+  if (road !== null && road !== undefined && road !== "" && Number.isFinite(Number(road))) {
+    return Number(road);
+  }
+  const jobPoint = toPoint(job.latitude, job.longitude) || toPoint(job.approximateLatitude, job.approximateLongitude);
+  if (!workerPoint || !jobPoint) {
+    return null;
+  }
+  return haversineDistanceKm(workerPoint[0], workerPoint[1], jobPoint[0], jobPoint[1]);
+}
+
+// "5km" -> 5; "unlimited" -> no limit.
+export function radiusLimitKm(radius) {
+  const match = /^(\d+(?:\.\d+)?)km$/.exec(radius);
+  return match ? Number(match[1]) : null;
+}
 
 function escapeHtml(value) {
   return String(value ?? "").replace(/[&<>"']/g, (character) => `&#${character.charCodeAt(0)};`);
@@ -70,7 +94,7 @@ function workerPinIcon(L) {
   });
 }
 
-export default function WorkerJobsMap({ jobs, worker, getDistanceLabel, onViewDetails, onApply }) {
+export default function WorkerJobsMap({ jobs: allJobs, worker, getDistanceLabel, onViewDetails, onApply }) {
   const mapNodeRef = useRef(null);
   const mapRef = useRef(null);
   const layerRef = useRef(null);
@@ -80,6 +104,35 @@ export default function WorkerJobsMap({ jobs, worker, getDistanceLabel, onViewDe
   const [mapReady, setMapReady] = useState(false);
   const [mapError, setMapError] = useState("");
   const [selectedKey, setSelectedKey] = useState(null);
+  // The search radius is a view filter for this worker only: it never changes
+  // a job (a job's own radius is the household's, AGENTS.md I.B). It starts on
+  // "All" so every open job stays pinned until the worker narrows it.
+  const [radius, setRadius] = useState("unlimited");
+  // Match / Non-match narrow the pins by the worker's skills; both start on,
+  // and the last one left on can't be switched off (an empty map would read
+  // as "no jobs").
+  const [showMatch, setShowMatch] = useState(true);
+  const [showOther, setShowOther] = useState(true);
+  const workerPoint = toPoint(worker?.latitude, worker?.longitude);
+  const limitKm = radiusLimitKm(radius);
+  // A job whose distance can't be told is left out of a limited radius, as
+  // the household's list leaves out a worker it can't place.
+  const inRadiusJobs = allJobs.filter((job) => {
+    if (limitKm === null) {
+      return true;
+    }
+    const km = jobDistanceKm(job, workerPoint);
+    return km !== null && km <= limitKm;
+  });
+  const matchCount = inRadiusJobs.filter((job) => job.matchesSkill).length;
+  const otherCount = inRadiusJobs.length - matchCount;
+  const jobs = inRadiusJobs.filter((job) => (job.matchesSkill ? showMatch : showOther));
+  const toggleMatch = () => {
+    if (!(showMatch && !showOther)) setShowMatch((on) => !on);
+  };
+  const toggleOther = () => {
+    if (!(showOther && !showMatch)) setShowOther((on) => !on);
+  };
 
   // The panel opens at the top of the map; if the page is scrolled past
   // that, slide just enough to bring it on screen.
@@ -120,7 +173,6 @@ export default function WorkerJobsMap({ jobs, worker, getDistanceLabel, onViewDe
   jobsRef.current = jobs;
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const { groups, unmapped } = useMemo(() => groupJobsByArea(jobsRef.current), [jobsSignature]);
-  const workerPoint = toPoint(worker?.latitude, worker?.longitude);
   const selectedGroup = groups.find((group) => group.key === selectedKey) || null;
 
   useEffect(() => {
@@ -239,11 +291,51 @@ export default function WorkerJobsMap({ jobs, worker, getDistanceLabel, onViewDe
   };
 
   return (
-    <div className="worker-jobs-map">
+    <div className="worker-jobs-map worker-find-jobs-map">
       <div className="worker-jobs-map-frame">
         <div ref={mapNodeRef} className="worker-jobs-map-canvas" role="region" aria-label="Map of open jobs" />
         {mapError && <div className="worker-jobs-map-error">{mapError}</div>}
+        <div className="worker-jobs-map-filters" role="group" aria-label="Show jobs">
+          <button
+            type="button"
+            className={`worker-jobs-map-filter is-match ${showMatch ? "is-on" : ""}`}
+            aria-pressed={showMatch}
+            onClick={toggleMatch}
+          >
+            <i aria-hidden="true" /> Match <span>{matchCount}</span>
+          </button>
+          <button
+            type="button"
+            className={`worker-jobs-map-filter is-other ${showOther ? "is-on" : ""}`}
+            aria-pressed={showOther}
+            onClick={toggleOther}
+          >
+            <i aria-hidden="true" /> Non-match <span>{otherCount}</span>
+          </button>
+        </div>
         <div className="worker-jobs-map-controls">
+          <label
+            className="worker-jobs-map-radius"
+            title={
+              workerPoint
+                ? "Only jobs within this distance of you are shown."
+                : "Pin your location on My Profile to filter jobs by distance."
+            }
+          >
+            <span>Search radius</span>
+            <select
+              value={radius}
+              disabled={!workerPoint}
+              onChange={(event) => setRadius(event.target.value)}
+              aria-label="Search radius"
+            >
+              {RADIUS_OPTIONS.map(([value, label]) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </label>
           <button type="button" className="worker-jobs-map-control" onClick={showAllJobs} disabled={!mapReady}>
             Show all jobs
           </button>
@@ -321,10 +413,10 @@ export default function WorkerJobsMap({ jobs, worker, getDistanceLabel, onViewDe
       </div>
       <div className="worker-jobs-map-legend">
         <span>
-          <i className="worker-jobs-map-dot is-match" /> Matches your skills
+          <i className="worker-jobs-map-dot is-match" /> Match: fits your skills
         </span>
         <span>
-          <i className="worker-jobs-map-dot is-other" /> Other jobs
+          <i className="worker-jobs-map-dot is-other" /> Non-match: another skill
         </span>
         {workerPoint && (
           <span>
@@ -334,6 +426,11 @@ export default function WorkerJobsMap({ jobs, worker, getDistanceLabel, onViewDe
         <span className="worker-jobs-map-note">
           Pins mark where each job is. Open a job to see the route from your place.
         </span>
+        {limitKm !== null && inRadiusJobs.length === 0 && allJobs.length > 0 && (
+          <span className="worker-jobs-map-note">
+            No open job is within {limitKm} km of you. Widen the search radius to see more.
+          </span>
+        )}
         {unmapped.length > 0 && (
           <span className="worker-jobs-map-note">
             {unmapped.length === 1

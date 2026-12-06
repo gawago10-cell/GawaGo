@@ -6025,7 +6025,7 @@ class _AiMatchedWorkersPanel extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           const Text(
-            'AI Matched Workers',
+            'Smart Matched Workers',
             style: TextStyle(
               fontFamily: GawaGoColors.fontHeading,
               color: GawaGoColors.ink,
@@ -6036,7 +6036,7 @@ class _AiMatchedWorkersPanel extends StatelessWidget {
           ),
           const SizedBox(height: 4),
           const Text(
-            'Suggested workers ranked by matching skill, verification status, the AI match score, ratings and service rate.',
+            'Suggested workers ranked by matching skill, verification status, the Smart Matching score, ratings and service rate.',
             style: TextStyle(
               color: GawaGoColors.ink,
               fontSize: 13,
@@ -6291,6 +6291,10 @@ Future<void> _showWorkerMatchProfile(
         matchBreakdown: AiMatchBreakdown(
           skillContribution: worker.skillContribution,
           proximityContribution: worker.proximityContribution,
+          certificateContribution: worker.certificateContribution,
+          historyContribution: worker.historyContribution,
+          certificateMatch: worker.certificateMatch,
+          historyJobs: worker.historyJobs,
           skillSimilarity: worker.skillSimilarity,
           distanceKm: worker.distanceKm,
           exactSkillMatch: worker.exactSkillMatch,
@@ -8715,7 +8719,7 @@ class _FindingWorkersHeroState extends State<_FindingWorkersHero> {
   static const _phases = [
     'Scanning available workers nearby…',
     'Comparing worker skills to your job…',
-    'Ranking by skill fit and travel distance…',
+    'Ranking by skills, distance, certificates and work history…',
   ];
 
   final _random = math.Random();
@@ -9182,6 +9186,12 @@ class _JobMatchesState extends State<_JobMatches> {
                                   skillContribution: worker.skillContribution,
                                   proximityContribution:
                                       worker.proximityContribution,
+                                  certificateContribution:
+                                      worker.certificateContribution,
+                                  historyContribution:
+                                      worker.historyContribution,
+                                  certificateMatch: worker.certificateMatch,
+                                  historyJobs: worker.historyJobs,
                                   skillSimilarity: worker.skillSimilarity,
                                   distanceKm: worker.distanceKm,
                                   exactSkillMatch: worker.exactSkillMatch,
@@ -9326,7 +9336,7 @@ class _MatchesHeader extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         const Text(
-          'AI MATCHED WORKERS',
+          'SMART MATCHED WORKERS',
           style: TextStyle(
             color: GawaGoColors.leafDeep,
             fontSize: 11,
@@ -9346,9 +9356,10 @@ class _MatchesHeader extends StatelessWidget {
         ),
         const SizedBox(height: 4),
         const Text(
-          'Matching skill first, then verified workers, then the AI match '
-          'score \u2014 skill fit (70%) and travel distance (30%) \u2014 '
-          'then rating and rate.',
+          'Matching skill first, then verified workers, then the Smart '
+          'Matching score \u2014 skill fit (60%), distance (20%), '
+          'certificates (10%) and employment history (10%) \u2014 then '
+          'rating and rate.',
           style: TextStyle(color: GawaGoColors.textMuted, fontSize: 12.5),
         ),
         const SizedBox(height: 10),

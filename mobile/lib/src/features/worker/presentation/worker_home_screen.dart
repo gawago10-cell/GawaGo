@@ -1300,6 +1300,10 @@ class _WorkerJobsState extends State<_WorkerJobs> {
                     distanceKm: match.distanceKm,
                     skillContribution: match.skillContribution,
                     proximityContribution: match.proximityContribution,
+                    certificateContribution: match.certificateContribution,
+                    historyContribution: match.historyContribution,
+                    certificateMatch: match.certificateMatch,
+                    historyJobs: match.historyJobs,
                     exactSkillMatch: match.exactSkillMatch,
                   )
                 : match,
@@ -1373,8 +1377,9 @@ class _WorkerJobsState extends State<_WorkerJobs> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 const Text(
-                  "Every household with an open job is pinned, near or far. "
-                  "Tap a pin to see who's hiring.",
+                  'Every open job is pinned, near or far, until you pick a search '
+                  'radius. Match and Non-match show or hide jobs by your '
+                  "skills. Tap a pin to see who's hiring.",
                   style: _findJobsHintStyle,
                 ),
                 const SizedBox(height: 12),
@@ -1442,8 +1447,8 @@ class _WorkerJobsState extends State<_WorkerJobs> {
               ],
               if (showAiResults) ...[
                 const Text(
-                  'Ranked for you by skill match and distance. Higher score '
-                  '= better fit.',
+                  'Ranked for you by Smart Matching: skill fit, distance, '
+                  'certificates and work history. Higher score = better fit.',
                   style: _findJobsHintStyle,
                 ),
                 const SizedBox(height: 8),
@@ -1490,6 +1495,10 @@ class _WorkerJobsState extends State<_WorkerJobs> {
                       breakdown: AiMatchBreakdown(
                         skillContribution: match.skillContribution,
                         proximityContribution: match.proximityContribution,
+                        certificateContribution: match.certificateContribution,
+                        historyContribution: match.historyContribution,
+                        certificateMatch: match.certificateMatch,
+                        historyJobs: match.historyJobs,
                         skillSimilarity: match.skillSimilarity,
                         distanceKm: match.distanceKm,
                         exactSkillMatch: match.exactSkillMatch,
@@ -1679,7 +1688,7 @@ class _WorkerAiHero extends StatelessWidget {
                   Semantics(
                     header: true,
                     child: Text(
-                      'Let AI find your next job',
+                      'Let Smart Matching find your next job',
                       style: gawagoHeading(
                         fontSize: 24.8,
                         height: 1.2,
@@ -1689,7 +1698,8 @@ class _WorkerAiHero extends StatelessWidget {
                   ),
                   const SizedBox(height: 8),
                   const Text(
-                    'We match open jobs near you to your skills, so you spend '
+                    'Smart Matching ranks open jobs near you by your skills, '
+                    'distance, certificates and work history, so you spend '
                     'less time scrolling and more time earning.',
                     style: TextStyle(
                       fontSize: 14.4,
@@ -1826,7 +1836,7 @@ class _WorkerAiScanState extends State<_WorkerAiScan> {
   static const _phases = [
     'Scanning open jobs near you…',
     'Comparing your skills to job requirements…',
-    'Ranking by relevance and distance…',
+    'Ranking by skills, distance, certificates and work history…',
   ];
   final _random = math.Random();
   late final List<String> _labels = widget.skills
@@ -1941,7 +1951,7 @@ class _WorkerAiScanState extends State<_WorkerAiScan> {
   }
 }
 
-/// AI results: "AI Recommended Jobs" with the count, and the way back.
+/// Smart Matching results: "Smart Matched Jobs" with the count, and the way back.
 class _AiResultsBar extends StatelessWidget {
   const _AiResultsBar({required this.count, required this.onBack});
 
@@ -1962,7 +1972,7 @@ class _AiResultsBar extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             children: [
               Text(
-                'AI Recommended Jobs',
+                'Smart Matched Jobs',
                 style: gawagoHeading(fontSize: 20, height: 1.2),
               ),
               const SizedBox(width: 8),

@@ -426,7 +426,7 @@ Allowed requested statuses are `hired` and `rejected`.
 
 Hiring a worker moves the job to `assigned`. When all worker slots are filled, other pending applications are closed.
 
-## Smart Matching And Household AI Matching
+## Smart Matching And Household Matched Workers
 
 `GET /api/matching/recommended-workers/?job_id=12&rank=ai`
 
@@ -472,29 +472,33 @@ Response:
       "available_at_requested_time": true,
       "rate_score": 1.0,
       "worker_rate": "800.00 daily",
-      "ai_score": 0.62,
+      "ai_score": 0.73,
       "skill_similarity": 0.88,
-      "skill_contribution": 0.47,
-      "proximity_contribution": 0.15,
+      "skill_contribution": 0.53,
+      "proximity_contribution": 0.06,
+      "certificate_contribution": 0.1,
+      "history_contribution": 0.04,
+      "certificate_match": "relevant",
+      "history_jobs": 2,
       "exact_skill_match": true
     }
   ]
 }
 ```
 
-`match_score` is the rule-based Smart Matching score (roughly 0-100). `ai_score` is the content-based score in `[0, 1]`, equal to `skill_contribution + proximity_contribution`, and is the same algorithm the worker-facing recommendations use — so a household sees the same "why this match" breakdown a worker sees.
+`match_score` is the rule-based Smart Matching score (roughly 0-100). `ai_score` is the Smart Matching score in `[0, 1]`, equal to `skill_contribution + proximity_contribution + certificate_contribution + history_contribution` (weights 0.6, 0.2, 0.1 and 0.1; `AGENTS.md` I.C), and is the same algorithm the worker-facing recommendations use — so a household sees the same "why this match" breakdown a worker sees.
 
 Workers the content-based scorer cannot rank — no saved location, no listed skills, or outside the job's search radius — are still returned with their Smart Matching fields, scoring `ai_score: 0.0`.
 
 Matching is advisory under either ranking. Households still choose the final worker.
 
-## AI-Based Job Recommendations
+## Smart Matching Job Recommendations
 
 `GET /api/matching/recommended-jobs/`
 
 Auth: Bearer required, worker role only.
 
-Returns open jobs ranked for the logged-in worker by a content-based algorithm (TF-IDF skill similarity blended with road-route proximity; see `AGENTS.md` I.C for the full explanation). Jobs outside their own configured search radius are excluded, not merely ranked lower.
+Returns open jobs ranked for the logged-in worker by a content-based algorithm (TF-IDF skill similarity blended with road-route proximity, certificates and employment history; see `AGENTS.md` I.C for the full explanation). Jobs outside their own configured search radius are excluded, not merely ranked lower.
 
 Response:
 
@@ -503,18 +507,22 @@ Response:
   "results": [
     {
       "job": { "...": "job posting fields" },
-      "ai_score": 0.82,
+      "ai_score": 0.71,
       "skill_similarity": 0.9,
       "distance_km": 1.4,
-      "skill_contribution": 0.63,
-      "proximity_contribution": 0.19,
+      "skill_contribution": 0.54,
+      "proximity_contribution": 0.08,
+      "certificate_contribution": 0.05,
+      "history_contribution": 0.04,
+      "certificate_match": "other",
+      "history_jobs": 2,
       "exact_skill_match": true
     }
   ]
 }
 ```
 
-`ai_score` is `skill_contribution + proximity_contribution` (weighted 0.7/0.3). The frontend uses `skill_contribution`/`proximity_contribution` to show a "why this match" breakdown rather than the score alone.
+`ai_score` is the sum of the four `..._contribution` fields (weighted 0.6 skill, 0.2 distance, 0.1 certificates, 0.1 employment history). `certificate_match` is `relevant` (an approved, unexpired certificate names the job's skill), `other` (approved certificates for something else) or `none`; `history_jobs` is the worker's completed jobs in the job's skill (5 or more earns the full 0.1). The clients use these to show a "why this match" breakdown rather than the score alone. The field names keep their old `ai_` and `skill_`/`proximity_` spelling so installed apps keep working; the screens call it Smart Matching.
 
 Recommendations are advisory, same as Smart Matching. When a household posts a new open job, this same scoring also runs in the background against every candidate worker; workers scoring above `JOB_MATCH_NOTIFY_THRESHOLD` (default `0.5`, see `backend/config/settings/base.py`) get a `job_match` notification without needing to call this endpoint themselves.
 
@@ -578,7 +586,7 @@ Notification types:
 - `completion`
 - `review_reminder`
 - `review` — a rating/feedback was submitted about the recipient
-- `job_match` — a newly posted job scored above the AI match threshold (no email)
+- `job_match` — a newly posted job scored above the Smart Matching threshold (no email)
 - `admin_alert` — sent to admins when a verification request or certificate is submitted, and to superadmins only when a report is filed
 - `analytics` — legacy, no longer sent
 

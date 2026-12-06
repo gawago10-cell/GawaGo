@@ -8,6 +8,7 @@ import '../../../core/theme/gawago_colors.dart';
 import '../../../shared/utils/display_formatters.dart';
 import '../../../shared/utils/map_tile_guard.dart';
 import '../../../shared/widgets/authenticated_shell.dart';
+import '../../../shared/widgets/map_filter_widgets.dart';
 import '../data/worker_models.dart';
 import 'apply_blocked_note.dart';
 
@@ -51,6 +52,39 @@ class JobMapArea {
   return (areas: areas.values.toList(), unmapped: unmapped);
 }
 
+/// How far a job is from the worker, for the search radius: the road distance
+/// when the backend sent one, else the straight line from the worker's pin to
+/// the job (never longer than the road, so it can only keep a borderline job).
+/// Null when either end has no location.
+double? jobDistanceKm(WorkerJob job, LatLng? workerPoint) {
+  final road = job.distanceKm;
+  if (road != null) return road;
+  final lat = job.latitude ?? job.approximateLatitude;
+  final lng = job.longitude ?? job.approximateLongitude;
+  if (workerPoint == null || lat == null || lng == null) return null;
+  return const Distance(roundResult: false).as(
+    LengthUnit.Kilometer,
+    workerPoint,
+    LatLng(lat, lng),
+  );
+}
+
+/// The jobs inside [radius] ('1km' ... 'unlimited') of the worker. A job whose
+/// distance can't be told is left out of a limited radius, as the household's
+/// list leaves out a worker it can't place.
+List<WorkerJob> jobsWithinRadius(
+  List<WorkerJob> jobs,
+  String radius,
+  LatLng? workerPoint,
+) {
+  final limit = radiusLimitKm(radius);
+  if (limit == null) return jobs;
+  return jobs.where((job) {
+    final km = jobDistanceKm(job, workerPoint);
+    return km != null && km <= limit;
+  }).toList();
+}
+
 String _initials(String name) {
   final parts = name
       .trim()
@@ -65,9 +99,11 @@ String _initials(String name) {
   return '${parts[0][0]}${parts[1][0]}'.toUpperCase();
 }
 
-/// Find Jobs "Map View": every open job pinned where it is, near
-/// or far, matching the worker's skills or not. Tapping a pin lists the jobs
-/// posted there with the same View Details / Apply actions as the list.
+/// Find Jobs "Map View": every open job pinned where it is, near or far,
+/// matching the worker's skills or not, until the worker picks a search radius.
+/// Match / Non-match toggles show or hide pins by the worker's skills, as on
+/// the household's matched-workers map. Tapping a pin lists the jobs posted
+/// there with the same View Details / Apply actions as the list.
 class WorkerJobsMap extends StatefulWidget {
   const WorkerJobsMap({
     super.key,
@@ -96,6 +132,32 @@ class _WorkerJobsMapState extends State<WorkerJobsMap> {
   final _controller = MapController();
   String? _selectedKey;
 
+  // The search radius is a view filter for this worker only: it never changes
+  // a job (a job's own radius is the household's, AGENTS.md I.B). It starts on
+  // 'All' so every open job stays pinned until the worker narrows it.
+  String _radius = 'unlimited';
+
+  // Match / Non-match toggles over the map. At least one stays on, so an empty
+  // map never reads as "no jobs".
+  bool _showMatch = true;
+  bool _showOther = true;
+
+  void _toggleMatch() {
+    if (_showMatch && !_showOther) return;
+    setState(() {
+      _showMatch = !_showMatch;
+      _selectedKey = null;
+    });
+  }
+
+  void _toggleOther() {
+    if (_showOther && !_showMatch) return;
+    setState(() {
+      _showOther = !_showOther;
+      _selectedKey = null;
+    });
+  }
+
   LatLng? get _workerPoint =>
       widget.workerLatitude == null || widget.workerLongitude == null
       ? null
@@ -111,7 +173,9 @@ class _WorkerJobsMapState extends State<WorkerJobsMap> {
     _controller.fitCamera(
       CameraFit.coordinates(
         coordinates: points,
-        padding: const EdgeInsets.all(48),
+        // Clear of the toggles and buttons along the top (two lines on a
+        // phone), so a far-off job's pin isn't hidden behind them.
+        padding: const EdgeInsets.fromLTRB(48, 104, 48, 48),
         maxZoom: 15,
       ),
     );
@@ -122,8 +186,15 @@ class _WorkerJobsMapState extends State<WorkerJobsMap> {
 
   @override
   Widget build(BuildContext context) {
-    final grouped = groupJobsByMapArea(widget.jobs);
+    final inRadius = jobsWithinRadius(widget.jobs, _radius, _workerPoint);
+    final matchCount = inRadius.where(widget.matchesSkills).length;
+    final otherCount = inRadius.length - matchCount;
+    final shown = inRadius
+        .where((job) => widget.matchesSkills(job) ? _showMatch : _showOther)
+        .toList();
+    final grouped = groupJobsByMapArea(shown);
     final areas = grouped.areas;
+    final limit = radiusLimitKm(_radius);
     JobMapArea? selected;
     for (final area in areas) {
       if (area.key == _selectedKey) selected = area;
@@ -179,19 +250,58 @@ class _WorkerJobsMapState extends State<WorkerJobsMap> {
                 ),
                 Positioned(
                   top: 10,
+                  left: 10,
                   right: 10,
-                  child: Wrap(
-                    spacing: 6,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      _MapControl(
-                        label: 'Show all jobs',
-                        onPressed: () => _showAll(areas),
+                      Wrap(
+                        spacing: 6,
+                        children: [
+                          MapFilterChip(
+                            label: 'Match',
+                            count: matchCount,
+                            color: GawaGoColors.primary,
+                            on: _showMatch,
+                            onPressed: _toggleMatch,
+                          ),
+                          MapFilterChip(
+                            label: 'Non-match',
+                            count: otherCount,
+                            color: _otherPinColor,
+                            on: _showOther,
+                            onPressed: _toggleOther,
+                          ),
+                        ],
                       ),
-                      _MapControl(
-                        label: _workerPoint == null
-                            ? 'Tayabas City'
-                            : 'Near me',
-                        onPressed: _recenter,
+                      const SizedBox(height: 6),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: [
+                          MapRadiusDropdown(
+                            radius: _radius,
+                            saving: false,
+                            enabled: _workerPoint != null,
+                            disabledTooltip:
+                                'Pin your location on My Profile to filter '
+                                'jobs by distance.',
+                            onChanged: (value) => setState(() {
+                              _radius = value;
+                              _selectedKey = null;
+                            }),
+                          ),
+                          _MapControl(
+                            label: 'Show all jobs',
+                            onPressed: () => _showAll(areas),
+                          ),
+                          _MapControl(
+                            label: _workerPoint == null
+                                ? 'Tayabas City'
+                                : 'Near me',
+                            onPressed: _recenter,
+                          ),
+                        ],
                       ),
                     ],
                   ),
@@ -218,6 +328,9 @@ class _WorkerJobsMapState extends State<WorkerJobsMap> {
         _MapLegend(
           showWorker: _workerPoint != null,
           unmappedCount: grouped.unmapped.length,
+          emptyRadiusKm: limit != null && inRadius.isEmpty && widget.jobs.isNotEmpty
+              ? limit
+              : null,
         ),
       ],
     );
@@ -632,10 +745,17 @@ class _AreaJobTile extends StatelessWidget {
 }
 
 class _MapLegend extends StatelessWidget {
-  const _MapLegend({required this.showWorker, required this.unmappedCount});
+  const _MapLegend({
+    required this.showWorker,
+    required this.unmappedCount,
+    this.emptyRadiusKm,
+  });
 
   final bool showWorker;
   final int unmappedCount;
+
+  /// Set when a search radius leaves no job to pin, so the map says why.
+  final double? emptyRadiusKm;
 
   @override
   Widget build(BuildContext context) {
@@ -664,8 +784,8 @@ class _MapLegend extends StatelessWidget {
             spacing: 14,
             runSpacing: 4,
             children: [
-              dot(GawaGoColors.primary, 'Matches your skills'),
-              dot(_otherPinColor, 'Other jobs'),
+              dot(GawaGoColors.primary, 'Match: fits your skills'),
+              dot(_otherPinColor, 'Non-match: another skill'),
               if (showWorker) dot(GawaGoColors.sidebar, 'Your location'),
             ],
           ),
@@ -675,6 +795,13 @@ class _MapLegend extends StatelessWidget {
             'your place.',
             style: TextStyle(fontWeight: FontWeight.w500),
           ),
+          if (emptyRadiusKm != null)
+            Text(
+              'No open job is within '
+              '${emptyRadiusKm!.toStringAsFixed(emptyRadiusKm! % 1 == 0 ? 0 : 1)}'
+              ' km of you. Widen the search radius to see more.',
+              style: const TextStyle(fontWeight: FontWeight.w500),
+            ),
           if (unmappedCount > 0)
             Text(
               unmappedCount == 1

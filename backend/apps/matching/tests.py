@@ -666,7 +666,10 @@ class RecommendedWorkersAiRankingTests(TestCase):
         self.assertTrue(result["exact_skill_match"])
         self.assertGreater(result["ai_score"], 0)
         self.assertAlmostEqual(
-            result["skill_contribution"] + result["proximity_contribution"],
+            result["skill_contribution"]
+            + result["proximity_contribution"]
+            + result["certificate_contribution"]
+            + result["history_contribution"],
             result["ai_score"],
             places=3,
         )
@@ -707,7 +710,12 @@ class RecommendedWorkersAiRankingTests(TestCase):
 
         self.assertEqual(result["ai_score"], round(raw["ai_score"], 2))
         self.assertAlmostEqual(
-            result["skill_contribution"] + result["proximity_contribution"], result["ai_score"], places=6
+            result["skill_contribution"]
+            + result["proximity_contribution"]
+            + result["certificate_contribution"]
+            + result["history_contribution"],
+            result["ai_score"],
+            places=6,
         )
 
     def test_ai_view_lists_workers_with_another_skill_after_the_ones_who_fit(self):
@@ -957,14 +965,32 @@ class JobMatchNotificationTaskTests(TestCase):
         job = self.make_job()
         real_score = tasks.score_pair_with_distance
 
-        def flaky(job_, profile, distance_km):
+        def flaky(job_, profile, distance_km, credentials=None):
             if profile.user.username == "broken":
                 raise ValueError("bad worker data")
-            return real_score(job_, profile, distance_km)
+            return real_score(job_, profile, distance_km, credentials)
 
         with patch("apps.matching.tasks.score_pair_with_distance", side_effect=flaky):
             self.run_pass(job)
         self.assertEqual(self.notified(job), ["cleaner"])
+
+    def test_a_worker_whose_skill_does_not_fit_is_not_alerted_however_strong_their_credentials(self):
+        """Certificates and history can add at most 0.2 on top of distance's
+        0.2, so a skill mismatch stays well under the 0.5 alert bar."""
+        from apps.accounts.models import WorkerCertification
+
+        laundry = self.make_worker("laundry-only", skills=("Laundry",))
+        WorkerCertification.objects.create(
+            worker=laundry, certificate_name="Housekeeping NC II", verification_status="approved"
+        )
+        for _ in range(6):
+            past = self.make_job(status=JobPosting.STATUS_COMPLETED)
+            JobApplication.objects.create(job=past, worker=laundry, status=JobApplication.STATUS_COMPLETED)
+        job = self.make_job()
+
+        self.run_pass(job)
+
+        self.assertEqual(self.notified(job), [])
 
     def test_deleted_or_closed_job_exits_quietly(self):
         from apps.matching.tasks import run_job_match_notifications
@@ -1224,3 +1250,185 @@ class ApproximateRouteTests(TestCase):
 
         self.assertEqual(approximate_route([], 13.98, 121.57), [])
         self.assertEqual(approximate_route([[13.9, 121.5]], None, None), [])
+
+
+class SmartMatchingCategoriesTests(TestCase):
+    """Smart Matching scores four categories (AGENTS.md I.C): skill fit 60%,
+    distance 20%, certificates 10% and employment history 10%."""
+
+    def setUp(self):
+        self.household = User.objects.create_user(username="cat-household", password="password")
+        UserProfile.objects.create(user=self.household, role=UserProfile.ROLE_HOUSEHOLD)
+        self.job = self.make_job("House Cleaning")
+        self.worker = self.make_worker("cat-worker", ["House Cleaning"])
+
+    def make_job(self, skill, status=JobPosting.STATUS_OPEN):
+        return JobPosting.objects.create(
+            household=self.household, title=f"{skill} job", job_type=skill, required_skill=skill,
+            schedule="Flexible", location_label="Isabang, Tayabas", latitude="13.9622745",
+            longitude="121.5632841", service_rate="500.00", max_distance_km=10.0,
+            geographic_boundary="10km", status=status,
+        )
+
+    def make_worker(self, username, skills):
+        user = User.objects.create_user(username=username, password="password")
+        return UserProfile.objects.create(
+            user=user, role=UserProfile.ROLE_WORKER, skills=skills, verification_status="verified",
+            latitude="13.9622745", longitude="121.5632841",
+        )
+
+    def certify(self, profile, name, status="approved", expiry=None):
+        from apps.accounts.models import WorkerCertification
+
+        return WorkerCertification.objects.create(
+            worker=profile.user, certificate_name=name, verification_status=status, expiry_date=expiry
+        )
+
+    def complete_jobs(self, profile, skill, count):
+        for _ in range(count):
+            done = self.make_job(skill, status=JobPosting.STATUS_COMPLETED)
+            JobApplication.objects.create(job=done, worker=profile.user, status=JobApplication.STATUS_COMPLETED)
+
+    def score(self, job=None, profile=None, distance_km=0.0):
+        from apps.matching.recommendations import score_pair_with_distance
+
+        return score_pair_with_distance(job or self.job, profile or self.worker, distance_km)
+
+    def test_weights_add_up_to_one(self):
+        from apps.matching import recommendations as r
+
+        self.assertAlmostEqual(r.SKILL_WEIGHT + r.PROXIMITY_WEIGHT + r.CERTIFICATE_WEIGHT + r.HISTORY_WEIGHT, 1.0)
+
+    def test_every_catalog_skill_has_certificate_keywords(self):
+        from apps.common.skills import SKILL_CATALOG
+        from apps.matching.recommendations import CERTIFICATE_KEYWORDS
+
+        for name in SKILL_CATALOG:
+            self.assertIn(normalize_skill_label(name), CERTIFICATE_KEYWORDS, name)
+
+    def test_no_credentials_scores_skill_and_distance_only(self):
+        result = self.score()
+
+        self.assertAlmostEqual(result["ai_score"], 0.8, places=3)
+        self.assertEqual(result["certificate_contribution"], 0)
+        self.assertEqual(result["history_contribution"], 0)
+        self.assertEqual(result["certificate_match"], "none")
+        self.assertEqual(result["history_jobs"], 0)
+
+    def test_a_certificate_for_the_skill_and_five_completed_jobs_score_a_full_hundred(self):
+        self.certify(self.worker, "Housekeeping NC II")
+        self.complete_jobs(self.worker, "House Cleaning", 5)
+
+        result = self.score()
+
+        self.assertAlmostEqual(result["ai_score"], 1.0, places=3)
+        self.assertAlmostEqual(result["certificate_contribution"], 0.1, places=4)
+        self.assertAlmostEqual(result["history_contribution"], 0.1, places=4)
+        self.assertEqual(result["certificate_match"], "relevant")
+
+    def test_only_an_approved_unexpired_certificate_counts(self):
+        yesterday = timezone.localdate() - timedelta(days=1)
+        self.certify(self.worker, "Housekeeping NC II", status="pending")
+        self.certify(self.worker, "Housekeeping Level 1", status="rejected")
+        self.certify(self.worker, "Housekeeping Level 2", expiry=yesterday)
+
+        self.assertEqual(self.score()["certificate_match"], "none")
+
+        self.certify(self.worker, "Housekeeping Level 3", expiry=timezone.localdate())
+        self.assertEqual(self.score()["certificate_match"], "relevant")
+
+    def test_a_certificate_for_something_else_earns_half_the_category(self):
+        self.certify(self.worker, "Plumbing NC II")
+
+        result = self.score()
+
+        self.assertEqual(result["certificate_match"], "other")
+        self.assertAlmostEqual(result["certificate_contribution"], 0.05, places=4)
+
+    def test_history_counts_completed_jobs_in_the_jobs_own_skill_up_to_five(self):
+        self.complete_jobs(self.worker, "House Cleaning", 3)
+        self.complete_jobs(self.worker, "Laundry", 4)
+
+        result = self.score()
+        self.assertEqual(result["history_jobs"], 3)
+        self.assertAlmostEqual(result["history_contribution"], 0.06, places=4)
+
+        self.complete_jobs(self.worker, "House Cleaning", 4)
+        result = self.score()
+        self.assertEqual(result["history_jobs"], 7)
+        self.assertAlmostEqual(result["history_contribution"], 0.1, places=4)
+
+    def test_unfinished_applications_are_not_history(self):
+        done = self.make_job("House Cleaning", status=JobPosting.STATUS_COMPLETED)
+        for status in (JobApplication.STATUS_PENDING, JobApplication.STATUS_HIRED, JobApplication.STATUS_REJECTED):
+            JobApplication.objects.create(job=done, worker=self.worker.user, status=status)
+            done = self.make_job("House Cleaning", status=JobPosting.STATUS_COMPLETED)
+
+        self.assertEqual(self.score()["history_jobs"], 0)
+
+    def test_history_depends_on_the_job_so_it_reorders_a_workers_recommended_jobs(self):
+        """Find Jobs for Me scores one worker against many jobs: history in
+        Laundry must lift the Laundry job above an equally near cleaning job."""
+        from apps.matching.recommendations import get_recommended_jobs
+
+        profile = self.make_worker("two-skills", ["House Cleaning", "Laundry"])
+        laundry_job = self.make_job("Laundry")
+        self.complete_jobs(profile, "Laundry", 5)
+
+        with patch("apps.matching.recommendations.get_road_route_for_match",
+                   return_value={"distance_km": 0.2, "route_points": []}):
+            rows = get_recommended_jobs(profile.user)
+        scores = {row["job"].id: row["ai_score"] for row in rows}
+
+        self.assertGreater(scores[laundry_job.id], scores[self.job.id])
+        self.assertEqual(rows[0]["job"].id, laundry_job.id)
+
+    def test_a_skill_mismatch_stays_under_the_alert_bar_with_every_credential(self):
+        from apps.matching.recommendations import score_pair_with_distance
+
+        other = self.make_worker("laundry-worker", ["Laundry"])
+        self.certify(other, "Housekeeping NC II")
+        self.complete_jobs(other, "House Cleaning", 9)
+
+        result = score_pair_with_distance(self.job, other, 0.0)
+
+        self.assertEqual(result["skill_similarity"], 0)
+        self.assertLess(result["ai_score"], 0.5)
+
+    def test_the_household_list_breaks_the_score_into_four_parts_that_add_up(self):
+        self.certify(self.worker, "Housekeeping NC II")
+        self.complete_jobs(self.worker, "House Cleaning", 2)
+        token = create_jwt_token({"user_id": self.household.id})
+
+        with patch("apps.matching.services.fetch_road_route",
+                   return_value={"distance_km": 0.1, "route_points": []}):
+            response = self.client.get(
+                reverse("recommended-workers"), {"job_id": self.job.id, "rank": "ai"},
+                HTTP_AUTHORIZATION=f"Bearer {token}",
+            )
+        self.assertEqual(response.status_code, 200)
+        row = response.data["results"][0]
+
+        self.assertEqual(row["certificate_match"], "relevant")
+        self.assertEqual(row["history_jobs"], 2)
+        self.assertAlmostEqual(row["certificate_contribution"], 0.1, places=2)
+        self.assertAlmostEqual(row["history_contribution"], 0.04, places=2)
+        self.assertAlmostEqual(
+            row["skill_contribution"] + row["proximity_contribution"]
+            + row["certificate_contribution"] + row["history_contribution"],
+            row["ai_score"],
+            places=6,
+        )
+
+    def test_a_workers_credentials_load_in_two_queries_however_many_workers(self):
+        from apps.matching.recommendations import load_credentials
+
+        profiles = [self.make_worker(f"bulk-{index}", ["House Cleaning"]) for index in range(5)]
+        for profile in profiles:
+            self.certify(profile, "Housekeeping NC II")
+            self.complete_jobs(profile, "House Cleaning", 1)
+
+        with self.assertNumQueries(2):
+            credentials = load_credentials(profiles)
+
+        self.assertEqual(len(credentials), 5)

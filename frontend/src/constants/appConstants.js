@@ -206,9 +206,11 @@ export const TAYABAS_MAP_BOUNDS = {
 // Validated categorical palette (dataviz skill reference palette, light mode):
 // fixed hue order chosen so adjacent slots clear CVD-safety checks. Never reorder
 // or cycle the first N slots independently -- add categories in this order.
-// Mirrors SKILL_WEIGHT in backend/apps/matching/recommendations.py. Used only
-// to describe the blend in the UI; the scores themselves come from the backend.
-export const AI_SKILL_WEIGHT = 0.7;
+// Smart Matching's four categories and their weights, mirroring
+// SKILL_WEIGHT, PROXIMITY_WEIGHT, CERTIFICATE_WEIGHT and HISTORY_WEIGHT in
+// backend/apps/matching/recommendations.py. Used only to describe the blend in
+// the UI; the scores themselves come from the backend.
+export const SMART_MATCH_WEIGHTS = { skill: 60, distance: 20, certificates: 10, history: 10 };
 
 export const ANALYTICS_CHART_COLORS = [
   "#5c7a34", // leaf deep
