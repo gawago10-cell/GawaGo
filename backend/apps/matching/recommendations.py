@@ -29,16 +29,28 @@ from apps.matching.services import (
     straight_line_distance_km,
 )
 
-# Smart Matching's four categories and what each is worth in the final score
+# Smart Matching's six categories and what each is worth in the final score
 # (AGENTS.md I.C). They add up to 1, so the score is a plain percentage.
 # Skill fit stays the heaviest -- a skill mismatch makes a job irrelevant
-# whatever else is true -- and the two credential categories together can't
-# lift a worker whose skill doesn't fit past 0.4 (0.2 + 0.1 + 0.1), under the 0.5 bar the
-# job-match alert uses.
-SKILL_WEIGHT = 0.6
-PROXIMITY_WEIGHT = 0.2
-CERTIFICATE_WEIGHT = 0.1
-HISTORY_WEIGHT = 0.1
+# whatever else is true. The categories that don't depend on skill (distance,
+# rating, rate fit, certificates, history) can still add up to 0.6 for a worker
+# whose skill doesn't fit, so the job-match alert also asks for a real skill
+# fit (ALERT_MIN_SKILL_FIT in tasks.py), not just a score over 0.5.
+SKILL_WEIGHT = 0.40
+PROXIMITY_WEIGHT = 0.15
+RATING_WEIGHT = 0.15
+RATE_WEIGHT = 0.10
+CERTIFICATE_WEIGHT = 0.10
+HISTORY_WEIGHT = 0.10
+
+# Rating: the worker's average rating out of 5. A worker nobody has rated yet
+# is scored at the platform's own default for a job with no feedback (3.5,
+# AGENTS.md II.A), so being new is neither a penalty nor a bonus.
+UNRATED_RATING = 3.5
+RATING_OUT_OF = 5.0
+# Rate fit: when the worker's rate for the job's unit can't be compared (they
+# listed none, or the job is paid another way), half the category.
+RATE_UNKNOWN_CREDIT = 0.5
 
 # Certificates: an approved, unexpired certificate that names the job's skill
 # earns the full category; any other approved, unexpired certificate earns
@@ -195,6 +207,57 @@ def history_score(job, credentials):
     return min(history_jobs(job, credentials), HISTORY_FULL_AT) / HISTORY_FULL_AT
 
 
+def worker_rating(profile):
+    """(rating out of 5, True when it is the unrated default)."""
+    average = getattr(profile, "average_rating", None)
+    if getattr(profile, "rating_count", 0) and average is not None:
+        return float(average), False
+    return UNRATED_RATING, True
+
+
+def rating_score(profile):
+    """The worker's average rating / 5, in [0, 1]."""
+    rating, _ = worker_rating(profile)
+    return max(0.0, min(rating, RATING_OUT_OF)) / RATING_OUT_OF
+
+
+def _worker_rate_for_job(job, profile):
+    """The worker's rate in the unit the job pays in, or None when they
+    haven't listed one. A fixed-rate job is a total, so it is compared with
+    the worker's daily rate over the job's estimated days."""
+    rate_type = getattr(job, "rate_type", "per_day")
+    daily = getattr(profile, "daily_rate", None)
+    hourly = getattr(profile, "hourly_rate", None)
+    if rate_type == "per_hour":
+        return float(hourly) if hourly else None
+    if daily:
+        days = getattr(job, "estimated_working_days", None) or 1
+        return float(daily) * (days if rate_type == "fixed" else 1)
+    return None
+
+
+def rate_match(job, profile):
+    """"within" when the worker's rate is at or under what the job pays,
+    "above" when it is higher, "unknown" when it can't be compared."""
+    pay = getattr(job, "service_rate", None)
+    rate = _worker_rate_for_job(job, profile)
+    if rate is None or not pay or float(pay) <= 0:
+        return "unknown"
+    return "within" if rate <= float(pay) else "above"
+
+
+def rate_score(job, profile):
+    """1 when the worker's rate is at or under the job's pay; otherwise the
+    job's pay / the worker's rate (asking double scores 0.5); half the
+    category when there is nothing to compare."""
+    status = rate_match(job, profile)
+    if status == "unknown":
+        return RATE_UNKNOWN_CREDIT
+    if status == "within":
+        return 1.0
+    return float(job.service_rate) / _worker_rate_for_job(job, profile)
+
+
 def _has_exact_skill_match(profile, job):
     """True if one of the worker's skills is exactly the job's required skill
     (after normalization), as opposed to a partial/related TF-IDF match.
@@ -321,13 +384,14 @@ def _build_score_result(job, profile, skill_similarity, distance_km, credentials
     """Assemble the score + explainability breakdown shared by
     score_job_for_worker() and get_recommended_jobs().
 
-    The four "..._contribution" values are the weighted terms that sum to
+    The six "..._contribution" values are the weighted terms that sum to
     ai_score -- exposing them lets the UI explain *why* a job matched (skill
-    fit, distance, certificates, employment history) instead of showing only
-    the combined score:
+    fit, distance, rating, rate fit, certificates, employment history)
+    instead of showing only the combined score:
 
-        ai_score = 0.6 x skill fit + 0.2 x 1/(1 + km)
-                 + 0.1 x certificate score + 0.1 x history score
+        ai_score = 0.40 x skill fit + 0.15 x 1/(1 + km) + 0.15 x rating / 5
+                 + 0.10 x rate fit + 0.10 x certificate score
+                 + 0.10 x history score
     """
     # The proximity score itself is computed from the precise distance --
     # only the *displayed* distance_km is coarsened. A worker controls their
@@ -342,7 +406,13 @@ def _build_score_result(job, profile, skill_similarity, distance_km, credentials
     proximity_contribution = proximity_score * PROXIMITY_WEIGHT
     certificate_contribution = cert_score * CERTIFICATE_WEIGHT
     history_contribution = hist_score * HISTORY_WEIGHT
-    ai_score = skill_contribution + proximity_contribution + certificate_contribution + history_contribution
+    rating_contribution = rating_score(profile) * RATING_WEIGHT
+    rate_contribution = rate_score(job, profile) * RATE_WEIGHT
+    rating_value, rating_is_default = worker_rating(profile)
+    ai_score = (
+        skill_contribution + proximity_contribution + rating_contribution
+        + rate_contribution + certificate_contribution + history_contribution
+    )
     return {
         "ai_score": round(ai_score, 4),
         "skill_similarity": round(skill_similarity, 4),
@@ -351,6 +421,11 @@ def _build_score_result(job, profile, skill_similarity, distance_km, credentials
         "proximity_contribution": round(proximity_contribution, 4),
         "certificate_contribution": round(certificate_contribution, 4),
         "history_contribution": round(history_contribution, 4),
+        "rating_contribution": round(rating_contribution, 4),
+        "rate_contribution": round(rate_contribution, 4),
+        "rating_value": round(rating_value, 1),
+        "rating_is_default": rating_is_default,
+        "rate_match": rate_match(job, profile),
         "certificate_match": certificate_match(job, credentials),
         "history_jobs": history_jobs(job, credentials),
         "exact_skill_match": _has_exact_skill_match(profile, job),
@@ -374,9 +449,11 @@ def get_recommended_jobs(worker: User, limit: int = 20):
          OSRM-backed, cached road-distance lookup the rule-based Smart
          Matching feature already uses -- "distance" means the same
          thing in both algorithms.
-      5. ai_score = 0.6 * skill_similarity + 0.2 * proximity_score
-         + 0.1 * certificate_score + 0.1 * history_score (the worker's
-         approved certificates and completed jobs in the job's skill).
+      5. ai_score = 0.40 * skill_similarity + 0.15 * proximity_score
+         + 0.15 * rating_score + 0.10 * rate_score
+         + 0.10 * certificate_score + 0.10 * history_score (the worker's
+         rating, how their rate fits the job's pay, approved certificates
+         and completed jobs in the job's skill).
       6. Jobs outside their own configured search radius are dropped
          BEFORE scoring/ranking (see _within_radius) -- a hard filter,
          not a ranking penalty.

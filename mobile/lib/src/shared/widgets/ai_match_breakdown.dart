@@ -3,8 +3,9 @@ import 'package:flutter/material.dart';
 import '../../core/theme/gawago_colors.dart';
 
 /// The Smart Matching explainability bar (AGENTS.md I.C), matching the web's
-/// `.worker-ai-match-breakdown`. Four categories share the score: skill fit
-/// (60), distance (20), certificates (10) and employment history (10). The
+/// `.worker-ai-match-breakdown`. Six categories share the score: skill fit
+/// (40), distance (15), rating (15), rate fit (10), certificates (10) and
+/// employment history (10). The
 /// bar is the match score itself, split into the points each earned; the chips
 /// give "points earned / most it can earn" and the words say why. Shared by
 /// the worker's "Find Jobs for Me" cards and the household's matched-worker
@@ -18,17 +19,32 @@ class AiMatchBreakdown extends StatelessWidget {
     this.historyContribution = 0,
     this.certificateMatch = 'none',
     this.historyJobs = 0,
+    this.ratingContribution = 0,
+    this.rateContribution = 0,
+    this.ratingValue = 0,
+    this.ratingIsDefault = false,
+    this.rateMatch = 'unknown',
     required this.skillSimilarity,
     required this.distanceKm,
     required this.exactSkillMatch,
   });
 
-  /// The four weighted terms that sum to the match score, each in [0, 1].
+  /// The six weighted terms that sum to the match score, each in [0, 1].
   /// All zero hides the breakdown.
   final double skillContribution;
   final double proximityContribution;
   final double certificateContribution;
   final double historyContribution;
+  final double ratingContribution;
+  final double rateContribution;
+
+  /// The rating counted, out of 5, and whether it is the unrated default.
+  final double ratingValue;
+  final bool ratingIsDefault;
+
+  /// 'within' (the worker's rate is at or under the job's pay), 'above' or
+  /// 'unknown' (nothing to compare).
+  final String rateMatch;
 
   /// 'relevant' (an approved certificate names the job's skill), 'other' (an
   /// approved certificate for something else) or 'none'.
@@ -45,30 +61,37 @@ class AiMatchBreakdown extends StatelessWidget {
   static const proximityColor = Color(0xFFF0C040);
   static const certificateColor = Color(0xFFD9A526);
   static const historyColor = Color(0xFFD08A76);
+  static const ratingColor = Color(0xFF3F7FBF);
+  static const rateColor = Color(0xFF8A63B8);
 
   @override
   Widget build(BuildContext context) {
     final total =
         skillContribution +
         proximityContribution +
+        ratingContribution +
+        rateContribution +
         certificateContribution +
         historyContribution;
     if (total <= 0) {
       return const SizedBox.shrink();
     }
-    // Rounded so the four always add up to the "N% match" shown with them.
+    // Rounded so the six always add up to the "N% match" shown with them:
+    // each part takes its own rounded points, distance takes what is left.
     final matchPoints = (total * 100).round();
-    final skillPoints = (skillContribution * 100).round().clamp(0, matchPoints);
-    final certificatePoints = (certificateContribution * 100).round().clamp(
-      0,
-      matchPoints - skillPoints,
-    );
-    final historyPoints = (historyContribution * 100).round().clamp(
-      0,
-      matchPoints - skillPoints - certificatePoints,
-    );
-    final distancePoints =
-        matchPoints - skillPoints - certificatePoints - historyPoints;
+    var remaining = matchPoints;
+    int take(double part) {
+      final points = (part * 100).round().clamp(0, remaining);
+      remaining -= points;
+      return points;
+    }
+
+    final skillPoints = take(skillContribution);
+    final ratingPoints = take(ratingContribution);
+    final ratePoints = take(rateContribution);
+    final certificatePoints = take(certificateContribution);
+    final historyPoints = take(historyContribution);
+    final distancePoints = remaining;
     final skillFit = (skillSimilarity * 100).round();
     final km = distanceKm;
     final distanceText = km == null
@@ -76,6 +99,16 @@ class AiMatchBreakdown extends StatelessWidget {
         : km < 0.1
         ? ', under 0.1 km away'
         : ', ${km.toStringAsFixed(1)} km away';
+    final ratingText = ratingValue <= 0
+        ? ''
+        : ratingIsDefault
+        ? ', not rated yet (counted as 3.5)'
+        : ', rated ${ratingValue.toStringAsFixed(1)} of 5';
+    final rateText = switch (rateMatch) {
+      'within' => "rate within the job's pay",
+      'above' => "rate above the job's pay",
+      _ => 'no rate to compare',
+    };
     final certificateText = switch (certificateMatch) {
       'relevant' => 'certificate for this skill',
       'other' => 'verified certificate in another skill',
@@ -89,27 +122,24 @@ class AiMatchBreakdown extends StatelessWidget {
       (
         label: 'Skill fit',
         points: skillPoints,
-        most: 60,
+        most: 40,
         color: GawaGoColors.primary,
       ),
       (
         label: 'Distance',
         points: distancePoints,
-        most: 20,
+        most: 15,
         color: proximityColor,
       ),
+      (label: 'Rating', points: ratingPoints, most: 15, color: ratingColor),
+      (label: 'Rate fit', points: ratePoints, most: 10, color: rateColor),
       (
         label: 'Certificates',
         points: certificatePoints,
         most: 10,
         color: certificateColor,
       ),
-      (
-        label: 'History',
-        points: historyPoints,
-        most: 10,
-        color: historyColor,
-      ),
+      (label: 'History', points: historyPoints, most: 10, color: historyColor),
     ];
 
     return Padding(
@@ -120,7 +150,8 @@ class AiMatchBreakdown extends StatelessWidget {
           Semantics(
             label:
                 '$matchPoints% match: $skillPoints points from skill fit, '
-                '$distancePoints from distance, $certificatePoints from '
+                '$distancePoints from distance, $ratingPoints from rating, '
+                '$ratePoints from rate fit, $certificatePoints from '
                 'certificates, $historyPoints from employment history',
             child: ClipRRect(
               borderRadius: BorderRadius.circular(999),
@@ -194,8 +225,8 @@ class AiMatchBreakdown extends StatelessWidget {
           const SizedBox(height: 4),
           Text(
             'Why this match: $skillFit% skill fit'
-            '${exactSkillMatch ? ' (exact skill match)' : ''}$distanceText, '
-            '$certificateText, $historyText',
+            '${exactSkillMatch ? ' (exact skill match)' : ''}$distanceText'
+            '$ratingText, $rateText, $certificateText, $historyText',
             style: const TextStyle(color: GawaGoColors.textMuted, fontSize: 11),
           ),
         ],

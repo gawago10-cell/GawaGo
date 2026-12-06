@@ -15,11 +15,17 @@ class RecommendedJobSerializer(serializers.Serializer):
     skill_contribution = serializers.FloatField()
     proximity_contribution = serializers.FloatField()
     # Smart Matching's other two categories (AGENTS.md I.C): the worker's
-    # approved certificates and their completed jobs in the job's skill.
+    # approved certificates and their completed jobs in the job's skill, plus
+    # the worker's rating and how their rate fits the job's pay.
     certificate_contribution = serializers.FloatField()
     history_contribution = serializers.FloatField()
     certificate_match = serializers.ChoiceField(choices=["relevant", "other", "none"])
     history_jobs = serializers.IntegerField()
+    rating_contribution = serializers.FloatField()
+    rate_contribution = serializers.FloatField()
+    rating_value = serializers.FloatField()
+    rating_is_default = serializers.BooleanField()
+    rate_match = serializers.ChoiceField(choices=["within", "above", "unknown"])
     exact_skill_match = serializers.BooleanField()
 
 
@@ -66,6 +72,11 @@ class MatchResultSerializer(serializers.Serializer):
     history_contribution = serializers.FloatField()
     certificate_match = serializers.ChoiceField(choices=["relevant", "other", "none"])
     history_jobs = serializers.IntegerField()
+    rating_contribution = serializers.FloatField()
+    rate_contribution = serializers.FloatField()
+    rating_value = serializers.FloatField()
+    rating_is_default = serializers.BooleanField()
+    rate_match = serializers.ChoiceField(choices=["within", "above", "unknown"])
     exact_skill_match = serializers.BooleanField()
 
     def get_worker_profile_photo_url(self, obj):

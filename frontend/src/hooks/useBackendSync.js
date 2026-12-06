@@ -357,6 +357,11 @@ export function useBackendSync({
             aiHistoryContribution: result.history_contribution,
             aiCertificateMatch: result.certificate_match,
             aiHistoryJobs: result.history_jobs,
+            aiRatingContribution: result.rating_contribution,
+            aiRateContribution: result.rate_contribution,
+            aiRatingValue: result.rating_value,
+            aiRatingIsDefault: result.rating_is_default,
+            aiRateMatch: result.rate_match,
             aiExactSkillMatch: result.exact_skill_match,
           };
         }),

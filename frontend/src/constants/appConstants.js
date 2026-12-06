@@ -210,7 +210,7 @@ export const TAYABAS_MAP_BOUNDS = {
 // SKILL_WEIGHT, PROXIMITY_WEIGHT, CERTIFICATE_WEIGHT and HISTORY_WEIGHT in
 // backend/apps/matching/recommendations.py. Used only to describe the blend in
 // the UI; the scores themselves come from the backend.
-export const SMART_MATCH_WEIGHTS = { skill: 60, distance: 20, certificates: 10, history: 10 };
+export const SMART_MATCH_WEIGHTS = { skill: 40, distance: 15, rating: 15, rate: 10, certificates: 10, history: 10 };
 
 export const ANALYTICS_CHART_COLORS = [
   "#5c7a34", // leaf deep

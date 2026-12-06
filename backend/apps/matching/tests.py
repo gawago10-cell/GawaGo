@@ -668,6 +668,8 @@ class RecommendedWorkersAiRankingTests(TestCase):
         self.assertAlmostEqual(
             result["skill_contribution"]
             + result["proximity_contribution"]
+            + result["rating_contribution"]
+            + result["rate_contribution"]
             + result["certificate_contribution"]
             + result["history_contribution"],
             result["ai_score"],
@@ -712,6 +714,8 @@ class RecommendedWorkersAiRankingTests(TestCase):
         self.assertAlmostEqual(
             result["skill_contribution"]
             + result["proximity_contribution"]
+            + result["rating_contribution"]
+            + result["rate_contribution"]
             + result["certificate_contribution"]
             + result["history_contribution"],
             result["ai_score"],
@@ -974,12 +978,15 @@ class JobMatchNotificationTaskTests(TestCase):
             self.run_pass(job)
         self.assertEqual(self.notified(job), ["cleaner"])
 
-    def test_a_worker_whose_skill_does_not_fit_is_not_alerted_however_strong_their_credentials(self):
-        """Certificates and history can add at most 0.2 on top of distance's
-        0.2, so a skill mismatch stays well under the 0.5 alert bar."""
+    def test_a_worker_whose_skill_does_not_fit_is_not_alerted_however_strong_everything_else(self):
+        """Distance, rating, rate fit, certificates and history can add up to
+        0.6 without any skill fit, so the alert asks for the skill to fit too."""
         from apps.accounts.models import WorkerCertification
+        from apps.matching.recommendations import score_pair_with_distance
 
-        laundry = self.make_worker("laundry-only", skills=("Laundry",))
+        laundry = self.make_worker(
+            "laundry-only", skills=("Laundry",), average_rating="5.0", rating_count=3, daily_rate="400.00"
+        )
         WorkerCertification.objects.create(
             worker=laundry, certificate_name="Housekeeping NC II", verification_status="approved"
         )
@@ -988,8 +995,17 @@ class JobMatchNotificationTaskTests(TestCase):
             JobApplication.objects.create(job=past, worker=laundry, status=JobApplication.STATUS_COMPLETED)
         job = self.make_job()
 
+        # The score alone would clear the 0.5 bar ...
+        from apps.matching.recommendations import load_credentials
+
+        profile = laundry.profile
+        scored = score_pair_with_distance(job, profile, 0.0, load_credentials([profile])[laundry.id])
+        self.assertGreaterEqual(scored["ai_score"], 0.5)
+        self.assertEqual(scored["skill_similarity"], 0)
+
         self.run_pass(job)
 
+        # ... but nobody is told about a job their skill doesn't fit.
         self.assertEqual(self.notified(job), [])
 
     def test_deleted_or_closed_job_exits_quietly(self):
@@ -1253,8 +1269,9 @@ class ApproximateRouteTests(TestCase):
 
 
 class SmartMatchingCategoriesTests(TestCase):
-    """Smart Matching scores four categories (AGENTS.md I.C): skill fit 60%,
-    distance 20%, certificates 10% and employment history 10%."""
+    """Smart Matching scores six categories (AGENTS.md I.C): skill fit 40%,
+    distance 15%, rating 15%, rate fit 10%, certificates 10% and employment
+    history 10%."""
 
     def setUp(self):
         self.household = User.objects.create_user(username="cat-household", password="password")
@@ -1297,7 +1314,11 @@ class SmartMatchingCategoriesTests(TestCase):
     def test_weights_add_up_to_one(self):
         from apps.matching import recommendations as r
 
-        self.assertAlmostEqual(r.SKILL_WEIGHT + r.PROXIMITY_WEIGHT + r.CERTIFICATE_WEIGHT + r.HISTORY_WEIGHT, 1.0)
+        self.assertAlmostEqual(
+            r.SKILL_WEIGHT + r.PROXIMITY_WEIGHT + r.RATING_WEIGHT + r.RATE_WEIGHT
+            + r.CERTIFICATE_WEIGHT + r.HISTORY_WEIGHT,
+            1.0,
+        )
 
     def test_every_catalog_skill_has_certificate_keywords(self):
         from apps.common.skills import SKILL_CATALOG
@@ -1306,16 +1327,22 @@ class SmartMatchingCategoriesTests(TestCase):
         for name in SKILL_CATALOG:
             self.assertIn(normalize_skill_label(name), CERTIFICATE_KEYWORDS, name)
 
-    def test_no_credentials_scores_skill_and_distance_only(self):
+    def test_no_credentials_scores_skill_distance_and_the_neutral_rating_and_rate(self):
+        """An unrated worker with no listed rate: 0.40 skill + 0.15 distance
+        + 0.105 (3.5 of 5 rating) + 0.05 (half the rate category)."""
         result = self.score()
 
-        self.assertAlmostEqual(result["ai_score"], 0.8, places=3)
+        self.assertAlmostEqual(result["ai_score"], 0.705, places=3)
         self.assertEqual(result["certificate_contribution"], 0)
         self.assertEqual(result["history_contribution"], 0)
         self.assertEqual(result["certificate_match"], "none")
         self.assertEqual(result["history_jobs"], 0)
 
-    def test_a_certificate_for_the_skill_and_five_completed_jobs_score_a_full_hundred(self):
+    def test_a_perfect_worker_scores_a_full_hundred(self):
+        UserProfile.objects.filter(pk=self.worker.pk).update(
+            average_rating="5.0", rating_count=4, daily_rate="450.00"
+        )
+        self.worker.refresh_from_db()
         self.certify(self.worker, "Housekeeping NC II")
         self.complete_jobs(self.worker, "House Cleaning", 5)
 
@@ -1324,6 +1351,8 @@ class SmartMatchingCategoriesTests(TestCase):
         self.assertAlmostEqual(result["ai_score"], 1.0, places=3)
         self.assertAlmostEqual(result["certificate_contribution"], 0.1, places=4)
         self.assertAlmostEqual(result["history_contribution"], 0.1, places=4)
+        self.assertAlmostEqual(result["rating_contribution"], 0.15, places=4)
+        self.assertAlmostEqual(result["rate_contribution"], 0.1, places=4)
         self.assertEqual(result["certificate_match"], "relevant")
 
     def test_only_an_approved_unexpired_certificate_counts(self):
@@ -1383,19 +1412,104 @@ class SmartMatchingCategoriesTests(TestCase):
         self.assertGreater(scores[laundry_job.id], scores[self.job.id])
         self.assertEqual(rows[0]["job"].id, laundry_job.id)
 
-    def test_a_skill_mismatch_stays_under_the_alert_bar_with_every_credential(self):
+    def test_a_skill_mismatch_scores_at_most_sixty_whatever_else_is_perfect(self):
         from apps.matching.recommendations import score_pair_with_distance
 
         other = self.make_worker("laundry-worker", ["Laundry"])
+        UserProfile.objects.filter(pk=other.pk).update(average_rating="5.0", rating_count=4, daily_rate="400.00")
+        other.refresh_from_db()
         self.certify(other, "Housekeeping NC II")
         self.complete_jobs(other, "House Cleaning", 9)
 
         result = score_pair_with_distance(self.job, other, 0.0)
 
         self.assertEqual(result["skill_similarity"], 0)
-        self.assertLess(result["ai_score"], 0.5)
+        self.assertAlmostEqual(result["ai_score"], 0.6, places=3)
 
-    def test_the_household_list_breaks_the_score_into_four_parts_that_add_up(self):
+    def test_an_unrated_worker_is_scored_at_the_default_3_5(self):
+        result = self.score()
+
+        self.assertTrue(result["rating_is_default"])
+        self.assertEqual(result["rating_value"], 3.5)
+        self.assertAlmostEqual(result["rating_contribution"], 0.105, places=4)
+
+    def test_rating_counts_as_a_share_of_five(self):
+        UserProfile.objects.filter(pk=self.worker.pk).update(average_rating="4.0", rating_count=2)
+        self.worker.refresh_from_db()
+
+        result = self.score()
+
+        self.assertFalse(result["rating_is_default"])
+        self.assertEqual(result["rating_value"], 4.0)
+        self.assertAlmostEqual(result["rating_contribution"], 0.12, places=4)
+
+    def set_rate(self, **fields):
+        UserProfile.objects.filter(pk=self.worker.pk).update(**fields)
+        self.worker.refresh_from_db()
+
+    def test_a_rate_at_or_under_the_jobs_pay_earns_the_full_category(self):
+        self.set_rate(daily_rate="500.00")
+        within = self.score()
+        self.set_rate(daily_rate="350.00")
+        cheaper = self.score()
+
+        self.assertEqual(within["rate_match"], "within")
+        self.assertAlmostEqual(within["rate_contribution"], 0.1, places=4)
+        self.assertAlmostEqual(cheaper["rate_contribution"], 0.1, places=4)
+
+    def test_a_rate_above_the_jobs_pay_earns_pay_over_rate(self):
+        self.set_rate(daily_rate="1000.00")
+
+        result = self.score()
+
+        self.assertEqual(result["rate_match"], "above")
+        self.assertAlmostEqual(result["rate_contribution"], 0.05, places=4)
+
+    def test_no_listed_rate_earns_half_the_category(self):
+        result = self.score()
+
+        self.assertEqual(result["rate_match"], "unknown")
+        self.assertAlmostEqual(result["rate_contribution"], 0.05, places=4)
+
+    def test_rate_is_compared_in_the_jobs_own_unit(self):
+        hourly_job = self.make_job("House Cleaning")
+        JobPosting.objects.filter(pk=hourly_job.pk).update(rate_type="per_hour", service_rate="100.00")
+        hourly_job.refresh_from_db()
+        # A daily rate says nothing about an hourly job; an hourly one does.
+        self.set_rate(daily_rate="800.00")
+        self.assertEqual(self.score(hourly_job)["rate_match"], "unknown")
+        self.set_rate(hourly_rate="150.00")
+        self.assertEqual(self.score(hourly_job)["rate_match"], "above")
+        self.assertAlmostEqual(self.score(hourly_job)["rate_contribution"], 0.1 * 100 / 150, places=4)
+
+    def test_a_fixed_rate_job_is_compared_with_the_daily_rate_over_its_days(self):
+        fixed_job = self.make_job("House Cleaning")
+        JobPosting.objects.filter(pk=fixed_job.pk).update(
+            rate_type="fixed", service_rate="1500.00", estimated_working_days=3
+        )
+        fixed_job.refresh_from_db()
+        self.set_rate(daily_rate="400.00")
+        self.assertEqual(self.score(fixed_job)["rate_match"], "within")
+        self.set_rate(daily_rate="600.00")
+        self.assertEqual(self.score(fixed_job)["rate_match"], "above")
+
+    def test_rate_fit_depends_on_the_job_so_it_reorders_a_workers_recommended_jobs(self):
+        from apps.matching.recommendations import get_recommended_jobs
+
+        self.set_rate(daily_rate="600.00")
+        cheap_job = self.make_job("House Cleaning")
+        JobPosting.objects.filter(pk=cheap_job.pk).update(service_rate="1200.00")
+
+        with patch("apps.matching.recommendations.get_road_route_for_match",
+                   return_value={"distance_km": 0.2, "route_points": []}):
+            rows = get_recommended_jobs(self.worker.user)
+        scores = {row["job"].id: row["ai_score"] for row in rows}
+
+        # Same skill, same distance: the job that pays 1,200 fits a 600 rate;
+        # the one paying 500 does not.
+        self.assertGreater(scores[cheap_job.id], scores[self.job.id])
+
+    def test_the_household_list_breaks_the_score_into_six_parts_that_add_up(self):
         self.certify(self.worker, "Housekeeping NC II")
         self.complete_jobs(self.worker, "House Cleaning", 2)
         token = create_jwt_token({"user_id": self.household.id})
@@ -1415,6 +1529,7 @@ class SmartMatchingCategoriesTests(TestCase):
         self.assertAlmostEqual(row["history_contribution"], 0.04, places=2)
         self.assertAlmostEqual(
             row["skill_contribution"] + row["proximity_contribution"]
+            + row["rating_contribution"] + row["rate_contribution"]
             + row["certificate_contribution"] + row["history_contribution"],
             row["ai_score"],
             places=6,

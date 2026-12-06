@@ -4308,6 +4308,16 @@ body {
   height: 100%;
 }
 
+.worker-ai-match-breakdown-rating {
+  background: #3f7fbf;
+  height: 100%;
+}
+
+.worker-ai-match-breakdown-rate {
+  background: #8a63b8;
+  height: 100%;
+}
+
 /* Points each Smart Matching category earned, out of the most it can earn. */
 .worker-ai-match-parts {
   display: flex;
@@ -4342,6 +4352,8 @@ body {
 .worker-ai-match-parts .is-proximity i { background: var(--gg-tayabas-gold, #f0c040); }
 .worker-ai-match-parts .is-certificate i { background: #d9a526; }
 .worker-ai-match-parts .is-history i { background: var(--gg-tayabas-red, #d08a76); }
+.worker-ai-match-parts .is-rating i { background: #3f7fbf; }
+.worker-ai-match-parts .is-rate i { background: #8a63b8; }
 
 .household-job-matches-banner {
   border-left: 4px solid var(--gg-primary, #4caf74);

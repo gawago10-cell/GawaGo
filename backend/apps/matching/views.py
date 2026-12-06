@@ -36,7 +36,7 @@ def _ai_rank_key(result):
     Households used to choose between "AI match" and "Smart Matching"; one
     list is clearer, and it must still honour both. Skill match comes first,
     then verified workers (AGENTS.md I.B keeps verification above distance),
-    then the Smart Matching score (skill fit 60% + distance 20% + certificates 10% + employment history 10%, AGENTS.md I.C),
+    then the Smart Matching score (skill fit 40% + distance 15% + rating 15% + rate fit 10% + certificates 10% + employment history 10%, AGENTS.md I.C),
     and finally rating and rate as tie-breakers.
     """
     return (
@@ -195,23 +195,29 @@ def _merge_ai_scores(job, worker_profiles, match_results):
         scored = ai_by_worker.get(result["worker_id"])
         ai_score = round(scored["ai_score"], 2) if scored else 0.0
         skill_contribution = round(scored["skill_contribution"], 2) if scored else 0.0
-        certificate_contribution = round(scored["certificate_contribution"], 2) if scored else 0.0
-        history_contribution = round(scored["history_contribution"], 2) if scored else 0.0
+        parts = {
+            name: round(scored[name], 2) if scored else 0.0
+            for name in (
+                "skill_contribution", "rating_contribution", "rate_contribution",
+                "certificate_contribution", "history_contribution",
+            )
+        }
         proximity_contribution = 0.0
         if scored:
-            proximity_contribution = round(ai_score - skill_contribution - certificate_contribution - history_contribution, 2)
+            proximity_contribution = round(ai_score - sum(parts.values()), 2)
             if proximity_contribution < 0:
-                # Rounding four parts can overshoot the total by a cent; take
-                # it from the skill part so the parts still add up.
-                skill_contribution = round(skill_contribution + proximity_contribution, 2)
+                # Rounding six parts can overshoot the total by a cent or two;
+                # take it from the skill part so the parts still add up.
+                parts["skill_contribution"] = round(parts["skill_contribution"] + proximity_contribution, 2)
                 proximity_contribution = 0.0
         result["_ai_sort"] = scored["ai_score"] if scored else 0.0
         result["ai_score"] = ai_score
         result["skill_similarity"] = round(scored["skill_similarity"], 2) if scored else 0.0
-        result["skill_contribution"] = skill_contribution
+        result.update(parts)
         result["proximity_contribution"] = proximity_contribution
-        result["certificate_contribution"] = certificate_contribution
-        result["history_contribution"] = history_contribution
+        result["rating_value"] = scored["rating_value"] if scored else 0.0
+        result["rating_is_default"] = scored["rating_is_default"] if scored else False
+        result["rate_match"] = scored["rate_match"] if scored else "unknown"
         result["certificate_match"] = scored["certificate_match"] if scored else "none"
         result["history_jobs"] = scored["history_jobs"] if scored else 0
         result["exact_skill_match"] = scored["exact_skill_match"] if scored else False

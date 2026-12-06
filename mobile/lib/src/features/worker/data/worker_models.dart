@@ -420,13 +420,18 @@ class RecommendedJob {
     this.historyContribution = 0,
     this.certificateMatch = 'none',
     this.historyJobs = 0,
+    this.ratingContribution = 0,
+    this.rateContribution = 0,
+    this.ratingValue = 0,
+    this.ratingIsDefault = false,
+    this.rateMatch = 'unknown',
     required this.exactSkillMatch,
   });
 
   final WorkerJob job;
 
-  /// Smart Matching score in [0, 1], with the four weighted terms that sum to
-  /// it (skill fit, distance, certificates, employment history).
+  /// Smart Matching score in [0, 1], with the six weighted terms that sum to
+  /// it (skill fit, distance, rating, rate fit, certificates, employment history).
   final double aiScore;
   final double skillSimilarity;
   final double? distanceKm;
@@ -441,6 +446,16 @@ class RecommendedJob {
 
   /// Jobs the worker has completed in this job's skill.
   final int historyJobs;
+
+  /// The worker's rating and how their rate fits the job's pay: two more
+  /// weighted terms of [aiScore]. [ratingValue] is out of 5 and
+  /// [ratingIsDefault] says the worker is unrated, so 3.5 was counted.
+  /// [rateMatch] is 'within', 'above' or 'unknown'.
+  final double ratingContribution;
+  final double rateContribution;
+  final double ratingValue;
+  final bool ratingIsDefault;
+  final String rateMatch;
   final bool exactSkillMatch;
 
   int get matchPercent => (aiScore * 100).round();
@@ -459,6 +474,13 @@ class RecommendedJob {
           ? 'none'
           : _text(json['certificate_match']),
       historyJobs: _integer(json['history_jobs']),
+      ratingContribution: _number(json['rating_contribution']) ?? 0,
+      rateContribution: _number(json['rate_contribution']) ?? 0,
+      ratingValue: _number(json['rating_value']) ?? 0,
+      ratingIsDefault: json['rating_is_default'] == true,
+      rateMatch: _text(json['rate_match']).isEmpty
+          ? 'unknown'
+          : _text(json['rate_match']),
       exactSkillMatch: json['exact_skill_match'] == true,
     );
   }

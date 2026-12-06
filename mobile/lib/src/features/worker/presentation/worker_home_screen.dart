@@ -1304,6 +1304,11 @@ class _WorkerJobsState extends State<_WorkerJobs> {
                     historyContribution: match.historyContribution,
                     certificateMatch: match.certificateMatch,
                     historyJobs: match.historyJobs,
+                    ratingContribution: match.ratingContribution,
+                    rateContribution: match.rateContribution,
+                    ratingValue: match.ratingValue,
+                    ratingIsDefault: match.ratingIsDefault,
+                    rateMatch: match.rateMatch,
                     exactSkillMatch: match.exactSkillMatch,
                   )
                 : match,
@@ -1448,7 +1453,8 @@ class _WorkerJobsState extends State<_WorkerJobs> {
               if (showAiResults) ...[
                 const Text(
                   'Ranked for you by Smart Matching: skill fit, distance, '
-                  'certificates and work history. Higher score = better fit.',
+                  'rating, rate fit, certificates and work history. Higher '
+                  'score = better fit.',
                   style: _findJobsHintStyle,
                 ),
                 const SizedBox(height: 8),
@@ -1499,6 +1505,11 @@ class _WorkerJobsState extends State<_WorkerJobs> {
                         historyContribution: match.historyContribution,
                         certificateMatch: match.certificateMatch,
                         historyJobs: match.historyJobs,
+                        ratingContribution: match.ratingContribution,
+                        rateContribution: match.rateContribution,
+                        ratingValue: match.ratingValue,
+                        ratingIsDefault: match.ratingIsDefault,
+                        rateMatch: match.rateMatch,
                         skillSimilarity: match.skillSimilarity,
                         distanceKm: match.distanceKm,
                         exactSkillMatch: match.exactSkillMatch,
@@ -1699,7 +1710,7 @@ class _WorkerAiHero extends StatelessWidget {
                   const SizedBox(height: 8),
                   const Text(
                     'Smart Matching ranks open jobs near you by your skills, '
-                    'distance, certificates and work history, so you spend '
+                    'distance, rating, rate fit, certificates and work history, so you spend '
                     'less time scrolling and more time earning.',
                     style: TextStyle(
                       fontSize: 14.4,
@@ -1836,7 +1847,7 @@ class _WorkerAiScanState extends State<_WorkerAiScan> {
   static const _phases = [
     'Scanning open jobs near you…',
     'Comparing your skills to job requirements…',
-    'Ranking by skills, distance, certificates and work history…',
+    'Ranking by skills, distance, rating, rate, certificates and work history…',
   ];
   final _random = math.Random();
   late final List<String> _labels = widget.skills

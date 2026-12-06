@@ -454,6 +454,11 @@ class RecommendedWorker {
     this.historyContribution = 0,
     this.certificateMatch = 'none',
     this.historyJobs = 0,
+    this.ratingContribution = 0,
+    this.rateContribution = 0,
+    this.ratingValue = 0,
+    this.ratingIsDefault = false,
+    this.rateMatch = 'unknown',
     required this.exactSkillMatch,
   });
 
@@ -493,8 +498,8 @@ class RecommendedWorker {
       workerRateLabel.isNotEmpty ? workerRateLabel : workerRate;
   final double aiScore;
 
-  /// The skill fit itself in [0, 1], and the four weighted terms that sum to
-  /// [aiScore]: skill fit, distance, certificates and employment history.
+  /// The skill fit itself in [0, 1], and the weighted terms that sum to
+  /// [aiScore]: skill fit, distance, rating, rate fit, certificates and employment history.
   final double skillSimilarity;
   final double skillContribution;
   final double proximityContribution;
@@ -507,6 +512,16 @@ class RecommendedWorker {
 
   /// Jobs the worker has completed in the job's skill.
   final int historyJobs;
+
+  /// The worker's rating and how their rate fits the job's pay: two more
+  /// weighted terms of [aiScore]. [ratingValue] is out of 5 and
+  /// [ratingIsDefault] says the worker is unrated, so 3.5 was counted.
+  /// [rateMatch] is 'within', 'above' or 'unknown'.
+  final double ratingContribution;
+  final double rateContribution;
+  final double ratingValue;
+  final bool ratingIsDefault;
+  final String rateMatch;
   final bool exactSkillMatch;
 
   String get displayName => name.isNotEmpty ? name : username;
@@ -549,6 +564,13 @@ class RecommendedWorker {
           ? 'none'
           : _text(json['certificate_match']),
       historyJobs: _integer(json['history_jobs']),
+      ratingContribution: _number(json['rating_contribution']) ?? 0,
+      rateContribution: _number(json['rate_contribution']) ?? 0,
+      ratingValue: _number(json['rating_value']) ?? 0,
+      ratingIsDefault: json['rating_is_default'] == true,
+      rateMatch: _text(json['rate_match']).isEmpty
+          ? 'unknown'
+          : _text(json['rate_match']),
       exactSkillMatch: json['exact_skill_match'] == true,
     );
   }

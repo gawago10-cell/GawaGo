@@ -31,6 +31,10 @@ logger = logging.getLogger(__name__)
 # capped at OPENROUTESERVICE_TIMEOUT_SECONDS, so this bounds a large pass.
 JOB_MATCH_TASK_TIMEOUT_SECONDS = 600
 
+# A worker is told about a job only when their skill fits it at least this
+# much, or exactly, on top of a score over the bar (AGENTS.md I.C).
+ALERT_MIN_SKILL_FIT = 0.2
+
 
 def eligible_workers(job):
     return (
@@ -131,7 +135,13 @@ def run_job_match_notifications(job_id):
         # skills (a worker with 3 skills scores lower on any one of them than
         # a worker with just 1). The radius filter has already run above, so
         # this only bypasses the dilution artifact, not distance.
-        if result and (result["ai_score"] >= threshold or result["exact_skill_match"]):
+        # Rating, rate fit, distance and credentials can lift a worker whose
+        # skill doesn't fit to 0.6, so a score over the bar alone is not
+        # enough: the skill has to fit at least a little (ALERT_MIN_SKILL_FIT).
+        if result and (
+            result["exact_skill_match"]
+            or (result["ai_score"] >= threshold and result["skill_similarity"] >= ALERT_MIN_SKILL_FIT)
+        ):
             sent += _notify(job, profile, result)
 
     logger.info(

@@ -6295,6 +6295,11 @@ Future<void> _showWorkerMatchProfile(
           historyContribution: worker.historyContribution,
           certificateMatch: worker.certificateMatch,
           historyJobs: worker.historyJobs,
+          ratingContribution: worker.ratingContribution,
+          rateContribution: worker.rateContribution,
+          ratingValue: worker.ratingValue,
+          ratingIsDefault: worker.ratingIsDefault,
+          rateMatch: worker.rateMatch,
           skillSimilarity: worker.skillSimilarity,
           distanceKm: worker.distanceKm,
           exactSkillMatch: worker.exactSkillMatch,
@@ -8719,7 +8724,7 @@ class _FindingWorkersHeroState extends State<_FindingWorkersHero> {
   static const _phases = [
     'Scanning available workers nearby…',
     'Comparing worker skills to your job…',
-    'Ranking by skills, distance, certificates and work history…',
+    'Ranking by skills, distance, rating, rate, certificates and work history…',
   ];
 
   final _random = math.Random();
@@ -9192,6 +9197,11 @@ class _JobMatchesState extends State<_JobMatches> {
                                       worker.historyContribution,
                                   certificateMatch: worker.certificateMatch,
                                   historyJobs: worker.historyJobs,
+                                  ratingContribution: worker.ratingContribution,
+                                  rateContribution: worker.rateContribution,
+                                  ratingValue: worker.ratingValue,
+                                  ratingIsDefault: worker.ratingIsDefault,
+                                  rateMatch: worker.rateMatch,
                                   skillSimilarity: worker.skillSimilarity,
                                   distanceKm: worker.distanceKm,
                                   exactSkillMatch: worker.exactSkillMatch,
@@ -9357,9 +9367,9 @@ class _MatchesHeader extends StatelessWidget {
         const SizedBox(height: 4),
         const Text(
           'Matching skill first, then verified workers, then the Smart '
-          'Matching score \u2014 skill fit (60%), distance (20%), '
-          'certificates (10%) and employment history (10%) \u2014 then '
-          'rating and rate.',
+          'Matching score \u2014 skill fit (40%), distance (15%), '
+          'rating (15%), rate fit (10%), certificates (10%) and '
+          'employment history (10%).',
           style: TextStyle(color: GawaGoColors.textMuted, fontSize: 12.5),
         ),
         const SizedBox(height: 10),

@@ -1945,6 +1945,8 @@ class WorkerLocationPrivacyTests(TestCase):
                 "proximity_contribution",
                 "certificate_contribution",
                 "history_contribution",
+                "rating_contribution",
+                "rate_contribution",
                 "skill_similarity",
             ):
                 self.assertEqual(candidate[key], round(candidate[key], 2), key)
@@ -1952,7 +1954,9 @@ class WorkerLocationPrivacyTests(TestCase):
                 candidate["skill_contribution"]
                 + candidate["proximity_contribution"]
                 + candidate["certificate_contribution"]
-                + candidate["history_contribution"],
+                + candidate["history_contribution"]
+                + candidate["rating_contribution"]
+                + candidate["rate_contribution"],
                 candidate["ai_score"],
                 places=6,
             )

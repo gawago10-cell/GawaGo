@@ -455,6 +455,11 @@ export async function fetchRecommendedJobs() {
         aiHistoryContribution: entry.history_contribution,
         aiCertificateMatch: entry.certificate_match,
         aiHistoryJobs: entry.history_jobs,
+        aiRatingContribution: entry.rating_contribution,
+        aiRateContribution: entry.rate_contribution,
+        aiRatingValue: entry.rating_value,
+        aiRatingIsDefault: entry.rating_is_default,
+        aiRateMatch: entry.rate_match,
         aiExactSkillMatch: entry.exact_skill_match,
       };
     })

@@ -56,7 +56,7 @@ const WORKER_DISMISSED_NOTIFICATIONS_KEY = "gawago-worker-dismissed-notification
 const AI_SCAN_STATUS_PHASES = [
   "Scanning open jobs near you…",
   "Comparing your skills to job requirements…",
-  "Ranking by skills, distance, certificates and work history…",
+  "Ranking by skills, distance, rating, rate, certificates and work history…",
 ];
 // The score a review counts for: the average of the four metrics when they
 // were given (AGENTS.md II.A), otherwise the star rating -- the same rule the
@@ -78,7 +78,7 @@ const HOUSEHOLD_SCAN_MAX_DURATION_MS = 25000;
 const HOUSEHOLD_SCAN_STATUS_PHASES = [
   "Scanning available workers nearby…",
   "Comparing worker skills to your job…",
-  "Ranking by skills, distance, certificates and work history…",
+  "Ranking by skills, distance, rating, rate, certificates and work history…",
 ];
 
 export default function AppViews({
@@ -1003,30 +1003,54 @@ export default function AppViews({
       </div>
     );
   };
-  // Smart Matching's four categories (AGENTS.md I.C), each worth a share of
-  // the score: skill fit 60, distance 20, certificates 10, employment history
-  // 10. The bar is the match score itself split into the points each earned;
-  // the chips give "points earned / most it can earn" and the words say why.
+  // Smart Matching's six categories (AGENTS.md I.C), each worth a share of
+  // the score: skill fit 40, distance 15, rating 15, rate fit 10, certificates
+  // 10, employment history 10. The bar is the match score itself split into
+  // the points each earned; the chips give "points earned / most it can earn"
+  // and the words say why.
   const renderAiMatchBreakdown = (item) => {
     const skillPart = Number(item.aiSkillContribution) || 0;
     const distancePart = Number(item.aiProximityContribution) || 0;
+    const ratingPart = Number(item.aiRatingContribution) || 0;
+    const ratePart = Number(item.aiRateContribution) || 0;
     const certificatePart = Number(item.aiCertificateContribution) || 0;
     const historyPart = Number(item.aiHistoryContribution) || 0;
-    const total = skillPart + distancePart + certificatePart + historyPart;
+    const total = skillPart + distancePart + ratingPart + ratePart + certificatePart + historyPart;
     if (total <= 0) {
       return null;
     }
-    // Rounded so the four always add up to the "N% match" shown with them.
+    // Rounded so the six always add up to the "N% match" shown with them:
+    // each part takes its own rounded points, distance takes what is left.
     const matchPoints = Math.round(total * 100);
-    const skillPoints = Math.min(matchPoints, Math.round(skillPart * 100));
-    const certificatePoints = Math.min(matchPoints - skillPoints, Math.round(certificatePart * 100));
-    const historyPoints = Math.min(matchPoints - skillPoints - certificatePoints, Math.round(historyPart * 100));
-    const distancePoints = matchPoints - skillPoints - certificatePoints - historyPoints;
+    let remaining = matchPoints;
+    const take = (part) => {
+      const points = Math.min(remaining, Math.round(part * 100));
+      remaining -= points;
+      return points;
+    };
+    const skillPoints = take(skillPart);
+    const ratingPoints = take(ratingPart);
+    const ratePoints = take(ratePart);
+    const certificatePoints = take(certificatePart);
+    const historyPoints = take(historyPart);
+    const distancePoints = remaining;
     const skillFitPct = Math.round((Number(item.aiSkillSimilarity) || 0) * 100);
     const distanceKm = item.aiDistanceKm ?? item.distanceKm;
     const km = distanceKm === null || distanceKm === undefined || distanceKm === "" ? NaN : Number(distanceKm);
     const distanceText = Number.isFinite(km) ? (km < 0.1 ? "under 0.1 km away" : `${km.toFixed(1)} km away`) : "";
     const historyJobs = Number(item.aiHistoryJobs) || 0;
+    const ratingValue = Number(item.aiRatingValue);
+    const ratingText = Number.isFinite(ratingValue) && ratingValue > 0
+      ? item.aiRatingIsDefault
+        ? "not rated yet (counted as 3.5)"
+        : `rated ${ratingValue.toFixed(1)} of 5`
+      : "";
+    const rateText =
+      item.aiRateMatch === "within"
+        ? "rate within the job's pay"
+        : item.aiRateMatch === "above"
+          ? "rate above the job's pay"
+          : "no rate to compare";
     const certificateText =
       item.aiCertificateMatch === "relevant"
         ? "certificate for this skill"
@@ -1038,16 +1062,18 @@ export default function AppViews({
         ? `${historyJobs} completed ${historyJobs === 1 ? "job" : "jobs"} in this skill`
         : "no completed jobs in this skill yet";
     const parts = [
-      ["skill", "Skill fit", skillPoints, 60],
-      ["proximity", "Distance", distancePoints, 20],
-      ["certificate", "Certificates", certificatePoints, 10],
-      ["history", "History", historyPoints, 10],
+      ["skill", "Skill fit", skillPoints, SMART_MATCH_WEIGHTS.skill],
+      ["proximity", "Distance", distancePoints, SMART_MATCH_WEIGHTS.distance],
+      ["rating", "Rating", ratingPoints, SMART_MATCH_WEIGHTS.rating],
+      ["rate", "Rate fit", ratePoints, SMART_MATCH_WEIGHTS.rate],
+      ["certificate", "Certificates", certificatePoints, SMART_MATCH_WEIGHTS.certificates],
+      ["history", "History", historyPoints, SMART_MATCH_WEIGHTS.history],
     ];
     return (
       <div className="worker-ai-match-breakdown mb-2">
         <div
           className="worker-ai-match-breakdown-bar"
-          title={`${matchPoints}% match: ${skillPoints} points from skill fit, ${distancePoints} from distance, ${certificatePoints} from certificates, ${historyPoints} from employment history`}
+          title={`${matchPoints}% match: ${skillPoints} points from skill fit, ${distancePoints} from distance, ${ratingPoints} from rating, ${ratePoints} from rate fit, ${certificatePoints} from certificates, ${historyPoints} from employment history`}
         >
           {parts.map(([key, , points]) => (
             <span key={key} className={`worker-ai-match-breakdown-${key}`} style={{ width: `${points}%` }} />
@@ -1063,7 +1089,8 @@ export default function AppViews({
         </ul>
         <p className="small text-muted mb-0">
           Why this match: {skillFitPct}% skill fit{item.aiExactSkillMatch ? " (exact skill match)" : ""}
-          {distanceText ? `, ${distanceText}` : ""}, {certificateText}, {historyText}
+          {distanceText ? `, ${distanceText}` : ""}
+          {ratingText ? `, ${ratingText}` : ""}, {rateText}, {certificateText}, {historyText}
         </p>
       </div>
     );
@@ -2701,7 +2728,7 @@ export default function AppViews({
                           <div className="worker-ai-hero-eyebrow">FIND JOBS</div>
                           <h1 className="worker-ai-hero-title">Let Smart Matching find your next job</h1>
                           <p className="worker-ai-hero-desc">
-                            Smart Matching ranks open jobs near you by your skills, distance, certificates and work history, so you spend less time scrolling and more time earning.
+                            Smart Matching ranks open jobs near you by your skills, distance, rating, rate fit, certificates and work history, so you spend less time scrolling and more time earning.
                           </p>
                         </div>
                         <div className="worker-ai-hero-stat">
@@ -2798,7 +2825,7 @@ export default function AppViews({
                 )}
                 {aiModeActive && !aiRecommendationsLoading ? (
                   <p className="small worker-skill-hint fw-semibold mt-3 mb-2">
-                    Ranked for you by Smart Matching: skill fit, distance, certificates and work history. Higher score = better fit.
+                    Ranked for you by Smart Matching: skill fit, distance, rating, rate fit, certificates and work history. Higher score = better fit.
                   </p>
                 ) : !aiModeActive ? (
                   <div className="worker-find-jobs-viewbar mt-3 mb-2">
@@ -6915,7 +6942,7 @@ export default function AppViews({
                           <h1 className="worker-ai-hero-title">Finding workers for your job</h1>
                           <p className="worker-ai-hero-desc">
                             {selectedJob?.jobTitle || "Your job"} is live. We&apos;re matching it to available
-                            workers nearby by skills, distance, certificates and work history.
+                            workers nearby by skills, distance, rating, rate fit, certificates and work history.
                           </p>
                         </div>
                         <div className="worker-ai-hero-stat">
@@ -6962,9 +6989,9 @@ export default function AppViews({
                       <h1>{selectedJob?.jobTitle || "Your job is live"}</h1>
                       <p className="gg-matches-sub">
                         Matching skill first, then verified workers, then the Smart Matching score &mdash; skill fit (
-                        {SMART_MATCH_WEIGHTS.skill}%), distance ({SMART_MATCH_WEIGHTS.distance}%), certificates (
-                        {SMART_MATCH_WEIGHTS.certificates}%) and employment history ({SMART_MATCH_WEIGHTS.history}%)
-                        &mdash; then rating and rate.
+                        {SMART_MATCH_WEIGHTS.skill}%), distance ({SMART_MATCH_WEIGHTS.distance}%), rating (
+                        {SMART_MATCH_WEIGHTS.rating}%), rate fit ({SMART_MATCH_WEIGHTS.rate}%), certificates (
+                        {SMART_MATCH_WEIGHTS.certificates}%) and employment history ({SMART_MATCH_WEIGHTS.history}%).
                       </p>
                     </div>
                     <span className="gg-matches-live">

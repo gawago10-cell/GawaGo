@@ -121,13 +121,13 @@ void main() {
     testWidgets('a partial fit far away, points adding up to the match', (
       tester,
     ) async {
-      // 0.6 x 0.62 = 0.372 and 0.2 x 1/(1+2.4) = 0.059: a 43% match whose
-      // parts round to 37 and 6.
+      // 0.4 x 0.62 = 0.248 and 0.15 x 1/(1+2.4) = 0.044: a 29% match whose
+      // parts round to 25 and 4.
       await tester.pumpWidget(
         _host(
           const AiMatchBreakdown(
-            skillContribution: 0.372,
-            proximityContribution: 0.0588,
+            skillContribution: 0.248,
+            proximityContribution: 0.0441,
             skillSimilarity: 0.62,
             distanceKm: 2.4,
             exactSkillMatch: false,
@@ -136,15 +136,16 @@ void main() {
       );
       expect(
         find.text(
-          'Why this match: 62% skill fit, 2.4 km away, no verified '
-          'certificate, no completed jobs in this skill yet',
+          'Why this match: 62% skill fit, 2.4 km away, no rate to compare, '
+          'no verified certificate, no completed jobs in this skill yet',
         ),
         findsOneWidget,
       );
       expect(
         find.bySemanticsLabel(
-          '43% match: 37 points from skill fit, 6 from distance, 0 from '
-          'certificates, 0 from employment history',
+          '29% match: 25 points from skill fit, 4 from distance, 0 from '
+          'rating, 0 from rate fit, 0 from certificates, 0 from employment '
+          'history',
         ),
         findsOneWidget,
       );
@@ -153,17 +154,22 @@ void main() {
     testWidgets('certificates and history add their own points', (
       tester,
     ) async {
-      // 0.6 x 1 + 0.2 x 1/(1+0.3) + 0.1 x 1 (a certificate for the skill) +
-      // 0.1 x 0.6 (3 of 5 completed jobs) = 0.914.
+      // 0.4 x 1 + 0.15 x 1/(1+0.3) + 0.15 x 0.8 (rated 4.0) + 0.1 x 1 (rate
+      // within the pay) + 0.1 x 1 (a certificate for the skill) + 0.1 x 0.6
+      // (3 of 5 completed jobs) = 0.895.
       await tester.pumpWidget(
         _host(
           const AiMatchBreakdown(
-            skillContribution: 0.6,
-            proximityContribution: 0.1538,
+            skillContribution: 0.4,
+            proximityContribution: 0.1154,
+            ratingContribution: 0.12,
+            rateContribution: 0.1,
             certificateContribution: 0.1,
             historyContribution: 0.06,
             certificateMatch: 'relevant',
             historyJobs: 3,
+            ratingValue: 4,
+            rateMatch: 'within',
             skillSimilarity: 1,
             distanceKm: 0.3,
             exactSkillMatch: true,
@@ -173,29 +179,31 @@ void main() {
       expect(
         find.text(
           'Why this match: 100% skill fit (exact skill match), 0.3 km away, '
-          'certificate for this skill, 3 completed jobs in this skill',
+          "rated 4.0 of 5, rate within the job's pay, certificate for this "
+          'skill, 3 completed jobs in this skill',
         ),
         findsOneWidget,
       );
       expect(
         find.bySemanticsLabel(
-          '91% match: 60 points from skill fit, 15 from distance, 10 from '
-          'certificates, 6 from employment history',
+          '90% match: 40 points from skill fit, 12 from distance, 12 from '
+          'rating, 10 from rate fit, 10 from certificates, 6 from '
+          'employment history',
         ),
         findsOneWidget,
       );
       // The chips give each category's points out of the most it can earn.
-      expect(find.text('60'), findsOneWidget);
-      expect(find.text('/60'), findsOneWidget);
-      expect(find.text('/20'), findsOneWidget);
-      expect(find.text('/10'), findsNWidgets(2));
+      expect(find.text('40'), findsOneWidget);
+      expect(find.text('/40'), findsOneWidget);
+      expect(find.text('/15'), findsNWidgets(2));
+      expect(find.text('/10'), findsNWidgets(3));
     });
 
     testWidgets('no distance leaves the distance out', (tester) async {
       await tester.pumpWidget(
         _host(
           const AiMatchBreakdown(
-            skillContribution: 0.6,
+            skillContribution: 0.4,
             proximityContribution: 0,
             skillSimilarity: 1,
             distanceKm: null,
@@ -205,8 +213,8 @@ void main() {
       );
       expect(
         find.text(
-          'Why this match: 100% skill fit, no verified certificate, no '
-          'completed jobs in this skill yet',
+          'Why this match: 100% skill fit, no rate to compare, no verified '
+          'certificate, no completed jobs in this skill yet',
         ),
         findsOneWidget,
       );

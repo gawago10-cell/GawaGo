@@ -486,7 +486,7 @@ Response:
 }
 ```
 
-`match_score` is the rule-based Smart Matching score (roughly 0-100). `ai_score` is the Smart Matching score in `[0, 1]`, equal to `skill_contribution + proximity_contribution + certificate_contribution + history_contribution` (weights 0.6, 0.2, 0.1 and 0.1; `AGENTS.md` I.C), and is the same algorithm the worker-facing recommendations use — so a household sees the same "why this match" breakdown a worker sees.
+`match_score` is the rule-based Smart Matching score (roughly 0-100). `ai_score` is the Smart Matching score in `[0, 1]`, equal to `skill_contribution + proximity_contribution + rating_contribution + rate_contribution + certificate_contribution + history_contribution` (weights 0.40, 0.15, 0.15, 0.10, 0.10 and 0.10; `AGENTS.md` I.C), and is the same algorithm the worker-facing recommendations use — so a household sees the same "why this match" breakdown a worker sees.
 
 Workers the content-based scorer cannot rank — no saved location, no listed skills, or outside the job's search radius — are still returned with their Smart Matching fields, scoring `ai_score: 0.0`.
 
@@ -498,7 +498,7 @@ Matching is advisory under either ranking. Households still choose the final wor
 
 Auth: Bearer required, worker role only.
 
-Returns open jobs ranked for the logged-in worker by a content-based algorithm (TF-IDF skill similarity blended with road-route proximity, certificates and employment history; see `AGENTS.md` I.C for the full explanation). Jobs outside their own configured search radius are excluded, not merely ranked lower.
+Returns open jobs ranked for the logged-in worker by a content-based algorithm (TF-IDF skill similarity blended with road-route proximity, rating, rate fit, certificates and employment history; see `AGENTS.md` I.C for the full explanation). Jobs outside their own configured search radius are excluded, not merely ranked lower.
 
 Response:
 
@@ -522,7 +522,7 @@ Response:
 }
 ```
 
-`ai_score` is the sum of the four `..._contribution` fields (weighted 0.6 skill, 0.2 distance, 0.1 certificates, 0.1 employment history). `certificate_match` is `relevant` (an approved, unexpired certificate names the job's skill), `other` (approved certificates for something else) or `none`; `history_jobs` is the worker's completed jobs in the job's skill (5 or more earns the full 0.1). The clients use these to show a "why this match" breakdown rather than the score alone. The field names keep their old `ai_` and `skill_`/`proximity_` spelling so installed apps keep working; the screens call it Smart Matching.
+`ai_score` is the sum of the six `..._contribution` fields (weighted 0.40 skill, 0.15 distance, 0.15 rating, 0.10 rate fit, 0.10 certificates, 0.10 employment history). `rating_value` is the rating counted (out of 5) and `rating_is_default` is true when the worker is unrated and 3.5 was counted; `rate_match` is `within` (their rate is at or under the job's pay, in the job's unit), `above` or `unknown` (nothing to compare). `certificate_match` is `relevant` (an approved, unexpired certificate names the job's skill), `other` (approved certificates for something else) or `none`; `history_jobs` is the worker's completed jobs in the job's skill (5 or more earns the full 0.10). The clients use these to show a "why this match" breakdown rather than the score alone. The field names keep their old `ai_` and `skill_`/`proximity_` spelling so installed apps keep working; the screens call it Smart Matching.
 
 Recommendations are advisory, same as Smart Matching. When a household posts a new open job, this same scoring also runs in the background against every candidate worker; workers scoring above `JOB_MATCH_NOTIFY_THRESHOLD` (default `0.5`, see `backend/config/settings/base.py`) get a `job_match` notification without needing to call this endpoint themselves.
 
