@@ -69,10 +69,8 @@ function calculateWorkerHiringStats(postedJobs, registeredWorkers) {
     });
   });
   const hiredWorkers = Object.keys(workerHireMap).length;
-  const repeatHires = Object.values(workerHireMap).filter((count) => count > 1).length;
   return {
     hiredWorkers,
-    repeatHires,
     hirePercentage: registeredWorkers.length ? Math.round((hiredWorkers / registeredWorkers.length) * 100) : 0,
   };
 }

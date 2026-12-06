@@ -18,7 +18,6 @@ class AdminDashboardMetrics {
     this.hiringSuccessRate = 0,
     this.jobMatchRate = 0,
     this.hiredWorkers = 0,
-    this.repeatHires = 0,
     this.applicationTrend = const [],
     this.monthlyJobPostings = const [],
     this.serviceDistribution = const [],
@@ -50,7 +49,6 @@ class AdminDashboardMetrics {
   final double hiringSuccessRate;
   final double jobMatchRate;
   final int hiredWorkers;
-  final int repeatHires;
   final List<AdminAnalyticsItem> applicationTrend;
   final List<AdminAnalyticsItem> monthlyJobPostings;
   final List<AdminAnalyticsItem> serviceDistribution;
@@ -86,7 +84,6 @@ class AdminDashboardMetrics {
       hiringSuccessRate: _number(enhanced['hiringSuccessRate']) ?? 0,
       jobMatchRate: _number(enhanced['jobMatchRate']) ?? 0,
       hiredWorkers: _integer(hiring['hiredWorkers']),
-      repeatHires: _integer(hiring['repeatHires']),
       applicationTrend: _items(enhanced['applicationTrends']),
       monthlyJobPostings: _items(analytics['monthlyJobRequests']),
       serviceDistribution: _items(

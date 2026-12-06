@@ -463,7 +463,7 @@ export default function SuperAdminDashboardView({
                   <div className="p-4">
                     {/* Metric Cards */}
                     <div className="row g-3 mb-4">
-                      <div className="col-6 col-xl-3">
+                      <div className="col-6 col-xl-4">
                         <div className="card border-0 shadow-sm bg-success text-white">
                           <div className="card-body">
                             <h6 className="card-title text-white-50">Hiring Success Rate</h6>
@@ -472,7 +472,7 @@ export default function SuperAdminDashboardView({
                           </div>
                         </div>
                       </div>
-                      <div className="col-6 col-xl-3">
+                      <div className="col-6 col-xl-4">
                         <div className="card border-0 shadow-sm bg-info text-white">
                           <div className="card-body">
                             <h6 className="card-title text-white-50">Job Match Rate</h6>
@@ -481,21 +481,12 @@ export default function SuperAdminDashboardView({
                           </div>
                         </div>
                       </div>
-                      <div className="col-6 col-xl-3">
+                      <div className="col-6 col-xl-4">
                         <div className="card border-0 shadow-sm bg-warning text-white">
                           <div className="card-body">
                             <h6 className="card-title text-white-50">Hired Workers</h6>
                             <h2 className="mb-0">{dashboardMetrics.analytics?.enhancedAnalytics?.workerHiringStats?.hiredWorkers || 0}</h2>
                             <small>{dashboardMetrics.analytics?.enhancedAnalytics?.workerHiringStats?.hirePercentage || 0}% of total workers</small>
-                          </div>
-                        </div>
-                      </div>
-                      <div className="col-6 col-xl-3">
-                        <div className="card border-0 shadow-sm bg-primary text-white">
-                          <div className="card-body">
-                            <h6 className="card-title text-white-50">Repeat Hires</h6>
-                            <h2 className="mb-0">{dashboardMetrics.analytics?.enhancedAnalytics?.workerHiringStats?.repeatHires || 0}</h2>
-                            <small>Workers Hired Multiple Times</small>
                           </div>
                         </div>
                       </div>

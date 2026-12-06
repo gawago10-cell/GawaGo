@@ -103,7 +103,6 @@ def _build_enhanced_analytics(jobs, total_workers):
         "workerHiringStats": {
             "hiredWorkers": len(hires_per_worker),
             "hirePercentage": _percent(len(hires_per_worker), total_workers),
-            "repeatHires": sum(1 for count in hires_per_worker.values() if count > 1),
         },
         "applicationTrends": _build_application_trend(),
     }

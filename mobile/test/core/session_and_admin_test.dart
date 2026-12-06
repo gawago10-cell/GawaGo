@@ -215,7 +215,7 @@ void main() {
           'enhancedAnalytics': {
             'hiringSuccessRate': 42.5,
             'jobMatchRate': 60,
-            'workerHiringStats': {'hiredWorkers': 4, 'repeatHires': 1},
+            'workerHiringStats': {'hiredWorkers': 4},
             'applicationTrends': [
               {'month': 'Oct', 'applications': 7},
             ],
@@ -241,7 +241,6 @@ void main() {
       expect(metrics.hiringSuccessRate, 42.5);
       expect(metrics.jobMatchRate, 60);
       expect(metrics.hiredWorkers, 4);
-      expect(metrics.repeatHires, 1);
       expect(metrics.applicationTrend.single.value, 7);
       expect(metrics.pricingTrends.single.unit, 'PHP');
     });

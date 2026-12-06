@@ -257,11 +257,6 @@ class _AdminDashboardState extends State<_AdminDashboard> {
                     value: '${metrics.hiredWorkers}',
                     icon: Icons.badge_outlined,
                   ),
-                  _MetricCard(
-                    label: 'Repeat Hires',
-                    value: '${metrics.repeatHires}',
-                    icon: Icons.repeat,
-                  ),
                 ],
               ),
               const SizedBox(height: 16),
