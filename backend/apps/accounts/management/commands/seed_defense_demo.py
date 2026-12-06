@@ -410,14 +410,14 @@ class Command(BaseCommand):
                               communication=communication, professionalism=professionalism)
                 fields["rating"] = round_rating(Decimal(sum(metrics)) / 4)
             Review.objects.update_or_create(job=job, author=job.household, target=worker, defaults=fields)
-        # The fence job was never rated in time: the automatic 3.5.
+        # The fence job was rated low by its household, which is also what the
+        # demo complaint about it says.
         fence = self.jobs["fence_painting"]
         Review.objects.update_or_create(
             job=fence, author=fence.household, target=self.users["rico.salazar"],
-            defaults={"rating": Decimal("3.5"), "is_system_generated": True, "job_title": fence.title,
+            defaults={"rating": Decimal("3.0"), "is_system_generated": False, "job_title": fence.title,
                       "author_role": Review.ROLE_HOUSEHOLD, "target_role": Review.ROLE_WORKER,
-                      "feedback": "Default 3.5-star rating assigned because no household feedback was "
-                                  "submitted after job completion."},
+                      "feedback": "Some parts near the gate were left unpainted."},
         )
         for key, rating, feedback in WORKER_REVIEWS:
             job = self.jobs[key]

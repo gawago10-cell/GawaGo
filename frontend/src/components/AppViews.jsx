@@ -1042,7 +1042,7 @@ export default function AppViews({
     const ratingValue = Number(item.aiRatingValue);
     const ratingText = Number.isFinite(ratingValue) && ratingValue > 0
       ? item.aiRatingIsDefault
-        ? "not rated yet (counted as 3.5)"
+        ? "not rated yet (half credit)"
         : `rated ${ratingValue.toFixed(1)} of 5`
       : "";
     const rateText =

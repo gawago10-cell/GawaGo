@@ -12,8 +12,7 @@ Part of the GawaGo spec; [AGENTS.md](../../AGENTS.md) has the rules most changes
 - Workers are additionally assigned a reputation tier based on their average rating and review count: `New` (default), `Established` (3.5+ with 5+ reviews), `Trusted` (4.0+ with 5+ reviews), and `Elite` (4.5+ with 5+ reviews). A rating trend (`Improving`, `Declining`, or `Neutral`) compares a worker's last 30 days of reviews against older ones.
 - The apps no longer ask a household to rate a worker's individual portfolio skills after a review (the review is the one rating); the backend still accepts and shows per-skill ratings already given (see II.C). When a job has several hired workers, the household's completed-job card lists every one of them and each is rated on its own.
 - System sends reminders to submit feedback after job completion.
-- Neutral no-feedback policy:
-  - If no household rating is submitted within 72 hours of job completion, system assigns a default 3.5-star rating to the worker.
+- No automatic rating (changed 2026-12-06): the system never rates a worker for the household. A household that has not rated the worker of a finished job can't post a new job until it does (`posting_block`). Placeholder 3.5 rows the old 72-hour sweep wrote earlier stay replaceable by a real review and are not counted as a rating the household gave.
 - New users display `No ratings yet` instead of `0` or empty numeric score.
 
 ### B. Price Transparency

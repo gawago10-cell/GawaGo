@@ -27,7 +27,6 @@ from apps.matching.services import build_match_results
 from apps.notifications.models import Notification
 from apps.reports.services import build_platform_report, resolve_period
 from apps.reviews.models import Review
-from apps.reviews.services import assign_due_default_worker_ratings, assign_due_default_worker_ratings_on_read
 
 LAT, LON = Decimal("13.9622745"), Decimal("121.5632841")
 
@@ -340,20 +339,6 @@ class ReviewFlowTests(TestCase):
             recipient=self.household, notification_type=Notification.TYPE_REVIEW_REMINDER, actor=self.second
         )
         self.assertFalse(other.is_read)
-
-    def test_the_default_rating_sweep_never_retries_a_placeholder(self):
-        JobPosting.objects.filter(pk=self.job.pk).update(completed_at=timezone.now() - timedelta(days=4))
-
-        self.assertEqual(assign_due_default_worker_ratings(), 2)
-        self.assertEqual(assign_due_default_worker_ratings(), 0)
-        self.assertEqual(Review.objects.filter(is_system_generated=True).count(), 2)
-
-    def test_reads_share_one_sweep_cooldown(self):
-        JobPosting.objects.filter(pk=self.job.pk).update(completed_at=timezone.now() - timedelta(days=4))
-
-        self.assertEqual(assign_due_default_worker_ratings_on_read(), 2)
-        Review.objects.all().delete()
-        self.assertEqual(assign_due_default_worker_ratings_on_read(), 0)
 
 
 class MatchingPrefilterTests(TestCase):

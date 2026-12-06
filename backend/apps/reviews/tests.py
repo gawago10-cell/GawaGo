@@ -438,25 +438,39 @@ class ReviewPermissionTests(TestCase):
         self.assertEqual(self.worker.profile.rating_count, 1)
         self.assertEqual(self.worker.profile.average_rating, Decimal("4.00"))
 
-    def test_default_rating_command_assigns_no_feedback_rating_after_window(self):
-        output = StringIO()
+    def test_an_unrated_job_gets_no_automatic_rating(self):
+        # Nothing rates a worker for the household: reading reviews, profiles
+        # or the dashboard never writes one, however long ago the job was
+        # completed. The posting block is what asks the household to rate.
+        self.completed_job.completed_at = timezone.now() - timezone.timedelta(days=30)
+        self.completed_job.save(update_fields=["completed_at"])
 
-        call_command("assign_default_worker_ratings", stdout=output)
+        response = self.client.get(reverse("review-list-create"), {"username": self.worker.username})
 
-        review = Review.objects.get()
-        self.assertEqual(review.author, self.household)
-        self.assertEqual(review.target, self.worker)
-        self.assertEqual(review.job, self.completed_job)
-        self.assertEqual(review.rating, Decimal("3.5"))
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(Review.objects.exists())
         self.worker.profile.refresh_from_db()
-        self.assertEqual(self.worker.profile.average_rating, Decimal("3.50"))
-        self.assertEqual(self.worker.profile.rating_count, 1)
-        self.assertIn("1 default worker rating(s) assigned", output.getvalue())
+        self.assertIsNone(self.worker.profile.average_rating)
+        self.assertEqual(self.worker.profile.rating_count, 0)
 
-    def test_household_can_still_submit_a_real_review_after_the_default_was_assigned(self):
-        call_command("assign_default_worker_ratings", stdout=StringIO())
-        default_review = Review.objects.get()
-        self.assertTrue(default_review.is_system_generated)
+    def test_the_default_rating_command_is_gone(self):
+        from django.core.management import CommandError
+
+        with self.assertRaises(CommandError):
+            call_command("assign_default_worker_ratings", stdout=StringIO())
+
+    def test_household_can_still_replace_a_placeholder_left_by_the_old_sweep(self):
+        # Rows the removed sweep wrote earlier stay replaceable in place.
+        default_review = Review.objects.create(
+            author=self.household,
+            target=self.worker,
+            author_role=Review.ROLE_HOUSEHOLD,
+            target_role=Review.ROLE_WORKER,
+            job=self.completed_job,
+            job_title=self.completed_job.title,
+            rating=Decimal("3.5"),
+            is_system_generated=True,
+        )
 
         self.client.force_authenticate(user=self.household)
         response = self.client.post(
@@ -470,71 +484,14 @@ class ReviewPermissionTests(TestCase):
             format="json",
         )
 
-        # Replaces the placeholder in place rather than rejecting as a
-        # duplicate -- the household never actually gave the 3.5 rating.
         self.assertEqual(response.status_code, 200)
         self.assertEqual(Review.objects.count(), 1)
         review = Review.objects.get()
         self.assertEqual(review.id, default_review.id)
         self.assertEqual(review.rating, Decimal("5.0"))
-        self.assertEqual(review.feedback, "Actually excellent work.")
         self.assertFalse(review.is_system_generated)
         self.worker.profile.refresh_from_db()
         self.assertEqual(self.worker.profile.average_rating, Decimal("5.00"))
-
-    def test_default_rating_sweep_on_read_is_throttled(self):
-        # Without the cooldown, a looped anonymous GET would re-run the sweep
-        # (and its DB writes) on every single request.
-        self.client.get(reverse("review-list-create"), {"username": self.worker.username})
-        self.assertEqual(Review.objects.count(), 1)
-        Review.objects.all().delete()
-
-        self.client.get(reverse("review-list-create"), {"username": self.worker.username})
-
-        self.assertEqual(Review.objects.count(), 0)
-
-    def test_default_rating_is_assigned_automatically_when_reviews_are_loaded(self):
-        response = self.client.get(reverse("review-list-create"), {"username": self.worker.username})
-
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(Review.objects.count(), 1)
-        self.assertEqual(Review.objects.get().rating, Decimal("3.5"))
-        self.worker.profile.refresh_from_db()
-        self.assertEqual(self.worker.profile.average_rating, Decimal("3.50"))
-        self.assertEqual(response.data["results"][0]["rating"], "3.5")
-
-    def test_default_rating_command_skips_recent_completed_jobs(self):
-        self.completed_job.completed_at = timezone.now() - timezone.timedelta(hours=47)
-        self.completed_job.save(update_fields=["completed_at"])
-
-        call_command("assign_default_worker_ratings", stdout=StringIO())
-
-        self.assertFalse(Review.objects.exists())
-
-    def test_default_rating_command_skips_existing_household_rating(self):
-        Review.objects.create(
-            author=self.household,
-            target=self.worker,
-            author_role=Review.ROLE_HOUSEHOLD,
-            target_role=Review.ROLE_WORKER,
-            job=self.completed_job,
-            job_title=self.completed_job.title,
-            rating="4.0",
-            feedback="Manual rating",
-        )
-
-        call_command("assign_default_worker_ratings", stdout=StringIO())
-
-        self.assertEqual(Review.objects.count(), 1)
-        self.assertEqual(Review.objects.get().rating, Decimal("4.0"))
-
-    def test_default_rating_command_dry_run_does_not_create_reviews(self):
-        output = StringIO()
-
-        call_command("assign_default_worker_ratings", "--dry-run", stdout=output)
-
-        self.assertFalse(Review.objects.exists())
-        self.assertIn("1 default worker rating(s) would be assigned", output.getvalue())
 
 
 class RatingTrendTests(TestCase):

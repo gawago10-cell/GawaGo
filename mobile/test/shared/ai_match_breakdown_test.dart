@@ -70,7 +70,7 @@ void main() {
 
     expect(
       find.textContaining(
-        'not rated yet (counted as 3.5), no rate to compare',
+        'not rated yet (half credit), no rate to compare',
       ),
       findsOneWidget,
     );

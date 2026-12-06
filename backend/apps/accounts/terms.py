@@ -11,7 +11,7 @@ saying that GawaGo handles none.
 
 from apps.common.support import support_email
 
-TERMS_VERSION = "2026-12-06"
+TERMS_VERSION = "2026-12-07"
 TERMS_TITLE = "Terms & Agreements"
 TERMS_AGREEMENT_LABEL = "I have read and agree to the Terms and Agreements"
 
@@ -72,9 +72,9 @@ TERMS_SECTIONS = [
     {
         "heading": "Reviews and ratings",
         "paragraphs": [
-            "Reviews can only be written for a completed job and should be honest and fair. If a household does "
-            "not rate a worker after a job, GawaGo records a default rating of 3.5 stars, which the household can "
-            "replace later. Do not post reviews that are false, abusive or written to harm someone.",
+            "Reviews can only be written for a completed job and should be honest and fair. A household must rate "
+            "the worker of a finished job before it can post another job. Do not post reviews that are false, "
+            "abusive or written to harm someone.",
         ],
     },
     {

@@ -102,7 +102,7 @@ class AiMatchBreakdown extends StatelessWidget {
     final ratingText = ratingValue <= 0
         ? ''
         : ratingIsDefault
-        ? ', not rated yet (counted as 3.5)'
+        ? ', not rated yet (half credit)'
         : ', rated ${ratingValue.toStringAsFixed(1)} of 5';
     final rateText = switch (rateMatch) {
       'within' => "rate within the job's pay",

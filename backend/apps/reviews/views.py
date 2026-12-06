@@ -11,16 +11,14 @@ from apps.jobs.models import JobApplication, JobPosting
 from apps.reviews.models import Review
 from apps.reviews.serializers import ReviewCreateSerializer, ReviewSerializer
 from apps.reviews.services import (
-    ASSIGN_DEFAULT_RATINGS_COOLDOWN_SECONDS,
-    assign_due_default_worker_ratings_on_read,
     update_worker_reputation,
 )
 from apps.notifications.models import Notification
 from apps.notifications.services import create_notification
 
-# GET here is AllowAny (reviews are public), but it also sweeps every
-# completed application for reviews due a default rating; the sweep is
-# cooldown-bounded (assign_due_default_worker_ratings_on_read).
+# GET here is AllowAny (reviews are public). It refreshes a worker's tier and
+# trend, at most once per cooldown window per worker.
+REFRESH_REPUTATION_COOLDOWN_SECONDS = 300
 
 
 class ReviewListCreateView(APIView):
@@ -30,17 +28,16 @@ class ReviewListCreateView(APIView):
         return [IsAuthenticated()]
 
     def get(self, request):
-        assign_due_default_worker_ratings_on_read()
         target_username = request.query_params.get("username") or request.query_params.get("target_username")
         author_username = request.query_params.get("author_username")
         if target_username:
             # reputation_tier/rating_trend are only recalculated when a new
             # review comes in, so a worker who stops receiving reviews keeps
-            # a stale badge forever. Refreshing (cooldown-bounded, like the
-            # sweep above) here self-heals it at the moment someone is
+            # a stale badge forever. Refreshing here (cooldown-bounded)
+            # self-heals it at the moment someone is
             # actually looking at that worker's reviews.
             reputation_lock_key = f"reviews:refresh_reputation_lock:{target_username}"
-            if cache.add(reputation_lock_key, True, ASSIGN_DEFAULT_RATINGS_COOLDOWN_SECONDS):
+            if cache.add(reputation_lock_key, True, REFRESH_REPUTATION_COOLDOWN_SECONDS):
                 target_user_for_reputation = User.objects.filter(username=target_username).select_related("profile").first()
                 if target_user_for_reputation:
                     update_worker_reputation(target_user_for_reputation)

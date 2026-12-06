@@ -449,7 +449,7 @@ class RecommendedJob {
 
   /// The worker's rating and how their rate fits the job's pay: two more
   /// weighted terms of [aiScore]. [ratingValue] is out of 5 and
-  /// [ratingIsDefault] says the worker is unrated, so 3.5 was counted.
+  /// [ratingIsDefault] says the worker is unrated, so half credit (2.5 of 5) was counted.
   /// [rateMatch] is 'within', 'above' or 'unknown'.
   final double ratingContribution;
   final double rateContribution;

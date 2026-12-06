@@ -44,9 +44,9 @@ CERTIFICATE_WEIGHT = 0.10
 HISTORY_WEIGHT = 0.10
 
 # Rating: the worker's average rating out of 5. A worker nobody has rated yet
-# is scored at the platform's own default for a job with no feedback (3.5,
-# AGENTS.md II.A), so being new is neither a penalty nor a bonus.
-UNRATED_RATING = 3.5
+# earns half the category (2.5 of 5), so being new is neither a bonus nor a
+# full penalty. GawaGo gives no automatic rating to anyone.
+UNRATED_RATING = 2.5
 RATING_OUT_OF = 5.0
 # Rate fit: when the worker's rate for the job's unit can't be compared (they
 # listed none, or the job is paid another way), half the category.

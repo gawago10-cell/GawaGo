@@ -1329,10 +1329,10 @@ class SmartMatchingCategoriesTests(TestCase):
 
     def test_no_credentials_scores_skill_distance_and_the_neutral_rating_and_rate(self):
         """An unrated worker with no listed rate: 0.40 skill + 0.15 distance
-        + 0.105 (3.5 of 5 rating) + 0.05 (half the rate category)."""
+        + 0.075 (2.5 of 5 rating) + 0.05 (half the rate category)."""
         result = self.score()
 
-        self.assertAlmostEqual(result["ai_score"], 0.705, places=3)
+        self.assertAlmostEqual(result["ai_score"], 0.675, places=3)
         self.assertEqual(result["certificate_contribution"], 0)
         self.assertEqual(result["history_contribution"], 0)
         self.assertEqual(result["certificate_match"], "none")
@@ -1426,12 +1426,12 @@ class SmartMatchingCategoriesTests(TestCase):
         self.assertEqual(result["skill_similarity"], 0)
         self.assertAlmostEqual(result["ai_score"], 0.6, places=3)
 
-    def test_an_unrated_worker_is_scored_at_the_default_3_5(self):
+    def test_an_unrated_worker_earns_half_the_rating_category(self):
         result = self.score()
 
         self.assertTrue(result["rating_is_default"])
-        self.assertEqual(result["rating_value"], 3.5)
-        self.assertAlmostEqual(result["rating_contribution"], 0.105, places=4)
+        self.assertEqual(result["rating_value"], 2.5)
+        self.assertAlmostEqual(result["rating_contribution"], 0.075, places=4)
 
     def test_rating_counts_as_a_share_of_five(self):
         UserProfile.objects.filter(pk=self.worker.pk).update(average_rating="4.0", rating_count=2)

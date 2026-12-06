@@ -95,7 +95,6 @@ from apps.accounts.services import (
 from django.conf import settings
 from apps.common.authentication import create_jwt_token, decode_jwt_token, password_fingerprint, revoke_token
 from apps.common.permissions import IsPlatformAdmin, IsPlatformSuperAdmin, is_platform_admin, is_platform_superadmin
-from apps.reviews.services import assign_due_default_worker_ratings_on_read
 
 logger = logging.getLogger(__name__)
 
@@ -134,7 +133,6 @@ class UserProfileListView(generics.ListAPIView):
     queryset = UserProfile.objects.select_related("user").order_by("id")
 
     def get_queryset(self):
-        assign_due_default_worker_ratings_on_read()
         queryset = super().get_queryset()
         if not self.request.user.is_staff:
             # A suspended account is out of the marketplace, and staff
