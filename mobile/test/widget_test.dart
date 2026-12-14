@@ -28,6 +28,39 @@ void main() {
     expect(find.text('Server settings'), findsNothing);
   });
 
+  testWidgets('the header menu opens About Us and How it works', (
+    tester,
+  ) async {
+    await tester.pumpWidget(const GawaGoApp());
+    await tester.pumpAndSettle();
+
+    // The landing shows the trust strip and footer under the hero.
+    await tester.ensureVisible(
+      find.text('Built so you can trust who you hire'),
+    );
+    expect(find.text('gawago10@gmail.com'), findsOneWidget);
+
+    await tester.tap(find.text('Menu'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('HOW IT WORKS'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('FOR WORKERS'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Finding work, in four steps'), findsOneWidget);
+    expect(find.text('HOW IT WORKS'), findsNothing, reason: 'the menu closes');
+    expect(find.text('OPEN JOBS LIVE'), findsNothing);
+
+    await tester.tap(find.text('For households'));
+    await tester.pumpAndSettle();
+    expect(find.text('Hiring help, in four steps'), findsOneWidget);
+
+    // The phone's back button returns to the landing.
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('OPEN JOBS LIVE'), findsOneWidget);
+  });
+
   testWidgets('Sign up opens role choices and registration forms', (
     tester,
   ) async {
@@ -70,7 +103,7 @@ void main() {
       await tester.pumpWidget(const GawaGoApp());
       await tester.pumpAndSettle();
       await tester.ensureVisible(find.text('Find Work'));
-    await tester.tap(find.text('Find Work'));
+      await tester.tap(find.text('Find Work'));
       await tester.pumpAndSettle();
 
       // Every required label starts with an asterisk.

@@ -230,7 +230,14 @@ class _UnsupportedAccountScreenState extends State<UnsupportedAccountScreen> {
   }
 }
 
-enum LandingMode { stats, login, signupChoice, householdSignup, workerSignup }
+enum LandingMode {
+  stats,
+  about,
+  login,
+  signupChoice,
+  householdSignup,
+  workerSignup,
+}
 
 // The website's landing colours (main.css, --gg-moss-*): the page, the cream
 // text, the green accent and the dark text on it.
@@ -249,6 +256,12 @@ class LandingPage extends StatefulWidget {
 class _LandingPageState extends State<LandingPage> {
   LandingMode _mode = LandingMode.stats;
 
+  /// The About Us / How it works screen open in [LandingMode.about].
+  LandingTab _aboutTab = LandingTab.who;
+
+  /// Whether the header's menu is open (the website's phone "Menu" button).
+  bool _menuOpen = false;
+
   /// The views this one was opened from, so the phone's back button steps
   /// back through them as the browser's does on the website.
   final List<LandingMode> _history = [];
@@ -260,9 +273,26 @@ class _LandingPageState extends State<LandingPage> {
     super.dispose();
   }
 
+  // A menu item opens the About Us or How it works screen on its section,
+  // from anywhere on the landing. Going from one section to another stays on
+  // the same screen, so one back press still returns to where it began.
+  void _openAbout(LandingTab tab) {
+    if (_mode == LandingMode.about) {
+      setState(() {
+        _aboutTab = tab;
+        _menuOpen = false;
+      });
+      _toTop();
+      return;
+    }
+    _aboutTab = tab;
+    _setMode(LandingMode.about);
+  }
+
   void _setMode(LandingMode mode) {
     if (mode == _mode) return;
     setState(() {
+      _menuOpen = false;
       if (mode == LandingMode.stats) {
         _history.clear();
       } else {
@@ -350,41 +380,67 @@ class _LandingPageState extends State<LandingPage> {
   // with "← Back" over it.
   Widget _buildLanding(BuildContext context) {
     final media = MediaQuery.of(context);
-    final authOpen = _mode != LandingMode.stats;
+    final aboutOpen = _mode == LandingMode.about;
+    final authOpen = !aboutOpen && _mode != LandingMode.stats;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _TopNav(
           onLogin: () => _setMode(LandingMode.login),
           onSignup: () => _setMode(LandingMode.signupChoice),
+          onHome: () => _setMode(LandingMode.stats),
+          menuOpen: _menuOpen,
+          onMenu: () => setState(() => _menuOpen = !_menuOpen),
         ),
+        if (_menuOpen)
+          ConstrainedBox(
+            constraints: BoxConstraints(maxHeight: media.size.height * 0.6),
+            child: SingleChildScrollView(
+              child: LandingMenuPanel(
+                activeTab: aboutOpen ? _aboutTab : null,
+                onNavigate: _openAbout,
+              ),
+            ),
+          ),
         Expanded(
           child: SingleChildScrollView(
             controller: _scroll,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                CustomPaint(
-                  painter: const _HeroBackdropPainter(),
-                  child: ConstrainedBox(
-                    constraints: BoxConstraints(
-                      minHeight: media.size.height - media.padding.top - 64,
-                    ),
-                    child: Padding(
-                      padding: EdgeInsets.fromLTRB(
-                        20,
-                        authOpen ? 20 : 112,
-                        20,
-                        authOpen ? 48 + media.padding.bottom : 128,
-                      ),
-                      child: authOpen ? _authPanel() : _hero(),
-                    ),
-                  ),
-                ),
-                if (!authOpen)
-                  LandingAboutSections(
+                if (aboutOpen)
+                  LandingAboutPage(
+                    tab: _aboutTab,
+                    onNavigate: _openAbout,
+                    onHome: () => _setMode(LandingMode.stats),
                     onPostJob: () => _setMode(LandingMode.householdSignup),
                     onFindWork: () => _setMode(LandingMode.workerSignup),
+                  )
+                else
+                  CustomPaint(
+                    painter: const _HeroBackdropPainter(),
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(
+                        minHeight: media.size.height - media.padding.top - 64,
+                      ),
+                      child: Padding(
+                        padding: EdgeInsets.fromLTRB(
+                          20,
+                          authOpen ? 20 : 112,
+                          20,
+                          authOpen ? 48 + media.padding.bottom : 128,
+                        ),
+                        child: authOpen ? _authPanel() : _hero(),
+                      ),
+                    ),
+                  ),
+                if (_mode == LandingMode.stats)
+                  LandingTrustStrip(
+                    onReadMore: () => _openAbout(LandingTab.trust),
+                  ),
+                if (!authOpen)
+                  LandingFooter(
+                    onNavigate: _openAbout,
                     bottomInset: media.padding.bottom,
                   ),
               ],
@@ -580,47 +636,77 @@ class _RegisterBackdropPainter extends CustomPainter {
   bool shouldRepaint(covariant _RegisterBackdropPainter oldDelegate) => false;
 }
 
-/// The website's fixed header: the brand, then Login and Sign Up.
+/// The website's fixed header: the brand, a Menu button, then Login and Sign
+/// Up. The Menu button opens the About, How it works, Services and Trust &
+/// safety menus under it, as the website's phone header does.
 class _TopNav extends StatelessWidget {
-  const _TopNav({required this.onLogin, required this.onSignup});
+  const _TopNav({
+    required this.onLogin,
+    required this.onSignup,
+    required this.onHome,
+    required this.menuOpen,
+    required this.onMenu,
+  });
 
   final VoidCallback onLogin;
   final VoidCallback onSignup;
+  final VoidCallback onHome;
+  final bool menuOpen;
+  final VoidCallback onMenu;
 
   @override
   Widget build(BuildContext context) {
     final top = MediaQuery.paddingOf(context).top;
     return Container(
       height: top + 64,
-      padding: EdgeInsets.fromLTRB(20, top, 20, 0),
+      padding: EdgeInsets.fromLTRB(16, top, 16, 0),
       decoration: const BoxDecoration(
         color: Color(0xE629341F),
         border: Border(bottom: BorderSide(color: Color(0x269EBF5E))),
       ),
       child: Row(
         children: [
-          const Expanded(
-            child: Text.rich(
-              TextSpan(
-                children: [
-                  TextSpan(text: 'Gawa'),
-                  TextSpan(
-                    text: 'Go',
-                    style: TextStyle(color: _mossAccent),
+          Expanded(
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: Semantics(
+                button: true,
+                label: 'GawaGo home',
+                excludeSemantics: true,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: onHome,
+                  child: const Text.rich(
+                    TextSpan(
+                      children: [
+                        TextSpan(text: 'Gawa'),
+                        TextSpan(
+                          text: 'Go',
+                          style: TextStyle(color: _mossAccent),
+                        ),
+                      ],
+                    ),
+                    style: TextStyle(
+                      color: _mossText,
+                      fontSize: 20,
+                      height: 1.5,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: -0.6,
+                    ),
                   ),
-                ],
-              ),
-              style: TextStyle(
-                color: _mossText,
-                fontSize: 20,
-                height: 1.5,
-                fontWeight: FontWeight.w800,
-                letterSpacing: -0.6,
+                ),
               ),
             ),
           ),
+          _NavButton(
+            label: 'Menu',
+            outlined: true,
+            onPressed: onMenu,
+            expanded: menuOpen,
+          ),
+          const SizedBox(width: 6),
           _NavButton(label: 'Login', outlined: true, onPressed: onLogin),
-          const SizedBox(width: 10),
+          const SizedBox(width: 6),
           _NavButton(label: 'Sign Up', onPressed: onSignup),
         ],
       ),
@@ -633,15 +719,24 @@ class _NavButton extends StatelessWidget {
     required this.label,
     required this.onPressed,
     this.outlined = false,
+    this.expanded,
   });
 
   final String label;
   final VoidCallback onPressed;
   final bool outlined;
 
+  /// Set on the Menu button: whether the menu it opens is showing.
+  final bool? expanded;
+
   @override
   Widget build(BuildContext context) {
-    // 41px: 9px by 22px around 14px text, inside a 1px edge.
+    // 41px: 9px by 12px around 14px text, inside a 1px edge (the website's
+    // phone header).
+    return Semantics(expanded: expanded, child: _navButton());
+  }
+
+  Widget _navButton() {
     return TextButton(
       onPressed: onPressed,
       style: TextButton.styleFrom(
@@ -649,7 +744,7 @@ class _NavButton extends StatelessWidget {
         backgroundColor: outlined ? Colors.transparent : _mossAccent,
         minimumSize: Size.zero,
         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-        padding: const EdgeInsets.symmetric(horizontal: 23, vertical: 10),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(8),
           side: BorderSide(

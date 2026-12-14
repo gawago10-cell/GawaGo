@@ -2,6 +2,7 @@ import React from "react";
 import { createRoot } from "react-dom/client";
 import "bootstrap/dist/css/bootstrap.min.css";
 import "./styles/main.css";
+import "./styles/landing.css";
 import App from "./App";
 import IntroSplash from "./components/IntroSplash";
 import { watchStackedTables } from "./utils/stackedTables";

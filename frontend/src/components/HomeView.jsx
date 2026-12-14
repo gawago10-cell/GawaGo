@@ -1,7 +1,9 @@
 import React from "react";
 
 import { fetchPublicSummary } from "../services/backendDataService";
-import LandingSections from "./LandingSections";
+import AboutView, { LandingTrustStrip } from "./AboutView";
+import LandingFooter from "./LandingFooter";
+import LandingHeader from "./LandingHeader";
 
 export default function HomeView({
   dashboardMetrics,
@@ -32,13 +34,27 @@ export default function HomeView({
   }, []);
   const homeMetrics = { ...dashboardMetrics, ...(publicSummary || {}) };
   const [authMode, setAuthMode] = React.useState("login");
-  const [infoTab, setInfoTab] = React.useState("how");
-  // The header's links open the matching tab below the hero and scroll to it.
-  const openInfoTab = (id) => {
-    setInfoTab(id);
-    window.requestAnimationFrame(() => {
-      document.getElementById("landing-info")?.scrollIntoView({ behavior: "smooth", block: "start" });
-    });
+  // The landing page and the About Us page are two views of one screen; the
+  // header's menu opens About Us on a section.
+  const [page, setPage] = React.useState("home");
+  const [aboutTab, setAboutTab] = React.useState("who");
+  const aboutPushedRef = React.useRef(false);
+  const openAbout = (tab = "who") => {
+    setAboutTab(tab);
+    if (!aboutPushedRef.current) {
+      window.history.pushState({ ggAbout: true }, "");
+      aboutPushedRef.current = true;
+    }
+    setPage("about");
+    window.scrollTo(0, 0);
+  };
+  const goHome = () => {
+    if (aboutPushedRef.current) {
+      window.history.back();
+    } else {
+      setPage("home");
+    }
+    window.scrollTo(0, 0);
   };
   // Set when opening the panel added a history entry, so Back (ours or the
   // phone's) can return to the landing page instead of leaving the site.
@@ -54,6 +70,10 @@ export default function HomeView({
         pushedAuthEntryRef.current = false;
         setShowLogin(false);
       }
+      if (aboutPushedRef.current && !event.state?.ggAbout) {
+        aboutPushedRef.current = false;
+        setPage("home");
+      }
     }
     window.addEventListener("popstate", handlePopState);
     return () => window.removeEventListener("popstate", handlePopState);
@@ -63,6 +83,7 @@ export default function HomeView({
   // like nothing happened -- the form was below the fold. The hero is hidden
   // while it's open (CSS, phones only) and the page returns to the top.
   const openAuthPanel = (mode) => {
+    setPage("home");
     setAuthMode(mode);
     if (!showLogin && !pushedAuthEntryRef.current) {
       window.history.pushState({ ggAuthPanel: true }, "");
@@ -176,32 +197,23 @@ export default function HomeView({
 
   return (
     <React.Fragment>
-      <header className="home-landing-header">
-        <span className="home-landing-brand">Gawa<span>Go</span></span>
-        <nav className="home-landing-nav" aria-label="About GawaGo">
-          <button type="button" onClick={() => openInfoTab("how")}>How it works</button>
-          <button type="button" onClick={() => openInfoTab("households")}>Households</button>
-          <button type="button" onClick={() => openInfoTab("workers")}>Workers</button>
-          <button type="button" onClick={() => openInfoTab("services")}>Services</button>
-          <button type="button" onClick={() => openInfoTab("trust")}>Trust &amp; safety</button>
-        </nav>
-        <div className="home-landing-actions">
-          <button
-            className="btn btn-outline-light home-landing-signin"
-            type="button"
-            onClick={() => openAuthPanel("login")}
-          >
-            Login
-          </button>
-          <button
-            className="btn btn-outline-light home-landing-signup"
-            type="button"
-            onClick={() => openAuthPanel("signup")}
-          >
-            Sign Up
-          </button>
-        </div>
-      </header>
+      <LandingHeader
+        activeTab={page === "about" ? aboutTab : null}
+        onHome={page === "about" ? goHome : () => window.scrollTo({ top: 0, behavior: "smooth" })}
+        onNavigate={openAbout}
+        onLogin={() => openAuthPanel("login")}
+        onSignup={() => openAuthPanel("signup")}
+      />
+      {page === "about" ? (
+        <AboutView
+          tab={aboutTab}
+          onNavigate={setAboutTab}
+          onHome={goHome}
+          onOpenHouseholdRegister={onOpenHouseholdRegister}
+          onOpenWorkerRegister={onOpenWorkerRegister}
+        />
+      ) : (
+        <>
       <section className={`hero-section hero-dark hero-fullscreen${showLogin ? " auth-open" : ""}`}>
         <div className="container py-5 py-lg-6 position-relative hero-inner">
           <div className={`home-landing-grid ${showLogin ? "with-login" : ""}`}>
@@ -371,15 +383,16 @@ export default function HomeView({
           </div>
         </div>
       </section>
-      {!showLogin && (
-        <LandingSections
-          metrics={homeMetrics}
-          activeTab={infoTab}
-          onTabChange={setInfoTab}
-          onOpenHouseholdRegister={onOpenHouseholdRegister}
-          onOpenWorkerRegister={onOpenWorkerRegister}
-        />
+      {!showLogin && <LandingTrustStrip onNavigate={openAbout} />}
+        </>
       )}
+      <LandingFooter
+        onNavigate={openAbout}
+        onLogin={() => openAuthPanel("login")}
+        onSignup={() => openAuthPanel("signup")}
+        onOpenHouseholdRegister={onOpenHouseholdRegister}
+        onOpenWorkerRegister={onOpenWorkerRegister}
+      />
     </React.Fragment>
   );
 }
