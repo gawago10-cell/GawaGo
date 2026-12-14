@@ -698,16 +698,28 @@ class _TopNav extends StatelessWidget {
               ),
             ),
           ),
-          _NavButton(
-            label: 'Menu',
-            outlined: true,
-            onPressed: onMenu,
-            expanded: menuOpen,
-          ),
-          const SizedBox(width: 6),
           _NavButton(label: 'Login', outlined: true, onPressed: onLogin),
           const SizedBox(width: 6),
           _NavButton(label: 'Sign Up', onPressed: onSignup),
+          const SizedBox(width: 4),
+          // The website's phone header: an icon, not the word "Menu" --
+          // three lines, or an X while the menu is open.
+          Semantics(
+            button: true,
+            label: 'Menu',
+            expanded: menuOpen,
+            excludeSemantics: true,
+            child: SizedBox(
+              width: 40,
+              height: 40,
+              child: IconButton(
+                onPressed: onMenu,
+                padding: EdgeInsets.zero,
+                color: _mossText,
+                icon: Icon(menuOpen ? Icons.close : Icons.menu, size: 24),
+              ),
+            ),
+          ),
         ],
       ),
     );
@@ -719,21 +731,17 @@ class _NavButton extends StatelessWidget {
     required this.label,
     required this.onPressed,
     this.outlined = false,
-    this.expanded,
   });
 
   final String label;
   final VoidCallback onPressed;
   final bool outlined;
 
-  /// Set on the Menu button: whether the menu it opens is showing.
-  final bool? expanded;
-
   @override
   Widget build(BuildContext context) {
     // 41px: 9px by 12px around 14px text, inside a 1px edge (the website's
     // phone header).
-    return Semantics(expanded: expanded, child: _navButton());
+    return _navButton();
   }
 
   Widget _navButton() {

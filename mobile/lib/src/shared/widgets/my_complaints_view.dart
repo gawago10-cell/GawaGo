@@ -510,6 +510,9 @@ class _ComplaintCard extends StatelessWidget {
         ? ' · Updated ${_day(complaint.updatedAt)}'
         : '';
     final metaStyle = _text(13.28, color: GawaGoColors.inkMuted);
+    final hasEvidence =
+        complaint.evidenceUrls.isNotEmpty ||
+        complaint.evidenceVideoUrls.isNotEmpty;
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: _card(),
@@ -622,87 +625,112 @@ class _ComplaintCard extends StatelessWidget {
             const SizedBox(height: 9.6),
             Text(complaint.description, style: _text(14.08)),
           ],
-          if (complaint.evidenceUrls.isNotEmpty ||
-              complaint.evidenceVideoUrls.isNotEmpty) ...[
-            const SizedBox(height: 13.6),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const FeatherIcon(
-                      FeatherIcons.camera,
-                      size: 14,
-                      color: GawaGoColors.inkMuted,
+          // Evidence and "Add photo or video" share one strip at the bottom
+          // of the card (the website's .my-report-proof), instead of a label,
+          // a lone tile and a button stacked under each other.
+          if (hasEvidence || onAddProof != null)
+            Container(
+              margin: const EdgeInsets.only(top: 14.4),
+              padding: const EdgeInsets.only(top: 12),
+              decoration: const BoxDecoration(
+                border: Border(top: BorderSide(color: GawaGoColors.line)),
+              ),
+              child: Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 9.6,
+                runSpacing: 9.6,
+                children: [
+                  if (hasEvidence)
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const FeatherIcon(
+                              FeatherIcons.camera,
+                              size: 14,
+                              color: GawaGoColors.inkMuted,
+                            ),
+                            const SizedBox(width: 5.6),
+                            Text(
+                              'Evidence (${complaint.evidenceUrls.length + complaint.evidenceVideoUrls.length})',
+                              style: _text(
+                                12.16,
+                                weight: FontWeight.w700,
+                                color: GawaGoColors.inkMuted,
+                              ),
+                            ),
+                          ],
+                        ),
+                        for (final url in complaint.evidenceUrls)
+                          Container(
+                            width: 52,
+                            height: 52,
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(color: GawaGoColors.line),
+                            ),
+                            clipBehavior: Clip.antiAlias,
+                            child: AuthenticatedImage(
+                              url: url,
+                              height: 52,
+                              unavailableLabel: 'Photo no longer available',
+                              // A camera while it loads, not an empty box.
+                              loading: const FeatherIcon(
+                                FeatherIcons.camera,
+                                size: 20,
+                                color: GawaGoColors.inkMuted,
+                              ),
+                            ),
+                          ),
+                        // The website's <video controls>: 320 px wide at
+                        // most, playing with the viewer's sign-in.
+                        for (final url in complaint.evidenceVideoUrls)
+                          AuthVideoPlayer(url: url),
+                      ],
                     ),
-                    const SizedBox(width: 5.6),
-                    Text(
-                      'Evidence (${complaint.evidenceUrls.length + complaint.evidenceVideoUrls.length})',
-                      style: _text(
-                        12.16,
-                        weight: FontWeight.w700,
-                        color: GawaGoColors.inkMuted,
+                  if (onAddProof != null)
+                    // The website's pill: "+ Add photo or video".
+                    OutlinedButton(
+                      onPressed: onAddProof,
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: _leafStrong,
+                        backgroundColor: Colors.white,
+                        side: const BorderSide(color: GawaGoColors.line),
+                        minimumSize: const Size(0, 36),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14.4,
+                          vertical: 5.6,
+                        ),
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        shape: const StadiumBorder(),
+                        textStyle: _text(13.1, weight: FontWeight.w700),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          ExcludeSemantics(
+                            child: Text(
+                              '+',
+                              style: _text(
+                                17.6,
+                                weight: FontWeight.w700,
+                                color: _leafStrong,
+                              ).copyWith(height: 1),
+                            ),
+                          ),
+                          const SizedBox(width: 5.6),
+                          const Text('Add photo or video'),
+                        ],
                       ),
                     ),
-                  ],
-                ),
-                for (final url in complaint.evidenceUrls)
-                  Container(
-                    width: 52,
-                    height: 52,
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(8),
-                      border: Border.all(color: GawaGoColors.line),
-                    ),
-                    clipBehavior: Clip.antiAlias,
-                    child: AuthenticatedImage(
-                      url: url,
-                      height: 52,
-                      unavailableLabel: 'Photo no longer available',
-                    ),
-                  ),
-                // The website's <video controls>: 320 px wide at most, on a
-                // line of its own, playing with the viewer's sign-in.
-                for (final url in complaint.evidenceVideoUrls)
-                  AuthVideoPlayer(url: url),
-              ],
-            ),
-          ],
-          if (onAddProof != null) ...[
-            // The website's small grey outline button (btn-sm), right under
-            // the evidence.
-            SizedBox(
-              height:
-                  complaint.evidenceUrls.isEmpty &&
-                      complaint.evidenceVideoUrls.isEmpty
-                  ? 9.6
-                  : 0,
-            ),
-            Align(
-              alignment: Alignment.centerLeft,
-              child: OutlinedButton(
-                onPressed: onAddProof,
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: GawaGoColors.ink,
-                  side: const BorderSide(color: GawaGoColors.lineStrong),
-                  minimumSize: const Size(0, 31),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 4,
-                  ),
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  textStyle: _text(14, weight: FontWeight.w700),
-                ),
-                child: const Text('Add photo or video'),
+                ],
               ),
             ),
-          ],
           if (complaint.resolution.isNotEmpty) ...[
             const SizedBox(height: 14.4),
             Container(

@@ -15,6 +15,7 @@ class AuthenticatedImage extends StatefulWidget {
     this.height,
     this.fit = BoxFit.cover,
     this.unavailableLabel,
+    this.loading,
   });
 
   final String url;
@@ -23,6 +24,10 @@ class AuthenticatedImage extends StatefulWidget {
 
   /// Shown when the image can't be loaded; nothing is shown without it.
   final String? unavailableLabel;
+
+  /// Shown in the middle while the image loads, in place of the spinner
+  /// (the complaint evidence tiles show a camera, like the website).
+  final Widget? loading;
 
   @override
   State<AuthenticatedImage> createState() => _AuthenticatedImageState();
@@ -73,11 +78,13 @@ class _AuthenticatedImageState extends State<AuthenticatedImage> {
             height: widget.height,
             color: GawaGoColors.surfaceMuted,
             alignment: Alignment.center,
-            child: const SizedBox(
-              width: 22,
-              height: 22,
-              child: CircularProgressIndicator(strokeWidth: 2),
-            ),
+            child:
+                widget.loading ??
+                const SizedBox(
+                  width: 22,
+                  height: 22,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                ),
           );
         }
         return Image.memory(

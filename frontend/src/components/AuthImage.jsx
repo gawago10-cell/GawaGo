@@ -50,7 +50,15 @@ export default function AuthImage({ src, alt, className = "", unavailableLabel =
     return <span className={`auth-image-placeholder ${className}`.trim()} title="Image unavailable">!</span>;
   }
   if (!objectUrl) {
-    return <span className={`auth-image-placeholder ${className}`.trim()} aria-label="Loading image" />;
+    // A camera mark while the file loads: a bare tile read as a broken photo.
+    return (
+      <span className={`auth-image-placeholder is-loading ${className}`.trim()} role="img" aria-label="Loading image">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M4 8h3l2-3h6l2 3h3v11H4z" />
+          <circle cx="12" cy="13" r="3.5" />
+        </svg>
+      </span>
+    );
   }
   return (
     <a href={objectUrl} target="_blank" rel="noreferrer">

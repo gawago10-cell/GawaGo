@@ -417,6 +417,11 @@ export default function MyComplaintsView({
 
                     {complaint.description && <p className="my-report-desc">{complaint.description}</p>}
 
+                    {/* Evidence and the add button share one strip at the
+                        bottom of the card, instead of a label, a lone tile and
+                        a button stacked under each other. */}
+                    {(complaint.evidence.length > 0 || ["submitted", "under_review"].includes(complaint.status)) && (
+                    <div className="my-report-proof">
                     {complaint.evidence.length > 0 && (
                       <div className="my-report-evidence">
                         <span className="my-report-evidence-label">
@@ -440,7 +445,8 @@ export default function MyComplaintsView({
                     )}
                     {["submitted", "under_review"].includes(complaint.status) && (
                       <div className="my-report-add-proof">
-                        <label className="btn btn-outline-secondary btn-sm mb-0">
+                        <label className="my-report-add-btn mb-0">
+                          <span aria-hidden="true">+</span>
                           {addingProofFor === complaint.id ? "Adding..." : "Add photo or video"}
                           <input
                             type="file"
@@ -457,6 +463,8 @@ export default function MyComplaintsView({
                           </div>
                         )}
                       </div>
+                    )}
+                    </div>
                     )}
 
                     {complaint.resolution && (

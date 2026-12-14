@@ -157,8 +157,12 @@
   .lh-menu-toggle {
     display: inline-flex;
     align-items: center;
+    justify-content: center;
+    width: 40px;
+    padding: 0 !important;
     background: none;
-    border: 1.5px solid rgba(245, 241, 230, 0.35);
+    border: 0;
+    color: #f5f1e6 !important;
     border-radius: 8px;
     color: var(--gg-moss-text);
     font-size: 14px;

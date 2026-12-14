@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart' show Icons;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:gawago_mobile/main.dart';
@@ -40,7 +41,9 @@ void main() {
     );
     expect(find.text('gawago10@gmail.com'), findsOneWidget);
 
-    await tester.tap(find.text('Menu'));
+    // An icon now, as on the website, not the word "Menu".
+    expect(find.text('Menu'), findsNothing);
+    await tester.tap(find.byIcon(Icons.menu));
     await tester.pumpAndSettle();
     await tester.tap(find.text('HOW IT WORKS'));
     await tester.pumpAndSettle();

@@ -3720,8 +3720,8 @@ class _ApplicationsPanel extends StatelessWidget {
   }
 }
 
-/// One application, as the web stacks its table row on a phone: the job
-/// with View job, then label and value rows down to when it was sent.
+/// One application, as the web shows its table row on a phone: a short
+/// card with the status beside the job and the rate beside when it was sent.
 class _WorkerApplicationRow extends StatelessWidget {
   const _WorkerApplicationRow({
     required this.application,
@@ -3761,8 +3761,11 @@ class _WorkerApplicationRow extends StatelessWidget {
       height: 1.5,
       color: GawaGoColors.inkMuted,
     );
+    // A short card, like the website on a phone: the title with the status
+    // at its right, the household, place and dates as icon lines, and the
+    // rate beside when it was sent -- not a label column beside every value.
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
       decoration: BoxDecoration(
         border: last
             ? null
@@ -3771,30 +3774,94 @@ class _WorkerApplicationRow extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Padding(
-            padding: const EdgeInsets.only(top: 4, bottom: 6),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  title.isEmpty ? 'Job' : title,
-                  style: const TextStyle(
-                    fontSize: 16,
-                    height: 1.5,
-                    fontWeight: FontWeight.w600,
-                    color: GawaGoColors.ink,
-                  ),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title.isEmpty ? 'Job' : title,
+                      style: const TextStyle(
+                        fontSize: 16,
+                        height: 1.4,
+                        fontWeight: FontWeight.w600,
+                        color: GawaGoColors.ink,
+                      ),
+                    ),
+                    if (showService) Text(service, style: small),
+                    _ApplicationLink(label: 'View job', onTap: onOpenJob),
+                  ],
                 ),
-                if (showService) Text(service, style: small),
-                _ApplicationLink(label: 'View job', onTap: onOpenJob),
-              ],
+              ),
+              const SizedBox(width: 12),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 180),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10.4,
+                        vertical: 3.2,
+                      ),
+                      decoration: BoxDecoration(
+                        color: GawaGoColors.leafTint,
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Text(
+                        _workerApplicationDisplayStatus(application),
+                        textAlign: TextAlign.right,
+                        style: const TextStyle(
+                          fontSize: 12.2,
+                          height: 1.4,
+                          fontWeight: FontWeight.w700,
+                          color: GawaGoColors.leafText,
+                        ),
+                      ),
+                    ),
+                    if (application.counterOffer != null)
+                      CounterOfferNote(
+                        offer: application.counterOffer!,
+                        rateTypeLabel: application.rateTypeLabel,
+                      ),
+                    if (onCounterOffer != null)
+                      _ApplicationLink(
+                        label: application.counterOffer?.isPending == true
+                            ? 'Change offer'
+                            : 'Propose different terms',
+                        onTap: onCounterOffer!,
+                        // Underlined on the website (a btn-link); Withdraw
+                        // isn't.
+                      ),
+                    if (onStepAway != null)
+                      _ApplicationLink(
+                        label: application.canBackOut ? 'Back out' : 'Withdraw',
+                        onTap: onStepAway!,
+                        underline: false,
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          _ApplicationIconLine(
+            icon: Icons.home_outlined,
+            label: 'Household',
+            child: Text(household, style: small),
+          ),
+          _ApplicationIconLine(
+            icon: Icons.place_outlined,
+            label: 'Location',
+            child: Text(
+              _jobCardLocation(application.locationLabel),
+              style: small,
             ),
           ),
-          _ApplicationRow(
-            label: 'Household',
-            child: Text(household, style: _applicationValueStyle),
-          ),
-          _ApplicationRow(
+          _ApplicationIconLine(
+            icon: Icons.calendar_today_outlined,
             label: 'Schedule',
             child: JobScheduleLines(
               startDate: application.jobStartDate,
@@ -3810,75 +3877,74 @@ class _WorkerApplicationRow extends StatelessWidget {
               scheduleLabel: _workerApplicationScheduleType(application),
             ),
           ),
-          _ApplicationRow(
-            label: 'Location',
-            child: Text(
-              _jobCardLocation(application.locationLabel),
-              style: _applicationValueStyle,
-            ),
-          ),
-          _ApplicationRow(
-            label: 'Rate',
-            child: Text(
-              // Same wording as the Find Jobs cards and the web.
-              formatJobRate(application.serviceRate, application.rateTypeLabel),
-              style: _applicationValueStyle,
-            ),
-          ),
-          _ApplicationRow(
-            label: 'Status',
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  _workerApplicationDisplayStatus(application),
-                  style: _applicationValueStyle,
+          const SizedBox(height: 4),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              Expanded(
+                child: Text(
+                  // Same wording as the Find Jobs cards and the web.
+                  formatJobRate(
+                    application.serviceRate,
+                    application.rateTypeLabel,
+                  ),
+                  style: _applicationValueStyle.copyWith(
+                    fontSize: 14.4,
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
-                if (application.counterOffer != null)
-                  CounterOfferNote(
-                    offer: application.counterOffer!,
-                    rateTypeLabel: application.rateTypeLabel,
+              ),
+              const SizedBox(width: 12),
+              Flexible(
+                child: Text(
+                  '${application.invited ? 'Invited' : 'Applied'} '
+                  '${_applicationSentAt(application.appliedAt)}',
+                  textAlign: TextAlign.right,
+                  style: const TextStyle(
+                    fontSize: 12,
+                    height: 1.4,
+                    color: GawaGoColors.inkMuted,
                   ),
-                if (onCounterOffer != null)
-                  _ApplicationLink(
-                    label: application.counterOffer?.isPending == true
-                        ? 'Change offer'
-                        : 'Propose different terms',
-                    onTap: onCounterOffer!,
-                    // Underlined on the website (a btn-link); Withdraw isn't.
-                  ),
-                if (onStepAway != null)
-                  _ApplicationLink(
-                    label: application.canBackOut ? 'Back out' : 'Withdraw',
-                    onTap: onStepAway!,
-                    underline: false,
-                  ),
-              ],
-            ),
-          ),
-          _ApplicationRow(
-            label: application.invited ? 'Invited' : 'Applied',
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                if (application.invited)
-                  const Text(
-                    'Invited',
-                    style: TextStyle(
-                      fontSize: 14,
-                      height: 1.5,
-                      fontWeight: FontWeight.w600,
-                      color: GawaGoColors.leafText,
-                    ),
-                  ),
-                Text(
-                  _applicationSentAt(application.appliedAt),
-                  style: _applicationValueStyle,
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// One of the card's short lines: a small icon, then the value. The label
+/// is only read out by screen readers.
+class _ApplicationIconLine extends StatelessWidget {
+  const _ApplicationIconLine({
+    required this.icon,
+    required this.label,
+    required this.child,
+  });
+
+  final IconData icon;
+  final String label;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 3),
+      child: Semantics(
+        label: label,
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: const EdgeInsets.only(top: 2),
+              child: Icon(icon, size: 16, color: GawaGoColors.inkMuted),
+            ),
+            const SizedBox(width: 8),
+            Expanded(child: child),
+          ],
+        ),
       ),
     );
   }
@@ -3910,44 +3976,6 @@ String _applicationSentAt(String value) {
   ];
   return '${months[date.month - 1]} ${date.day}, ${date.year} at '
       '${formatClockTime(date)}';
-}
-
-/// A label in the web's 112 px column, its value beside it.
-class _ApplicationRow extends StatelessWidget {
-  const _ApplicationRow({required this.label, required this.child});
-
-  final String label;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 4),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          SizedBox(
-            width: 112,
-            child: Padding(
-              padding: const EdgeInsets.only(top: 3),
-              child: Text(
-                label.toUpperCase(),
-                style: const TextStyle(
-                  fontSize: 11,
-                  height: 1.5,
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: 0.66,
-                  color: Color(0xFF6B6F5C),
-                ),
-              ),
-            ),
-          ),
-          const SizedBox(width: 10),
-          Expanded(child: child),
-        ],
-      ),
-    );
-  }
 }
 
 /// The web's small green link buttons ("View job", "Withdraw").

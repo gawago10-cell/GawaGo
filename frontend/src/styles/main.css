@@ -17927,3 +17927,158 @@ button.otp-channel-card {
     padding-inline: 1rem;
   }
 }
+
+/* My Complaints: evidence and "Add photo or video" share one strip at the
+   bottom of the card. */
+.my-report-proof {
+  margin-top: 0.9rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--gg-tayabas-border);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+}
+
+.my-report-proof .my-report-evidence {
+  margin-top: 0;
+}
+
+.my-report-add-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-height: 36px;
+  padding: 0.35rem 0.9rem;
+  border: 1px solid var(--gg-tayabas-border);
+  border-radius: 999px;
+  background: #ffffff;
+  color: var(--gg-primary-strong);
+  font-size: 0.82rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.my-report-add-btn span {
+  font-size: 1.1rem;
+  line-height: 1;
+}
+
+.auth-image-placeholder.is-loading {
+  display: inline-flex !important;
+  align-items: center;
+  justify-content: center;
+  color: var(--gg-dark-2);
+  border: 1px dashed var(--gg-tayabas-border);
+  border-radius: 8px;
+  animation: gg-proof-pulse 1.4s ease-in-out infinite;
+}
+
+@keyframes gg-proof-pulse {
+  50% { opacity: 0.55; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .auth-image-placeholder.is-loading { animation: none; }
+}
+
+/* My Applications as a card on a phone: title with the status at its right,
+   the household, place and dates as short lines with icons, and the rate
+   beside the applied date -- instead of a label column beside every value. */
+@container ggstack (max-width: 780px) {
+  .worker-applications-table.gg-stack-table tr {
+    display: grid !important;
+    grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: 12px;
+    row-gap: 6px;
+    padding: 14px 16px !important;
+  }
+
+  .worker-applications-table.gg-stack-table td {
+    display: block !important;
+    width: auto !important;
+    min-width: 0;
+    padding: 0 !important;
+    font-size: 0.9rem;
+  }
+
+  .worker-applications-table.gg-stack-table td::before {
+    display: none !important;
+  }
+
+  .worker-applications-table.gg-stack-table td:nth-child(1) { grid-area: 1 / 1; padding-bottom: 2px !important; }
+  .worker-applications-table.gg-stack-table td:nth-child(6) { grid-area: 1 / 2; text-align: right !important; width: auto !important; justify-self: end; }
+  .worker-applications-table.gg-stack-table td:nth-child(6) > div { text-align: right; }
+  .worker-applications-table.gg-stack-table td:nth-child(2) { grid-area: 2 / 1 / 3 / 3; }
+  .worker-applications-table.gg-stack-table td:nth-child(4) { grid-area: 3 / 1 / 4 / 3; }
+  .worker-applications-table.gg-stack-table td:nth-child(3) { grid-area: 4 / 1 / 5 / 3; }
+  .worker-applications-table.gg-stack-table td:nth-child(5) { grid-area: 5 / 1; font-weight: 700; padding-top: 4px !important; }
+  .worker-applications-table.gg-stack-table td:nth-child(7) { grid-area: 5 / 2; width: auto !important; justify-self: end; align-self: end; text-align: right !important; font-size: 0.75rem; color: var(--gg-dark-2); }
+
+  .worker-applications-table.gg-stack-table td:nth-child(2),
+  .worker-applications-table.gg-stack-table td:nth-child(3),
+  .worker-applications-table.gg-stack-table td:nth-child(4) {
+    position: relative;
+    padding-left: 24px !important;
+    color: var(--gg-dark-2);
+  }
+
+  .worker-applications-table.gg-stack-table td:nth-child(2)::after,
+  .worker-applications-table.gg-stack-table td:nth-child(3)::after,
+  .worker-applications-table.gg-stack-table td:nth-child(4)::after {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 2px;
+    width: 16px;
+    height: 16px;
+    background: var(--gg-dark-2);
+    -webkit-mask: var(--gg-row-icon) center / contain no-repeat;
+    mask: var(--gg-row-icon) center / contain no-repeat;
+  }
+
+  .worker-applications-table.gg-stack-table td:nth-child(2) {
+    --gg-row-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='M3 11l9-7 9 7v9H3z'/%3E%3C/svg%3E");
+  }
+
+  .worker-applications-table.gg-stack-table td:nth-child(4) {
+    --gg-row-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2'%3E%3Cpath d='M12 21s-7-6.2-7-11.5a7 7 0 0 1 14 0C19 14.8 12 21 12 21z'/%3E%3Ccircle cx='12' cy='9.5' r='2.5'/%3E%3C/svg%3E");
+  }
+
+  .worker-applications-table.gg-stack-table td:nth-child(3) {
+    --gg-row-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2'%3E%3Crect x='3' y='5' width='18' height='16' rx='2'/%3E%3Cpath d='M3 10h18M8 3v4M16 3v4'/%3E%3C/svg%3E");
+  }
+
+  .worker-applications-table.gg-stack-table .job-schedule-lines {
+    display: flex;
+    flex-wrap: wrap;
+    column-gap: 0.8rem;
+    row-gap: 0.1rem;
+    white-space: normal;
+  }
+
+  .worker-applications-table.gg-stack-table .job-schedule-lines span {
+    min-width: 0;
+  }
+
+  .worker-applications-table.gg-stack-table .job-schedule-lines small {
+    flex-basis: 100%;
+  }
+
+  .worker-applications-table.gg-stack-table td:nth-child(6) > div > div:first-child {
+    display: inline-block;
+    padding: 0.2rem 0.65rem;
+    border-radius: 999px;
+    background: var(--gg-accent-2);
+    color: var(--gg-primary-strong);
+    font-size: 0.76rem;
+    font-weight: 700;
+    white-space: nowrap;
+  }
+
+  .worker-applications-table.gg-stack-table td:nth-child(7)::before {
+    content: attr(data-label) " ";
+    display: inline !important;
+  }
+}

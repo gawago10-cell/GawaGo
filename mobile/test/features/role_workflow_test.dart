@@ -2015,13 +2015,13 @@ void main() {
     // No Filter button: it only reloaded the list.
     expect(find.text('Filter'), findsNothing);
     expect(find.text('Showing 3 of 3'), findsOneWidget);
-    // The web's labelled rows, the place without "Tayabas City", and an
-    // invitation marked as one.
-    expect(find.text('HOUSEHOLD'), findsNWidgets(3));
+    // The web's short phone card: icon lines instead of a label column,
+    // the place without "Tayabas City", and an invitation marked as one.
+    expect(find.text('HOUSEHOLD'), findsNothing);
+    expect(find.byIcon(Icons.home_outlined), findsNWidgets(3));
     expect(find.text('Isabang'), findsNWidgets(3));
-    expect(find.text('INVITED'), findsOneWidget);
-    expect(find.text('Invited'), findsOneWidget);
-    expect(find.text('December 3, 2026 at 2:37 AM'), findsNWidgets(3));
+    expect(find.text('Invited December 3, 2026 at 2:37 AM'), findsOneWidget);
+    expect(find.text('Applied December 3, 2026 at 2:37 AM'), findsNWidgets(2));
     // The description isn't repeated when it says the same as the title.
     expect(find.text('Clean the windows'), findsOneWidget);
     expect(find.text('Withdraw'), findsOneWidget);
