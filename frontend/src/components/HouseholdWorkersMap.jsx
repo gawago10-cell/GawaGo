@@ -80,6 +80,63 @@ function jobPinIcon(L) {
   });
 }
 
+/** Match / Non-match toggles with their counts. The last one on can't be
+ *  switched off (an empty list or map would read as "nobody"). */
+export function MatchToggles({ className, matchCount, otherCount, showMatch, showOther, onToggleMatch, onToggleOther }) {
+  return (
+    <div className={className} role="group" aria-label="Show workers">
+      <button
+        type="button"
+        className={`worker-jobs-map-filter is-match ${showMatch ? "is-on" : ""}`}
+        aria-pressed={showMatch}
+        onClick={onToggleMatch}
+      >
+        <i aria-hidden="true" /> Match <span>{matchCount}</span>
+      </button>
+      <button
+        type="button"
+        className={`worker-jobs-map-filter is-other ${showOther ? "is-on" : ""}`}
+        aria-pressed={showOther}
+        onClick={onToggleOther}
+      >
+        <i aria-hidden="true" /> Non-match <span>{otherCount}</span>
+      </button>
+    </div>
+  );
+}
+
+/** The job's search radius (the household's hard boundary for matching). */
+export function RadiusSelect({ radius, onRadiusChange, radiusSaving = false }) {
+  return (
+    <label className="worker-jobs-map-radius" title="Only workers within this road distance of the job are matched.">
+      <span>{radiusSaving ? "Updating…" : "Search radius"}</span>
+      <select
+        value={radius}
+        disabled={radiusSaving}
+        onChange={(event) => onRadiusChange(event.target.value)}
+        aria-label="Search radius"
+      >
+        {RADIUS_OPTIONS.map(([value, label]) => (
+          <option key={value} value={value}>
+            {label}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
+/** The same filters above the List View, so the list can be narrowed or
+ *  widened without switching to the map. */
+export function MatchFilterBar({ radius, onRadiusChange, radiusSaving, ...toggles }) {
+  return (
+    <div className="gg-match-filterbar">
+      <MatchToggles className="gg-match-filterbar-toggles" {...toggles} />
+      {onRadiusChange && <RadiusSelect radius={radius} onRadiusChange={onRadiusChange} radiusSaving={radiusSaving} />}
+    </div>
+  );
+}
+
 export default function HouseholdWorkersMap({
   workers,
   job,
@@ -89,6 +146,12 @@ export default function HouseholdWorkersMap({
   radius,
   onRadiusChange,
   radiusSaving = false,
+  // Match / Non-match can be owned by the page so the List View and the map
+  // share them; without these props the map keeps its own.
+  showMatch: showMatchProp,
+  showOther: showOtherProp,
+  onToggleMatch,
+  onToggleOther,
 }) {
   const mapNodeRef = useRef(null);
   const mapRef = useRef(null);
@@ -100,20 +163,27 @@ export default function HouseholdWorkersMap({
   const [selectedKey, setSelectedKey] = useState(null);
   // Match / Non-match narrow the pins; both start on, and the last one left
   // on can't be switched off (an empty map would read as "nobody").
-  const [showMatch, setShowMatch] = useState(true);
-  const [showOther, setShowOther] = useState(true);
+  const [ownShowMatch, setShowMatch] = useState(true);
+  const [ownShowOther, setShowOther] = useState(true);
+  const controlled = typeof onToggleMatch === "function";
+  const showMatch = controlled ? showMatchProp : ownShowMatch;
+  const showOther = controlled ? showOtherProp : ownShowOther;
   const matchCount = useMemo(() => workers.filter((worker) => worker.matchesSkill).length, [workers]);
   const otherCount = workers.length - matchCount;
   const shownWorkers = useMemo(
     () => workers.filter((worker) => (worker.matchesSkill ? showMatch : showOther)),
     [workers, showMatch, showOther],
   );
-  const toggleMatch = () => {
-    if (!(showMatch && !showOther)) setShowMatch((on) => !on);
-  };
-  const toggleOther = () => {
-    if (!(showOther && !showMatch)) setShowOther((on) => !on);
-  };
+  const toggleMatch = controlled
+    ? onToggleMatch
+    : () => {
+        if (!(showMatch && !showOther)) setShowMatch((on) => !on);
+      };
+  const toggleOther = controlled
+    ? onToggleOther
+    : () => {
+        if (!(showOther && !showMatch)) setShowOther((on) => !on);
+      };
 
   const { groups, unmapped } = useMemo(() => groupWorkersByArea(shownWorkers), [shownWorkers]);
   // The household owns this job, so its site is their own address -- pinned
@@ -247,44 +317,18 @@ export default function HouseholdWorkersMap({
       <div className="worker-jobs-map-frame">
         <div ref={mapNodeRef} className="worker-jobs-map-canvas" role="region" aria-label="Map of matched workers" />
         {mapError && <div className="worker-jobs-map-error">{mapError}</div>}
-        <div className="worker-jobs-map-filters" role="group" aria-label="Show workers">
-          <button
-            type="button"
-            className={`worker-jobs-map-filter is-match ${showMatch ? "is-on" : ""}`}
-            aria-pressed={showMatch}
-            onClick={toggleMatch}
-          >
-            <i aria-hidden="true" /> Match <span>{matchCount}</span>
-          </button>
-          <button
-            type="button"
-            className={`worker-jobs-map-filter is-other ${showOther ? "is-on" : ""}`}
-            aria-pressed={showOther}
-            onClick={toggleOther}
-          >
-            <i aria-hidden="true" /> Non-match <span>{otherCount}</span>
-          </button>
-        </div>
+        <MatchToggles
+          className="worker-jobs-map-filters"
+          matchCount={matchCount}
+          otherCount={otherCount}
+          showMatch={showMatch}
+          showOther={showOther}
+          onToggleMatch={toggleMatch}
+          onToggleOther={toggleOther}
+        />
         <div className="worker-jobs-map-controls">
           {onRadiusChange && (
-            <label
-              className="worker-jobs-map-radius"
-              title="Only workers within this road distance of the job are matched."
-            >
-              <span>{radiusSaving ? "Updating…" : "Search radius"}</span>
-              <select
-                value={radius}
-                disabled={radiusSaving}
-                onChange={(event) => onRadiusChange(event.target.value)}
-                aria-label="Search radius"
-              >
-                {RADIUS_OPTIONS.map(([value, label]) => (
-                  <option key={value} value={value}>
-                    {label}
-                  </option>
-                ))}
-              </select>
-            </label>
+            <RadiusSelect radius={radius} onRadiusChange={onRadiusChange} radiusSaving={radiusSaving} />
           )}
           <button type="button" className="worker-jobs-map-control" onClick={showAllWorkers} disabled={!mapReady}>
             Show all workers

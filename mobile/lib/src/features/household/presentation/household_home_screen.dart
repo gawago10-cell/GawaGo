@@ -28,6 +28,7 @@ import '../../../shared/widgets/get_verified_view.dart';
 import '../../../shared/widgets/job_history_download_bar.dart';
 import '../../../shared/widgets/job_schedule_box.dart';
 import '../../../shared/widgets/list_map_view_toggle.dart';
+import '../../../shared/widgets/map_filter_widgets.dart';
 import '../../../shared/widgets/location_route_map.dart';
 import '../../../shared/widgets/notification_badge.dart';
 import '../../../shared/widgets/my_complaints_view.dart';
@@ -9411,6 +9412,22 @@ class _JobMatchesState extends State<_JobMatches> {
       ? '1km'
       : widget.job.geographicBoundary;
   bool _radiusSaving = false;
+
+  // Match / Non-match, shared by the List View and the map (as on the
+  // website). Both start on; the last one on can't be switched off.
+  bool _showMatch = true;
+  bool _showOther = true;
+
+  void _toggleMatch() {
+    if (_showMatch && !_showOther) return;
+    setState(() => _showMatch = !_showMatch);
+  }
+
+  void _toggleOther() {
+    if (_showOther && !_showMatch) return;
+    setState(() => _showOther = !_showOther);
+  }
+
   // widget.job is a snapshot from when this screen opened and never
   // refreshes, so a sent request never showed on the card and a second tap
   // could re-POST it (F-10). These track what's actually happened this
@@ -9583,12 +9600,25 @@ class _JobMatchesState extends State<_JobMatches> {
                         radius: _radius,
                         radiusSaving: _radiusSaving,
                         onRadiusChange: _setRadius,
+                        showMatch: _showMatch,
+                        showOther: _showOther,
+                        onToggleMatch: _toggleMatch,
+                        onToggleOther: _toggleOther,
                       ),
                     ),
                   ],
                 ),
               );
             }
+
+            final matchCount = visible
+                .where((worker) => worker.matchesSkill)
+                .length;
+            final shown = visible
+                .where(
+                  (worker) => worker.matchesSkill ? _showMatch : _showOther,
+                )
+                .toList();
 
             return ListView(
               padding: const EdgeInsets.fromLTRB(12, 12, 12, 24),
@@ -9607,7 +9637,46 @@ class _JobMatchesState extends State<_JobMatches> {
                 ),
                 const SizedBox(height: 10),
                 viewToggle,
+                const SizedBox(height: 12),
+                // The map's filters, above the list too, so the list can be
+                // narrowed or widened without switching to the map.
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 8,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    MapFilterChip(
+                      label: 'Match',
+                      count: matchCount,
+                      color: GawaGoColors.primary,
+                      on: _showMatch,
+                      onPressed: _toggleMatch,
+                    ),
+                    MapFilterChip(
+                      label: 'Non-match',
+                      count: visible.length - matchCount,
+                      color: GawaGoColors.otherSkill,
+                      on: _showOther,
+                      onPressed: _toggleOther,
+                    ),
+                    MapRadiusDropdown(
+                      radius: _radius,
+                      saving: _radiusSaving,
+                      onChanged: _setRadius,
+                    ),
+                  ],
+                ),
                 const SizedBox(height: 14),
+                if (visible.isNotEmpty && shown.isEmpty)
+                  _DashedEmptyBox(
+                    message: _showMatch
+                        ? "No worker with this job's skill is inside the "
+                              'search radius. Switch on Non-match or choose a '
+                              'wider search radius.'
+                        : 'No worker with a different skill is inside the '
+                              'search radius. Switch on Match or choose a '
+                              'wider search radius.',
+                  ),
                 if (visible.isEmpty)
                   _DashedEmptyBox(
                     // A job with no radius can't be blamed on distance, and a
@@ -9619,21 +9688,21 @@ class _JobMatchesState extends State<_JobMatches> {
                         : widget.job.geographicBoundary == 'unlimited'
                         ? 'No workers are available for this job right now.'
                         : "No workers are available inside this job's search "
-                              'radius yet. Widen it on Map View.',
+                              'radius yet. Choose a wider search radius above.',
                   )
                 else
                   ...[
                         (
                           title: "Matches your job's skill",
                           other: false,
-                          list: visible
+                          list: shown
                               .where((worker) => worker.matchesSkill)
                               .toList(),
                         ),
                         (
                           title: 'Also available — different skill',
                           other: true,
-                          list: visible
+                          list: shown
                               .where((worker) => !worker.matchesSkill)
                               .toList(),
                         ),

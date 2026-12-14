@@ -9,7 +9,7 @@ import HouseholdJobMapPanel from "./HouseholdJobMapPanel";
 import JobImageUpload from "./JobImageUpload";
 import LocationDistanceMap from "./LocationDistanceMap";
 import WorkerJobsMap from "./WorkerJobsMap";
-import HouseholdWorkersMap from "./HouseholdWorkersMap";
+import HouseholdWorkersMap, { MatchFilterBar } from "./HouseholdWorkersMap";
 import WorkerLocationPicker from "./WorkerLocationPicker";
 import WorkerSkillsDialog from "./WorkerSkillsDialog";
 import CompletionProofs from "./CompletionProofs";
@@ -393,6 +393,15 @@ export default function AppViews({
   const [repostingJob, setRepostingJob] = useState(null);
   const [counterOfferJob, setCounterOfferJob] = useState(null);
   const [matchRadiusSaving, setMatchRadiusSaving] = useState(false);
+  // Match / Non-match on the matched-workers page, shared by the List View
+  // and the map. Both start on; the last one on can't be switched off.
+  const [matchShow, setMatchShow] = useState({ match: true, other: true });
+  const toggleMatchShow = (key) =>
+    setMatchShow((current) => {
+      const otherKey = key === "match" ? "other" : "match";
+      if (current[key] && !current[otherKey]) return current;
+      return { ...current, [key]: !current[key] };
+    });
   const [workerRateHouseholdDraft, setWorkerRateHouseholdDraft] = useState({ rating: "", feedback: "" });
   const hasRatedHouseholdForJob = (jobId) =>
     (currentWorker?.givenFeedback || []).some((feedback) => String(feedback.jobId) === String(jobId));
@@ -611,9 +620,28 @@ export default function AppViews({
   // (AGENTS.md I.B/I.C: matching skill first, then verified workers, then
   // the AI score, then rating and rate), so its order is kept as sent.
   const aiMatchedWorkersForSelectedJob = [...selectedSuggestedWorkers];
-  // No skill-category chips any more: the list shows everyone in range, and
-  // Match / Non-match on the map's top-left narrows the pins.
+  // Everyone inside the job's search radius; Match / Non-match (above the
+  // list and on the map) narrow what is shown.
   const visibleMatchedWorkers = aiMatchedWorkersForSelectedJob;
+  const matchedSkillCount = visibleMatchedWorkers.filter((worker) => worker.matchesSkill).length;
+  const shownMatchedWorkers = visibleMatchedWorkers.filter((worker) =>
+    worker.matchesSkill ? matchShow.match : matchShow.other,
+  );
+  // Another job starts with both groups shown again.
+  const selectedJobIdForMatches = selectedJob?.id;
+  useEffect(() => {
+    setMatchShow({ match: true, other: true });
+  }, [selectedJobIdForMatches]);
+  const changeMatchRadius = async (value) => {
+    setMatchRadiusSaving(true);
+    try {
+      await handleUpdateJobRadius(selectedJob, value);
+    } catch (error) {
+      window.alert(error.message || "Unable to change this job's search radius.");
+    } finally {
+      setMatchRadiusSaving(false);
+    }
+  };
   const canRejectSelectedWorkerApplication =
     selectedWorkerApplication && !["Hire Request", "Hired", "Rejected"].includes(selectedWorkerApplication.status);
   const selectedWorkerHireButtonLabel =
@@ -7151,32 +7179,45 @@ export default function AppViews({
                       getInviteState={getMatchInviteState}
                       radius={selectedJob?.geographicBoundary || "1km"}
                       radiusSaving={matchRadiusSaving}
-                      onRadiusChange={async (value) => {
-                        setMatchRadiusSaving(true);
-                        try {
-                          await handleUpdateJobRadius(selectedJob, value);
-                        } catch (error) {
-                          window.alert(error.message || "Unable to change this job's search radius.");
-                        } finally {
-                          setMatchRadiusSaving(false);
-                        }
-                      }}
+                      onRadiusChange={changeMatchRadius}
+                      showMatch={matchShow.match}
+                      showOther={matchShow.other}
+                      onToggleMatch={() => toggleMatchShow("match")}
+                      onToggleOther={() => toggleMatchShow("other")}
                     />
                   )}
                   {householdMatchesView === "list" && (
                   <>
+                  <MatchFilterBar
+                    matchCount={matchedSkillCount}
+                    otherCount={visibleMatchedWorkers.length - matchedSkillCount}
+                    showMatch={matchShow.match}
+                    showOther={matchShow.other}
+                    onToggleMatch={() => toggleMatchShow("match")}
+                    onToggleOther={() => toggleMatchShow("other")}
+                    radius={selectedJob?.geographicBoundary || "1km"}
+                    radiusSaving={matchRadiusSaving}
+                    onRadiusChange={changeMatchRadius}
+                  />
+                  {visibleMatchedWorkers.length > 0 && shownMatchedWorkers.length === 0 && (
+                    <div className="household-applicant-empty">
+                      {matchShow.match
+                        ? "No worker with this job's skill is inside the search radius. Switch on Non-match or choose a wider search radius."
+                        : "No worker with a different skill is inside the search radius. Switch on Match or choose a wider search radius."}
+                    </div>
+                  )}
                   {visibleMatchedWorkers.length > 0 ? (
                     <>
                       {[
                         {
                           key: "match",
                           title: "Matches your job's skill",
-                          workers: visibleMatchedWorkers.filter((worker) => worker.matchesSkill),
+                          workers: shownMatchedWorkers.filter((worker) => worker.matchesSkill),
                         },
                         {
                           key: "other",
                           title: "Also available — different skill",
-                          workers: visibleMatchedWorkers.filter((worker) => !worker.matchesSkill),
+                          workers: shownMatchedWorkers.filter((worker) => !worker.matchesSkill),
                         },
                       ]
                         .filter((group) => group.workers.length > 0)
@@ -7256,7 +7297,7 @@ export default function AppViews({
                         ? `Every worker who fits this job has already applied or been invited (${selectedMatchedApplicantCount}). You'll find them under View Applicants.`
                         : selectedJobHasNoRadius
                           ? "No workers are available for this job right now."
-                          : "No workers are available inside this job's search radius yet. Widen it on Map View."}
+                          : "No workers are available inside this job's search radius yet. Choose a wider search radius above."}
                       {aiMatchedWorkersForSelectedJob.length === 0 && selectedMatchedApplicantCount > 0 && (
                         <div className="mt-2">
                           <button
@@ -7265,20 +7306,6 @@ export default function AppViews({
                             onClick={() => openDashboardApplicantsModal(selectedJob)}
                           >
                             View Applicants
-                          </button>
-                        </div>
-                      )}
-                      {aiMatchedWorkersForSelectedJob.length === 0 &&
-                        selectedMatchedApplicantCount === 0 &&
-                        !selectedJobHasNoRadius &&
-                        selectedJob?.status === "Open" && (
-                        <div className="mt-2">
-                          <button
-                            type="button"
-                            className="btn btn-outline-secondary btn-sm"
-                            onClick={() => setHouseholdMatchesView("map")}
-                          >
-                            Widen the search radius on Map View
                           </button>
                         </div>
                       )}

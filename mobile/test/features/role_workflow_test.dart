@@ -13,6 +13,8 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
 void main() {
+  _matchFilterTests();
+
   TestWidgetsFlutterBinding.ensureInitialized();
 
   setUp(() async {
@@ -3246,4 +3248,121 @@ String _tokenExpiringTomorrow() {
     ),
   );
   return '$header.$payload.signature';
+}
+
+// The household's matched-workers List View has the map's filters too: Match
+// / Non-match narrow the list and the search radius sits above it, so the
+// list can be widened without the map (user feedback 2026-12-14).
+Future<http.Response> _matchFilterResponses(http.Request request) async {
+  final path = request.url.path;
+  if (path.endsWith('/matching/recommended-workers/')) {
+    Map<String, dynamic> worker(int id, String name, bool matches) => {
+      'worker_id': id,
+      'worker_username': 'w$id',
+      'worker_name': name,
+      'worker_location_label': 'Anos',
+      'skills': [matches ? 'House Cleaning' : 'Plumbing'],
+      'matches_skill': matches,
+      'exact_skill_match': matches,
+      'verification_status': 'verified',
+      'distance_label': 'Within 1 km',
+      'distance_km': 0.5,
+      'ai_score': matches ? 0.72 : 0.4,
+      'worker_rate': '500.00',
+      'worker_rate_label': 'PHP 500.00 / Per Day',
+    };
+    return _json({
+      'results': [
+        worker(1, 'Ana Match', true),
+        worker(2, 'Ben Other', false),
+        worker(3, 'Cora Other', false),
+      ],
+    });
+  }
+  if (path.endsWith('/jobs/')) {
+    return _json([
+      {
+        'id': 51,
+        'household_username': 'juan',
+        'title': 'Weekly cleaning',
+        'job_type': 'House Cleaning',
+        'required_skill': 'House Cleaning',
+        'schedule': '',
+        'description': '',
+        'location_label': 'Anos',
+        'latitude': 14.02,
+        'longitude': 121.59,
+        'service_rate': '600.00',
+        'workers_needed': 1,
+        'hired_count': 0,
+        'status': 'open',
+        'geographic_boundary': '1km',
+        'job_start_date': '2030-01-10',
+        'job_end_date': '2030-01-10',
+        'can_review': false,
+        'applications': [],
+        'images': [],
+      },
+    ]);
+  }
+  return _householdDashboardResponses(request);
+}
+
+void _matchFilterTests() {
+  testWidgets('matched-workers List View filters Match / Non-match', (
+    tester,
+  ) async {
+    await SessionStorage.save(
+      const AuthSession(accessToken: 'household-token', role: 'household'),
+    );
+    GawaGoApi.setClient(MockClient(_matchFilterResponses));
+    // Tall enough for all three cards, since the list builds lazily.
+    tester.view.physicalSize = const Size(412, 6000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      MaterialApp(home: HouseholdHomeScreen(onLogout: () {})),
+    );
+    await tester.pumpAndSettle();
+
+    final browse = find.byKey(
+      const ValueKey('household-dashboard-browse-workers'),
+    );
+    await tester.scrollUntilVisible(
+      browse,
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(browse);
+    for (var i = 0; i < 6; i++) {
+      await tester.pump(const Duration(milliseconds: 600));
+    }
+
+    // The filters sit above the list, with the counts.
+    expect(find.text('Match'), findsOneWidget);
+    expect(find.text('Non-match'), findsOneWidget);
+    expect(find.byTooltip('Search radius, 1 km'), findsOneWidget);
+    expect(find.text('Ana Match'), findsOneWidget);
+    expect(find.text('Ben Other'), findsOneWidget);
+
+    // Non-match off: only the worker with the job's skill is listed.
+    await tester.tap(find.text('Non-match'));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('Ana Match'), findsOneWidget);
+    expect(find.text('Ben Other'), findsNothing);
+    expect(find.text('Cora Other'), findsNothing);
+
+    // The last one on can't be switched off.
+    await tester.tap(find.text('Match'));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('Ana Match'), findsOneWidget);
+
+    // Swap: Non-match on, Match off.
+    await tester.tap(find.text('Non-match'));
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.text('Match'));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('Ana Match'), findsNothing);
+    expect(find.text('Ben Other'), findsOneWidget);
+  });
 }

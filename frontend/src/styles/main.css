@@ -15645,6 +15645,27 @@ button.otp-channel-card {
   background: var(--gg-other);
 }
 
+/* The same Match / Non-match and search-radius controls above the household's
+   List View, so the list can be narrowed or widened without the map. */
+.gg-match-filterbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  margin: 0 0 18px;
+}
+
+.gg-match-filterbar-toggles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.gg-match-filterbar .worker-jobs-map-filter {
+  cursor: pointer;
+}
+
 .worker-jobs-map-radius {
   display: inline-flex;
   align-items: center;

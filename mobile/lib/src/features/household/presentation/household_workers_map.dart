@@ -78,9 +78,21 @@ class HouseholdWorkersMap extends StatefulWidget {
     this.radius,
     this.onRadiusChange,
     this.radiusSaving = false,
+    this.showMatch,
+    this.showOther,
+    this.onToggleMatch,
+    this.onToggleOther,
   });
 
   final List<RecommendedWorker> workers;
+
+  /// Match / Non-match owned by the screen, so the List View and the map
+  /// share them (as on the website). Without [onToggleMatch] the map keeps
+  /// its own.
+  final bool? showMatch;
+  final bool? showOther;
+  final VoidCallback? onToggleMatch;
+  final VoidCallback? onToggleOther;
   final ValueChanged<RecommendedWorker> onViewProfile;
   final ValueChanged<RecommendedWorker> onHire;
 
@@ -107,23 +119,39 @@ class _HouseholdWorkersMapState extends State<HouseholdWorkersMap> {
   final _controller = MapController();
   String? _selectedKey;
 
-  // Match / Non-match toggles over the map. They filter the pins only; the
-  // list under the map still shows everyone in range. At least one stays on.
-  bool _showMatch = true;
-  bool _showOther = true;
+  // Match / Non-match toggles over the map, unless the screen owns them. At
+  // least one stays on.
+  bool _ownShowMatch = true;
+  bool _ownShowOther = true;
+
+  bool get _controlled => widget.onToggleMatch != null;
+  bool get _showMatch =>
+      _controlled ? (widget.showMatch ?? true) : _ownShowMatch;
+  bool get _showOther =>
+      _controlled ? (widget.showOther ?? true) : _ownShowOther;
 
   void _toggleMatch() {
+    if (_controlled) {
+      setState(() => _selectedKey = null);
+      widget.onToggleMatch!();
+      return;
+    }
     if (_showMatch && !_showOther) return;
     setState(() {
-      _showMatch = !_showMatch;
+      _ownShowMatch = !_ownShowMatch;
       _selectedKey = null;
     });
   }
 
   void _toggleOther() {
+    if (_controlled) {
+      setState(() => _selectedKey = null);
+      widget.onToggleOther!();
+      return;
+    }
     if (_showOther && !_showMatch) return;
     setState(() {
-      _showOther = !_showOther;
+      _ownShowOther = !_ownShowOther;
       _selectedKey = null;
     });
   }
