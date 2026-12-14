@@ -192,7 +192,9 @@ class WorkerPhoto extends StatelessWidget {
 String _initials(String value) {
   final trimmed = value.trim();
   if (trimmed.isEmpty) return 'W';
-  return trimmed.substring(0, trimmed.length < 2 ? trimmed.length : 2).toUpperCase();
+  return trimmed
+      .substring(0, trimmed.length < 2 ? trimmed.length : 2)
+      .toUpperCase();
 }
 
 class _SkillChips extends StatelessWidget {
@@ -346,6 +348,7 @@ class WorkerMatchCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final compact = MediaQuery.sizeOf(context).width < 600;
     return Container(
       decoration: BoxDecoration(
         color: otherSkill ? GawaGoColors.otherSkillBg : GawaGoColors.surface,
@@ -358,106 +361,119 @@ class WorkerMatchCard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          // 16:9 on a phone and 4:3 beyond it, as on the website, and capped so
-          // a wide window (tablet, or the web build) doesn't turn the photo
-          // into the whole card.
-          ConstrainedBox(
-            constraints: const BoxConstraints(maxHeight: 260),
-            child: AspectRatio(
-              aspectRatio: MediaQuery.sizeOf(context).width < 600
-                  ? 16 / 9
-                  : 4 / 3,
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  _PhotoBackdrop(
-                    photoUrl: photoUrl,
-                    name: name,
-                    other: otherSkill,
-                  ),
-                  if (otherSkill)
-                    DecoratedBox(
-                      decoration: BoxDecoration(
-                        color: GawaGoColors.otherSkill.withValues(alpha: 0.28),
-                      ),
+          // On a phone the photo is a short header row (photo or initials,
+          // name, badges, ring) as on the website, so about two cards fit on a
+          // screen. Beyond it: 4:3, capped so a wide window doesn't turn the
+          // photo into the whole card.
+          if (compact)
+            _CompactMatchHeader(
+              name: name,
+              locationLabel: locationLabel,
+              photoUrl: photoUrl,
+              verified: verified,
+              rateLabel: rateLabel,
+              otherSkill: otherSkill,
+              showScore: showScore,
+              matchScore: matchScore,
+            )
+          else
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 260),
+              child: AspectRatio(
+                aspectRatio: 4 / 3,
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    _PhotoBackdrop(
+                      photoUrl: photoUrl,
+                      name: name,
+                      other: otherSkill,
                     ),
-                  const DecoratedBox(
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                        colors: [
-                          Color(0x521A2415),
-                          Color(0x001A2415),
-                          Color(0xC71A2415),
-                        ],
-                        stops: [0, 0.38, 1],
-                      ),
-                    ),
-                  ),
-                  if (verified)
-                    const Positioned(
-                      top: 10,
-                      left: 10,
-                      child: _DarkPill(label: '✓ Verified'),
-                    ),
-                  if (showScore)
-                    Positioned(
-                      top: 8,
-                      right: 8,
-                      child: WorkerMatchRing(
-                        score: matchScore,
-                        size: 46,
-                        onPhoto: true,
-                      ),
-                    ),
-                  Positioned(
-                    left: 12,
-                    right: 12,
-                    bottom: 10,
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.end,
-                      children: [
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Text(
-                                name,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 16,
-                                  fontWeight: FontWeight.w900,
-                                ),
-                              ),
-                              Text(
-                                locationLabel.isEmpty
-                                    ? 'Location not set'
-                                    : locationLabel,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  color: Colors.white70,
-                                  fontSize: 11.5,
-                                ),
-                              ),
-                            ],
+                    if (otherSkill)
+                      DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: GawaGoColors.otherSkill.withValues(
+                            alpha: 0.28,
                           ),
                         ),
-                        if (rateLabel.isNotEmpty) ...[
-                          const SizedBox(width: 8),
-                          _DarkPill(label: rateLabel, radius: 8),
-                        ],
-                      ],
+                      ),
+                    const DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: [
+                            Color(0x521A2415),
+                            Color(0x001A2415),
+                            Color(0xC71A2415),
+                          ],
+                          stops: [0, 0.38, 1],
+                        ),
+                      ),
                     ),
-                  ),
-                ],
+                    if (verified)
+                      const Positioned(
+                        top: 10,
+                        left: 10,
+                        child: _DarkPill(label: '✓ Verified'),
+                      ),
+                    if (showScore)
+                      Positioned(
+                        top: 8,
+                        right: 8,
+                        child: WorkerMatchRing(
+                          score: matchScore,
+                          size: 46,
+                          onPhoto: true,
+                        ),
+                      ),
+                    Positioned(
+                      left: 12,
+                      right: 12,
+                      bottom: 10,
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  name,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.w900,
+                                  ),
+                                ),
+                                Text(
+                                  locationLabel.isEmpty
+                                      ? 'Location not set'
+                                      : locationLabel,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    color: Colors.white70,
+                                    fontSize: 11.5,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          if (rateLabel.isNotEmpty) ...[
+                            const SizedBox(width: 8),
+                            _DarkPill(label: rateLabel, radius: 8),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
-          ),
           Padding(
             padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
             child: Column(
@@ -522,8 +538,7 @@ class WorkerMatchCard extends StatelessWidget {
   }
 }
 
-/// View Profile + the request button: stacked on a phone and side by side
-/// beyond it, as on the website.
+/// View Profile + the request button on one row, as on the website.
 class _MatchActions extends StatelessWidget {
   const _MatchActions({
     required this.onViewProfile,
@@ -545,7 +560,7 @@ class _MatchActions extends StatelessWidget {
       style: OutlinedButton.styleFrom(
         foregroundColor: GawaGoColors.ink,
         side: const BorderSide(color: _cardBorder),
-        padding: const EdgeInsets.symmetric(vertical: 11),
+        padding: const EdgeInsets.symmetric(vertical: 11, horizontal: 16),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
       ),
       child: const Text(
@@ -577,9 +592,14 @@ class _MatchActions extends StatelessWidget {
       ),
     );
     if (stacked) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [profile, const SizedBox(height: 10), request],
+      // One row on a phone too (as on the website): View Profile takes its
+      // own width and the request button the rest.
+      return Row(
+        children: [
+          profile,
+          const SizedBox(width: 10),
+          Expanded(child: request),
+        ],
       );
     }
     return Row(
@@ -592,15 +612,135 @@ class _MatchActions extends StatelessWidget {
   }
 }
 
+/// A match card's top on a phone: a 52 px photo or initials circle, the
+/// name and barangay, the Verified and rate badges, and the score ring, on the
+/// card's dark (or yellow, for a different skill) band.
+class _CompactMatchHeader extends StatelessWidget {
+  const _CompactMatchHeader({
+    required this.name,
+    required this.locationLabel,
+    required this.photoUrl,
+    required this.verified,
+    required this.rateLabel,
+    required this.otherSkill,
+    required this.showScore,
+    required this.matchScore,
+  });
+
+  final String name;
+  final String locationLabel;
+  final String photoUrl;
+  final bool verified;
+  final String rateLabel;
+  final bool otherSkill;
+  final bool showScore;
+  final double matchScore;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      color: otherSkill ? GawaGoColors.otherSkillDark : GawaGoColors.sidebar,
+      padding: const EdgeInsets.all(12),
+      child: Row(
+        children: [
+          ClipOval(
+            child: SizedBox(
+              width: 52,
+              height: 52,
+              child: _PhotoBackdrop(
+                photoUrl: photoUrl,
+                name: name,
+                other: otherSkill,
+                initialsSize: 18,
+                fallbackColor: const Color(0x1FFFFFFF),
+              ),
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 16,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                Text(
+                  locationLabel.isEmpty ? 'Location not set' : locationLabel,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(color: Colors.white70, fontSize: 12),
+                ),
+                if (verified || rateLabel.isNotEmpty) ...[
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 4,
+                    children: [
+                      if (verified) const _LightPill(label: '✓ Verified'),
+                      if (rateLabel.isNotEmpty) _LightPill(label: rateLabel),
+                    ],
+                  ),
+                ],
+              ],
+            ),
+          ),
+          if (showScore) ...[
+            const SizedBox(width: 10),
+            WorkerMatchRing(score: matchScore, size: 46, onPhoto: true),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _LightPill extends StatelessWidget {
+  const _LightPill({required this.label});
+
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: const Color(0x24FFFFFF),
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Text(
+        label,
+        style: const TextStyle(
+          color: Colors.white,
+          fontSize: 11.5,
+          fontWeight: FontWeight.w700,
+        ),
+      ),
+    );
+  }
+}
+
 class _PhotoBackdrop extends StatelessWidget {
   const _PhotoBackdrop({
     required this.photoUrl,
     required this.name,
     this.other = false,
+    this.initialsSize = 38,
+    this.fallbackColor,
   });
 
   final String photoUrl;
   final String name;
+  final double initialsSize;
+
+  /// Overrides the initials backdrop colour (the compact header's circle).
+  final Color? fallbackColor;
 
   /// A worker whose skills don't fit the job gets a yellow initials backdrop.
   final bool other;
@@ -608,14 +748,16 @@ class _PhotoBackdrop extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final fallback = Container(
-      color: other ? GawaGoColors.otherSkillDark : GawaGoColors.sidebar,
+      color:
+          fallbackColor ??
+          (other ? GawaGoColors.otherSkillDark : GawaGoColors.sidebar),
       alignment: Alignment.center,
       child: Text(
         _initials(name),
-        style: const TextStyle(
+        style: TextStyle(
           fontFamily: GawaGoColors.fontHeading,
           color: Colors.white,
-          fontSize: 38,
+          fontSize: initialsSize,
           fontWeight: FontWeight.w700,
         ),
       ),

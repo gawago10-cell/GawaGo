@@ -121,31 +121,55 @@ class LandingTrustStrip extends StatelessWidget {
             'who they are dealing with.',
             style: _text(16, _body, height: 1.55),
           ),
-          const SizedBox(height: 24),
-          for (final point in landingTrustStripPoints) ...[
-            Container(
-              padding: const EdgeInsets.all(22),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(18),
-                border: Border.all(color: _line),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  _IconBox(point.icon, size: 48),
-                  const SizedBox(height: 14),
-                  Text(
-                    point.title,
-                    style: _text(18, _ink, weight: FontWeight.w700),
-                  ),
-                  const SizedBox(height: 8),
-                  Text(point.short, style: _text(15, _body, height: 1.55)),
-                ],
-              ),
+          const SizedBox(height: 20),
+          // One card holding four short rows (icon beside the text), like the
+          // website at phone width, instead of four tall cards.
+          Container(
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(18),
+              border: Border.all(color: _line),
             ),
-            const SizedBox(height: 16),
-          ],
+            child: Column(
+              children: [
+                for (final (i, point) in landingTrustStripPoints.indexed)
+                  Container(
+                    padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),
+                    decoration: i == 0
+                        ? null
+                        : const BoxDecoration(
+                            border: Border(
+                              top: BorderSide(color: Color(0xFFECE6DB)),
+                            ),
+                          ),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        _IconBox(point.icon, size: 40),
+                        const SizedBox(width: 14),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                point.title,
+                                style: _text(16, _ink, weight: FontWeight.w700),
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                point.short,
+                                style: _text(14, _body, height: 1.5),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 8),
           Align(
             alignment: Alignment.centerLeft,
             child: Semantics(

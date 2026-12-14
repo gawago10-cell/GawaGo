@@ -920,3 +920,70 @@
   font-size: 16px;
   font-weight: 800;
 }
+
+/* Trust strip on a phone: one card holding four short rows (icon beside the
+   text) instead of four tall cards, so the section is about half as long. */
+@media (max-width: 640px) {
+  .landing-trust {
+    padding: 48px 20px 56px;
+  }
+
+  .landing-trust h2 {
+    font-size: 28px;
+  }
+
+  .landing-trust-lead {
+    margin-bottom: 20px;
+    font-size: 15.5px;
+  }
+
+  .landing-trust-grid {
+    grid-template-columns: 1fr;
+    gap: 0;
+    background: #fff;
+    border: 1px solid #e0d8cc;
+    border-radius: 18px;
+    overflow: hidden;
+  }
+
+  .landing-trust-grid li {
+    display: grid;
+    grid-template-columns: 40px 1fr;
+    column-gap: 14px;
+    padding: 16px 18px;
+    border: 0;
+    border-radius: 0;
+    background: none;
+  }
+
+  .landing-trust-grid li + li {
+    border-top: 1px solid #ece6db;
+  }
+
+  .landing-trust-icon {
+    grid-row: span 2;
+    width: 40px;
+    height: 40px;
+    margin: 2px 0 0;
+    border-radius: 12px;
+  }
+
+  .landing-trust-icon svg {
+    width: 22px;
+    height: 22px;
+  }
+
+  .landing-trust-grid h3 {
+    margin: 0 0 4px;
+    font-size: 16px;
+  }
+
+  .landing-trust-grid p {
+    font-size: 14px;
+    line-height: 1.5;
+  }
+
+  .landing-trust-link {
+    margin-top: 16px;
+  }
+}

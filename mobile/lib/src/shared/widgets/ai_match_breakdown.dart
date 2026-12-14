@@ -10,7 +10,7 @@ import '../../core/theme/gawago_colors.dart';
 /// give "points earned / most it can earn" and the words say why. Shared by
 /// the worker's "Find Jobs for Me" cards and the household's matched-worker
 /// cards so both read the same.
-class AiMatchBreakdown extends StatelessWidget {
+class AiMatchBreakdown extends StatefulWidget {
   const AiMatchBreakdown({
     super.key,
     required this.skillContribution,
@@ -27,7 +27,12 @@ class AiMatchBreakdown extends StatelessWidget {
     required this.skillSimilarity,
     required this.distanceKm,
     required this.exactSkillMatch,
+    this.collapsible = false,
   });
+
+  /// On a phone, show only the bar and a "Why this match?" link that opens
+  /// the six parts and the reasons (the website's matched-worker cards).
+  final bool collapsible;
 
   /// The six weighted terms that sum to the match score, each in [0, 1].
   /// All zero hides the breakdown.
@@ -65,7 +70,35 @@ class AiMatchBreakdown extends StatelessWidget {
   static const rateColor = Color(0xFF8A63B8);
 
   @override
+  State<AiMatchBreakdown> createState() => _AiMatchBreakdownState();
+}
+
+class _AiMatchBreakdownState extends State<AiMatchBreakdown> {
+  bool _open = false;
+
+  @override
   Widget build(BuildContext context) {
+    final w = widget;
+    final skillContribution = w.skillContribution;
+    final proximityContribution = w.proximityContribution;
+    final ratingContribution = w.ratingContribution;
+    final rateContribution = w.rateContribution;
+    final certificateContribution = w.certificateContribution;
+    final historyContribution = w.historyContribution;
+    final skillSimilarity = w.skillSimilarity;
+    final distanceKm = w.distanceKm;
+    final ratingValue = w.ratingValue;
+    final ratingIsDefault = w.ratingIsDefault;
+    final rateMatch = w.rateMatch;
+    final certificateMatch = w.certificateMatch;
+    final historyJobs = w.historyJobs;
+    final exactSkillMatch = w.exactSkillMatch;
+    const proximityColor = AiMatchBreakdown.proximityColor;
+    const ratingColor = AiMatchBreakdown.ratingColor;
+    const rateColor = AiMatchBreakdown.rateColor;
+    const certificateColor = AiMatchBreakdown.certificateColor;
+    const historyColor = AiMatchBreakdown.historyColor;
+    final folded = w.collapsible && MediaQuery.sizeOf(context).width < 600;
     final total =
         skillContribution +
         proximityContribution +
@@ -176,60 +209,94 @@ class AiMatchBreakdown extends StatelessWidget {
               ),
             ),
           ),
-          const SizedBox(height: 5),
-          ExcludeSemantics(
-            child: Wrap(
-              spacing: 10,
-              runSpacing: 2,
-              children: [
-                for (final part in parts)
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Container(
-                        width: 8,
-                        height: 8,
-                        decoration: BoxDecoration(
-                          color: part.color,
-                          shape: BoxShape.circle,
+          if (folded && !_open) ...[
+            const SizedBox(height: 6),
+            _whyToggle('Why this match?'),
+          ] else ...[
+            const SizedBox(height: 5),
+            ExcludeSemantics(
+              child: Wrap(
+                spacing: 10,
+                runSpacing: 2,
+                children: [
+                  for (final part in parts)
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Container(
+                          width: 8,
+                          height: 8,
+                          decoration: BoxDecoration(
+                            color: part.color,
+                            shape: BoxShape.circle,
+                          ),
                         ),
-                      ),
-                      const SizedBox(width: 4),
-                      Text(
-                        '${part.label} ',
-                        style: const TextStyle(
-                          color: GawaGoColors.textMuted,
-                          fontSize: 11,
+                        const SizedBox(width: 4),
+                        Text(
+                          '${part.label} ',
+                          style: const TextStyle(
+                            color: GawaGoColors.textMuted,
+                            fontSize: 11,
+                          ),
                         ),
-                      ),
-                      Text(
-                        '${part.points}',
-                        style: const TextStyle(
-                          color: GawaGoColors.ink,
-                          fontSize: 11,
-                          fontWeight: FontWeight.w800,
+                        Text(
+                          '${part.points}',
+                          style: const TextStyle(
+                            color: GawaGoColors.ink,
+                            fontSize: 11,
+                            fontWeight: FontWeight.w800,
+                          ),
                         ),
-                      ),
-                      Text(
-                        '/${part.most}',
-                        style: const TextStyle(
-                          color: GawaGoColors.textMuted,
-                          fontSize: 11,
+                        Text(
+                          '/${part.most}',
+                          style: const TextStyle(
+                            color: GawaGoColors.textMuted,
+                            fontSize: 11,
+                          ),
                         ),
-                      ),
-                    ],
-                  ),
-              ],
+                      ],
+                    ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              'Why this match: $skillFit% skill fit'
+              '${exactSkillMatch ? ' (exact skill match)' : ''}$distanceText'
+              '$ratingText, $rateText, $certificateText, $historyText',
+              style: const TextStyle(
+                color: GawaGoColors.textMuted,
+                fontSize: 11,
+              ),
+            ),
+            if (folded) ...[
+              const SizedBox(height: 4),
+              _whyToggle('Hide details'),
+            ],
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _whyToggle(String label) {
+    return Semantics(
+      button: true,
+      expanded: _open,
+      child: InkWell(
+        onTap: () => setState(() => _open = !_open),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 4),
+          child: Text(
+            label,
+            style: const TextStyle(
+              color: GawaGoColors.primaryStrong,
+              fontSize: 12.5,
+              fontWeight: FontWeight.w700,
+              decoration: TextDecoration.underline,
             ),
           ),
-          const SizedBox(height: 4),
-          Text(
-            'Why this match: $skillFit% skill fit'
-            '${exactSkillMatch ? ' (exact skill match)' : ''}$distanceText'
-            '$ratingText, $rateText, $certificateText, $historyText',
-            style: const TextStyle(color: GawaGoColors.textMuted, fontSize: 11),
-          ),
-        ],
+        ),
       ),
     );
   }

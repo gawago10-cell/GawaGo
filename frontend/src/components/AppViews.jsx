@@ -396,6 +396,14 @@ export default function AppViews({
   // Match / Non-match on the matched-workers page, shared by the List View
   // and the map. Both start on; the last one on can't be switched off.
   const [matchShow, setMatchShow] = useState({ match: true, other: true });
+  // Phone width folds each card's score breakdown away; these cards are open.
+  const [matchWhyOpen, setMatchWhyOpen] = useState(() => new Set());
+  const toggleMatchWhy = (key) => setMatchWhyOpen((current) => {
+    const next = new Set(current);
+    if (next.has(key)) next.delete(key);
+    else next.add(key);
+    return next;
+  });
   const toggleMatchShow = (key) =>
     setMatchShow((current) => {
       const otherKey = key === "match" ? "other" : "match";
@@ -7257,7 +7265,25 @@ export default function AppViews({
                                   {(worker.completedJobs || 0) === 1 ? "job" : "jobs"}
                                 </span>
                               </div>
-                              {renderAiMatchBreakdown(worker)}
+                              {(() => {
+                                const whyKey = worker.username || worker.id;
+                                const whyOpen = matchWhyOpen.has(whyKey);
+                                const breakdown = renderAiMatchBreakdown(worker);
+                                if (!breakdown) return null;
+                                return (
+                                  <div className={`gg-match-why ${whyOpen ? "is-open" : ""}`}>
+                                    {breakdown}
+                                    <button
+                                      type="button"
+                                      className="gg-match-why-toggle"
+                                      aria-expanded={whyOpen}
+                                      onClick={() => toggleMatchWhy(whyKey)}
+                                    >
+                                      {whyOpen ? "Hide details" : "Why this match?"}
+                                    </button>
+                                  </div>
+                                );
+                              })()}
                               <div className="gg-match-skills">
                                 {!worker.matchesSkill && <span className="other">Different skill</span>}
                                 {(worker.skills || []).slice(0, 2).map((skill) => (

@@ -9753,6 +9753,7 @@ class _JobMatchesState extends State<_JobMatches> {
                                   skillSimilarity: worker.skillSimilarity,
                                   distanceKm: worker.distanceKm,
                                   exactSkillMatch: worker.exactSkillMatch,
+                                  collapsible: true,
                                 ),
                                 requestSent:
                                     _sentWorkerIds.contains(worker.id) ||

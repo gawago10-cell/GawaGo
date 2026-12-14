@@ -17811,3 +17811,119 @@ button.otp-channel-card {
   border: 1px solid #e0e0e0;
 }
 
+
+/* Matched-worker cards on a phone: the photo becomes a short header row
+   (initials, name, rate, ring), the score breakdown folds behind "Why this
+   match?", and the two buttons share one row -- so a card is about half as
+   tall and more workers fit on a screen. */
+.gg-match-why-toggle {
+  display: none;
+}
+
+@media (max-width: 575.98px) {
+  .gg-match-photo {
+    aspect-ratio: auto;
+    display: grid;
+    grid-template-columns: 52px auto 1fr auto;
+    grid-template-areas:
+      "img ident ident ring"
+      "img verified rate ring";
+    align-items: center;
+    column-gap: 12px;
+    row-gap: 6px;
+    padding: 14px;
+  }
+
+  .gg-match-photo-img {
+    grid-area: img;
+    width: 52px;
+    height: 52px;
+    border-radius: 50%;
+    align-self: center;
+  }
+
+  .gg-match-photo-img.is-initials {
+    font-size: 1.1rem;
+    background: rgba(255, 255, 255, 0.12);
+  }
+
+  .gg-match-photo-shade {
+    display: none;
+  }
+
+  .gg-match-photo-ident,
+  .gg-match-verified,
+  .gg-match-rate,
+  .gg-match-ring-slot {
+    position: static;
+  }
+
+  .gg-match-photo-ident {
+    grid-area: ident;
+    min-width: 0;
+  }
+
+  .gg-match-photo-ident h3 {
+    font-size: 1.05rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .gg-match-verified {
+    grid-area: verified;
+    padding: 0.15rem 0.55rem;
+    font-size: 0.7rem;
+    background: rgba(255, 255, 255, 0.14);
+  }
+
+  .gg-match-rate {
+    grid-area: rate;
+    justify-self: start;
+    padding: 0.15rem 0.55rem;
+    font-size: 0.75rem;
+    background: rgba(255, 255, 255, 0.14);
+  }
+
+  .gg-match-ring-slot {
+    grid-area: ring;
+  }
+
+  .gg-match-photo:not(:has(.gg-match-verified)) .gg-match-rate {
+    grid-column: 2 / 4;
+  }
+
+  .gg-match-info {
+    gap: 0.55rem;
+    padding: 0.8rem 0.9rem 0.9rem;
+  }
+
+  .gg-match-why:not(.is-open) .worker-ai-match-parts,
+  .gg-match-why:not(.is-open) .worker-ai-match-breakdown > p {
+    display: none;
+  }
+
+  .gg-match-why .worker-ai-match-breakdown {
+    margin-bottom: 0.3rem !important;
+  }
+
+  .gg-match-why-toggle {
+    display: inline;
+    padding: 0;
+    background: none;
+    border: 0;
+    color: var(--gg-primary-strong);
+    font-size: 0.82rem;
+    font-weight: 700;
+    text-decoration: underline;
+  }
+
+  .gg-match-actions {
+    flex-direction: row;
+  }
+
+  .gg-match-profile {
+    flex: 0 0 auto;
+    padding-inline: 1rem;
+  }
+}
