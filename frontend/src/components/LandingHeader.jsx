@@ -1,14 +1,10 @@
 import React from "react";
 
-import { SERVICE_GROUPS, TRUST_POINTS } from "./landingContent";
-
-const ABOUT_ITEMS = ["Who we are", "Mission & Vision", "Where we serve"];
-
 /**
  * The landing page's header: the logo with Login and Sign Up on top, and the
- * menu below it. Every menu opens a dropdown; each item opens the About Us or
- * How it works page on the matching section. On a phone the menu
- * sits behind a Menu button.
+ * menu below it. How it works opens a dropdown (For households / For
+ * workers); About, Services and Trust & safety go straight to their page. On a
+ * phone the menu sits behind a Menu button.
  */
 export default function LandingHeader({ activeTab = null, onHome, onNavigate, onLogin, onSignup }) {
   const [openId, setOpenId] = React.useState(null);
@@ -36,7 +32,7 @@ export default function LandingHeader({ activeTab = null, onHome, onNavigate, on
     onNavigate(tab);
   };
 
-  const dropdown = (id, label, menu, { wide = false, active = false } = {}) => (
+  const dropdown = (id, label, menu, { active = false } = {}) => (
     <div
       className={`lh-dd${openId === id ? " is-open" : ""}`}
       onMouseEnter={() => setOpenId(id)}
@@ -55,7 +51,7 @@ export default function LandingHeader({ activeTab = null, onHome, onNavigate, on
       >
         {label}
       </button>
-      <div className={`lh-menu${wide ? " is-wide" : ""}`}>{menu}</div>
+      <div className="lh-menu">{menu}</div>
     </div>
   );
 
@@ -98,16 +94,15 @@ export default function LandingHeader({ activeTab = null, onHome, onNavigate, on
         aria-label="Main"
       >
         <div className="lh-nav-inner">
-          {dropdown(
-            "about",
-            "About",
-            ABOUT_ITEMS.map((item) => (
-              <button key={item} type="button" className="lh-link" onClick={() => go("who")}>
-                {item}
-              </button>
-            )),
-            { active: activeTab === "who" },
-          )}
+          {/* Only How it works opens a menu: it has two pages. About, Services and
+              Trust & safety each open one page, so they are plain links. */}
+          <button
+            type="button"
+            className={`lh-item${activeTab === "who" ? " is-active" : ""}`}
+            onClick={() => go("who")}
+          >
+            About
+          </button>
           {dropdown(
             "how",
             "How it works",
@@ -121,33 +116,20 @@ export default function LandingHeader({ activeTab = null, onHome, onNavigate, on
             </>,
             { active: activeTab === "households" || activeTab === "workers" },
           )}
-          {dropdown(
-            "services",
-            "Services",
-            <div className="lh-menu-cols">
-              {SERVICE_GROUPS.map((group) => (
-                <div key={group.title}>
-                  <p className="lh-menu-title">{group.title}</p>
-                  {group.items.map((item) => (
-                    <button key={item} type="button" className="lh-link" onClick={() => go("services")}>
-                      {item}
-                    </button>
-                  ))}
-                </div>
-              ))}
-            </div>,
-            { wide: true, active: activeTab === "services" },
-          )}
-          {dropdown(
-            "trust",
-            "Trust & safety",
-            TRUST_POINTS.filter((point) => point.title !== "You decide").map((point) => (
-              <button key={point.title} type="button" className="lh-link" onClick={() => go("trust")}>
-                {point.title}
-              </button>
-            )),
-            { active: activeTab === "trust" },
-          )}
+          <button
+            type="button"
+            className={`lh-item${activeTab === "services" ? " is-active" : ""}`}
+            onClick={() => go("services")}
+          >
+            Services
+          </button>
+          <button
+            type="button"
+            className={`lh-item${activeTab === "trust" ? " is-active" : ""}`}
+            onClick={() => go("trust")}
+          >
+            Trust &amp; safety
+          </button>
         </div>
       </nav>
     </header>

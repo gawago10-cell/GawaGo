@@ -19,9 +19,6 @@ const landingVision =
     'A Tayabas City where every household finds trusted help nearby and '
     'every worker finds fair, steady work.';
 
-/// The About menu's items; each one opens "Who we are".
-const aboutMenuItems = ['Who we are', 'Mission & Vision', 'Where we serve'];
-
 /// One side of How it works: a checklist, and the search-radius picture.
 class LandingAudience {
   const LandingAudience({

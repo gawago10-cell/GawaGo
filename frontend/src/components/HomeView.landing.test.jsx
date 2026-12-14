@@ -49,18 +49,23 @@ describe("landing page header and About Us", () => {
     expect(screen.getByRole("heading", { name: "Finding work, in four steps" })).toBeTruthy();
   });
 
-  it("opens About Us sections from the other dropdowns", () => {
+  it("opens Trust & safety in one click, with no dropdown", () => {
     renderHome();
-    fireEvent.mouseEnter(within(mainNav()).getByRole("button", { name: /Trust & safety/ }).parentElement);
-    fireEvent.click(within(mainNav()).getByRole("button", { name: "Confidential complaints" }));
+    const trust = within(mainNav()).getByRole("button", { name: "Trust & safety" });
+    expect(trust.getAttribute("aria-haspopup")).toBeNull();
+    fireEvent.click(trust);
     expect(screen.getByRole("heading", { name: "About GawaGo" })).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Trust & safety" })).toBeTruthy();
     expect(screen.getByText(/the person named is never notified/)).toBeTruthy();
   });
 
-  it("shows the Tayabas map and the contact details", () => {
+  it("opens About in one click and shows the Tayabas map and the contact details", () => {
     renderHome();
-    fireEvent.click(screen.getByRole("button", { name: "About Us" }));
+    const about = within(mainNav()).getByRole("button", { name: "About" });
+    expect(about.getAttribute("aria-haspopup")).toBeNull();
+    expect(within(mainNav()).queryByRole("button", { name: "Mission & Vision" })).toBeNull();
+    fireEvent.click(about);
+    expect(screen.getByRole("heading", { name: "Who we are" })).toBeTruthy();
     expect(screen.getByRole("img", { name: "Map of the Tayabas City boundary" })).toBeTruthy();
     expect(screen.getByRole("link", { name: /gawago10@gmail\.com/ }).getAttribute("href")).toBe("mailto:gawago10@gmail.com");
     expect(screen.getByRole("link", { name: /0999 441 7735/ }).getAttribute("href")).toBe("tel:+639994417735");
@@ -69,8 +74,10 @@ describe("landing page header and About Us", () => {
   it("describes every service and has no dropdown arrows", () => {
     renderHome();
     expect(mainNav().querySelector("svg")).toBeNull();
-    fireEvent.mouseEnter(within(mainNav()).getByRole("button", { name: "Services" }).parentElement);
-    fireEvent.click(within(mainNav()).getByRole("button", { name: "Plumbing" }));
+    const services = within(mainNav()).getByRole("button", { name: "Services" });
+    expect(services.getAttribute("aria-haspopup")).toBeNull();
+    expect(within(mainNav()).queryByRole("button", { name: "Plumbing" })).toBeNull();
+    fireEvent.click(services);
     expect(screen.getByRole("heading", { name: "Services" })).toBeTruthy();
     expect(screen.getByText(/Fixing leaks, clogged drains/)).toBeTruthy();
     expect(screen.getAllByRole("listitem").filter((li) => li.querySelector("strong") && li.querySelector("span"))).toHaveLength(13);

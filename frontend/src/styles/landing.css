@@ -100,28 +100,8 @@
   box-shadow: 0 14px 30px rgba(0, 0, 0, 0.35);
 }
 
-.lh-menu.is-wide {
-  min-width: 500px;
-}
-
 .lh-dd.is-open > .lh-menu {
   display: block;
-}
-
-.lh-menu-cols {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 0 8px;
-}
-
-.lh-menu-title {
-  margin: 0;
-  padding: 10px 22px 4px;
-  color: var(--gg-moss-accent);
-  font-size: 12px;
-  font-weight: 700;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
 }
 
 .lh-link {
@@ -206,18 +186,13 @@
     justify-content: space-between;
   }
 
-  .lh-menu,
-  .lh-menu.is-wide {
+  .lh-menu {
     position: static;
     min-width: 0;
     border: 0;
     border-radius: 0;
     box-shadow: none;
     background: rgba(255, 255, 255, 0.04);
-  }
-
-  .lh-menu-cols {
-    grid-template-columns: 1fr;
   }
 }
 

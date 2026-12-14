@@ -344,8 +344,8 @@ class _FooterLink extends StatelessWidget {
 }
 
 /// The header's menu on a phone, as the website opens it behind its Menu
-/// button: About, How it works, Services and Trust & safety. Tapping one opens
-/// its items; each item opens the matching screen.
+/// button: About, How it works, Services and Trust & safety. How it works
+/// opens its two items; the others open their screen.
 class LandingMenuPanel extends StatefulWidget {
   const LandingMenuPanel({super.key, required this.onNavigate, this.activeTab});
 
@@ -364,16 +364,11 @@ class _LandingMenuPanelState extends State<LandingMenuPanel> {
   @override
   Widget build(BuildContext context) {
     final active = widget.activeTab;
-    final groups = <(String, String, bool, List<Widget>)>[
-      (
-        'about',
-        'About',
-        active == LandingTab.who,
-        [
-          for (final item in aboutMenuItems)
-            _MenuLink(item, () => widget.onNavigate(LandingTab.who)),
-        ],
-      ),
+    // Only How it works opens a list: it has two screens. About, Services
+    // and Trust & safety each open one screen, so they go straight there
+    // (as on the website).
+    final groups = <(String, String, bool, List<Widget>?)>[
+      ('about', 'About', active == LandingTab.who, null),
       (
         'how',
         'How it works',
@@ -386,39 +381,8 @@ class _LandingMenuPanelState extends State<LandingMenuPanel> {
           _MenuLink('For workers', () => widget.onNavigate(LandingTab.workers)),
         ],
       ),
-      (
-        'services',
-        'Services',
-        active == LandingTab.services,
-        [
-          for (final (title, items) in landingServiceGroups) ...[
-            Padding(
-              padding: const EdgeInsets.fromLTRB(22, 10, 22, 4),
-              child: Text(
-                title.toUpperCase(),
-                style: _text(
-                  12,
-                  _accent,
-                  weight: FontWeight.w700,
-                  letterSpacing: 1.44,
-                ),
-              ),
-            ),
-            for (final item in items)
-              _MenuLink(item, () => widget.onNavigate(LandingTab.services)),
-          ],
-        ],
-      ),
-      (
-        'trust',
-        'Trust & safety',
-        active == LandingTab.trust,
-        [
-          for (final point in landingTrustPoints)
-            if (point.title != 'You decide')
-              _MenuLink(point.title, () => widget.onNavigate(LandingTab.trust)),
-        ],
-      ),
+      ('services', 'Services', active == LandingTab.services, null),
+      ('trust', 'Trust & safety', active == LandingTab.trust, null),
     ];
     return Container(
       color: _darkMenu,
@@ -429,9 +393,15 @@ class _LandingMenuPanelState extends State<LandingMenuPanel> {
           for (final (id, label, current, items) in groups) ...[
             Semantics(
               button: true,
-              expanded: _open == id,
+              expanded: items == null ? null : _open == id,
               child: InkWell(
-                onTap: () => setState(() => _open = _open == id ? null : id),
+                onTap: items == null
+                    ? () => widget.onNavigate(switch (id) {
+                        'about' => LandingTab.who,
+                        'services' => LandingTab.services,
+                        _ => LandingTab.trust,
+                      })
+                    : () => setState(() => _open = _open == id ? null : id),
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(minHeight: 48),
                   child: Padding(
@@ -452,7 +422,7 @@ class _LandingMenuPanelState extends State<LandingMenuPanel> {
                 ),
               ),
             ),
-            if (_open == id)
+            if (items != null && _open == id)
               Container(
                 color: const Color(0x0AFFFFFF),
                 padding: const EdgeInsets.symmetric(vertical: 8),

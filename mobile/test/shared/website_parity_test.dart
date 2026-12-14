@@ -154,11 +154,20 @@ void main() {
       await tester.tap(find.text('FOR WORKERS'));
       expect(opened, [LandingTab.workers]);
 
+      // About, Services and Trust & safety open their screen in one tap.
+      await tester.tap(find.text('ABOUT'));
+      await tester.tap(find.text('SERVICES'));
       await tester.tap(find.text('TRUST & SAFETY'));
       await tester.pumpAndSettle();
-      expect(find.text('FOR WORKERS'), findsNothing);
-      expect(find.text('CONFIDENTIAL COMPLAINTS'), findsOneWidget);
-      expect(find.text('YOU DECIDE'), findsNothing);
+      expect(opened, [
+        LandingTab.workers,
+        LandingTab.who,
+        LandingTab.services,
+        LandingTab.trust,
+      ]);
+      expect(find.text('PLUMBING'), findsNothing);
+      expect(find.text('MISSION & VISION'), findsNothing);
+      expect(find.text('CONFIDENTIAL COMPLAINTS'), findsNothing);
     });
 
     testWidgets('the trust strip shows four cards and a way in', (
