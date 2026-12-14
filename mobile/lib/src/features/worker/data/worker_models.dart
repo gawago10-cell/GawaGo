@@ -1,3 +1,6 @@
+import '../../../shared/models/completion_proof.dart';
+import '../../../shared/models/counter_offer.dart';
+
 class WorkerProfile {
   const WorkerProfile({
     required this.userId,
@@ -177,6 +180,9 @@ class WorkerJob {
     required this.jobStartDate,
     required this.jobEndDate,
     required this.estimatedWorkingDays,
+    this.startTime = '',
+    this.endTime = '',
+    this.requirements = '',
     required this.description,
     required this.locationLabel,
     required this.serviceRate,
@@ -196,6 +202,7 @@ class WorkerJob {
     required this.canApply,
     this.applyBlockedReason = '',
     this.applyBlockedTitle = '',
+    this.complaintRespondentIds = const [],
     required this.canAcceptHireRequest,
     required this.canRequestCompletion,
     required this.canReview,
@@ -219,6 +226,11 @@ class WorkerJob {
   final String jobStartDate;
   final String jobEndDate;
   final int? estimatedWorkingDays;
+
+  /// "HH:MM" hours of the job and what it requires of a worker.
+  final String startTime;
+  final String endTime;
+  final String requirements;
   final String description;
   final String locationLabel;
   final double serviceRate;
@@ -247,6 +259,12 @@ class WorkerJob {
   final List<RoutePoint> routePoints;
   final List<JobImage> images;
   final bool canApply;
+
+  /// Who a complaint about this job could name now (backend
+  /// `complaint_respondent_ids`): the household, once this worker was hired
+  /// and the job has started; empty otherwise, and then "File a Complaint"
+  /// is hidden.
+  final List<int> complaintRespondentIds;
 
   /// The backend's reason this worker can't apply right now (on a full-time
   /// job until that household marks it done, or already hired on these
@@ -290,6 +308,9 @@ class WorkerJob {
       jobStartDate: _text(json['job_start_date'] ?? ''),
       jobEndDate: _text(json['job_end_date'] ?? ''),
       estimatedWorkingDays: _optionalInteger(json['estimated_working_days']),
+      startTime: _text(json['start_time'] ?? ''),
+      endTime: _text(json['end_time'] ?? ''),
+      requirements: _text(json['requirements'] ?? ''),
       description: _text(json['description']),
       locationLabel: _text(json['location_label']),
       serviceRate: _number(json['service_rate']) ?? 0,
@@ -316,6 +337,10 @@ class WorkerJob {
       canApply: json['can_apply'] == true,
       applyBlockedReason: _text(json['apply_blocked_reason'] ?? ''),
       applyBlockedTitle: _text(json['apply_blocked_title'] ?? ''),
+      complaintRespondentIds: [
+        for (final id in _list(json['complaint_respondent_ids']))
+          ?int.tryParse('$id'),
+      ],
       canAcceptHireRequest: json['can_accept_hire_request'] == true,
       canRequestCompletion: json['can_request_completion'] == true,
       canReview: json['can_review'] == true,
@@ -617,6 +642,9 @@ class WorkerApplication {
     required this.jobStartDate,
     required this.jobEndDate,
     this.jobEstimatedWorkingDays,
+    this.jobStartTime = '',
+    this.jobEndTime = '',
+    this.jobRequirements = '',
     required this.jobDescription,
     required this.householdUsername,
     required this.householdName,
@@ -632,6 +660,12 @@ class WorkerApplication {
     required this.canReview,
     this.canWithdraw = false,
     this.canBackOut = false,
+    this.canConfirmCompletion = false,
+    this.canCounterOffer = false,
+    this.counterOffer,
+    this.workerConfirmedAt = '',
+    this.completionNote = '',
+    this.completionProofs = const [],
     required this.status,
     required this.statusStage,
     required this.statusLabel,
@@ -652,6 +686,9 @@ class WorkerApplication {
   final String jobStartDate;
   final String jobEndDate;
   final int? jobEstimatedWorkingDays;
+  final String jobStartTime;
+  final String jobEndTime;
+  final String jobRequirements;
   final String jobDescription;
   final String householdUsername;
   final String householdName;
@@ -676,6 +713,21 @@ class WorkerApplication {
 
   /// The worker can give this hire up, with a reason, until the first day.
   final bool canBackOut;
+
+  /// The hired worker can say the work is finished (adding proof again is
+  /// allowed until the household marks the job done).
+  final bool canConfirmCompletion;
+
+  /// The worker can propose a different rate / start date (still pending or
+  /// invited on an open job), and the offer they last made, if any.
+  final bool canCounterOffer;
+  final CounterOffer? counterOffer;
+
+  /// When the worker said the work was finished ('' until then), with their
+  /// note and proof. The household still marks the job done.
+  final String workerConfirmedAt;
+  final String completionNote;
+  final List<CompletionProof> completionProofs;
   final String status;
 
   /// Canonical stage/label from apps/jobs/statuses.py -- combines this
@@ -712,6 +764,9 @@ class WorkerApplication {
       jobEstimatedWorkingDays: _optionalInteger(
         json['job_estimated_working_days'],
       ),
+      jobStartTime: _text(json['job_start_time'] ?? ''),
+      jobEndTime: _text(json['job_end_time'] ?? ''),
+      jobRequirements: _text(json['job_requirements'] ?? ''),
       jobDescription: _text(json['job_description']),
       householdUsername: _text(json['household_username']),
       householdName: _text(json['household_name']),
@@ -730,6 +785,12 @@ class WorkerApplication {
       canReview: json['can_review'] == true,
       canWithdraw: json['can_withdraw'] == true,
       canBackOut: json['can_back_out'] == true,
+      canConfirmCompletion: json['can_confirm_completion'] == true,
+      canCounterOffer: json['can_counter_offer'] == true,
+      counterOffer: CounterOffer.fromJson(json['counter_offer']),
+      workerConfirmedAt: _text(json['worker_confirmed_at']),
+      completionNote: _text(json['completion_note']),
+      completionProofs: CompletionProof.listFrom(json['completion_proofs']),
       status: _text(json['status']),
       statusStage: _text(json['status_stage']),
       statusLabel: _text(json['status_label']),

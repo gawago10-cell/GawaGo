@@ -3,6 +3,7 @@ from rest_framework import serializers
 
 from apps.accounts.banned import latest_id_number
 from apps.common.sanitize import sanitize_text
+from apps.complaints.eligibility import worker_was_hired
 from apps.complaints.models import Complaint, ComplaintEvidence, ComplaintWarning
 from apps.common.barangays import barangay_from_location_label
 from apps.jobs.privacy import masked_location_label
@@ -13,7 +14,7 @@ class ComplaintEvidenceSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = ComplaintEvidence
-        fields = ["id", "image_url", "uploaded_at", "order"]
+        fields = ["id", "image_url", "kind", "uploaded_at", "order"]
 
     def get_image_url(self, obj):
         # Points at the permission-checked view, not the file itself: clients
@@ -291,9 +292,10 @@ class FileableJobSerializer(serializers.Serializer):
     def get_people(self, obj):
         if obj.household_id != self._user().id:
             return [_person(obj.household)]
+        # Only workers who were hired: a complaint can't name a plain applicant.
         seen, people = set(), []
         for application in obj.applications.all():
-            if application.worker_id in seen:
+            if application.worker_id in seen or not worker_was_hired(obj, application.worker_id):
                 continue
             seen.add(application.worker_id)
             people.append(_person(application.worker))

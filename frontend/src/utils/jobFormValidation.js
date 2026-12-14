@@ -32,6 +32,13 @@ export function householdJobFormErrors(form, { pinConfirmed = false, today = "" 
   if (form.jobEndDate && form.jobStartDate && form.jobEndDate < form.jobStartDate) {
     errors.jobEndDate = "The end date can't be before the start date.";
   }
+  // Hours: both times or neither, and the end after the start (panel
+  // feedback, 2026-12-07).
+  if (Boolean(form.startTime) !== Boolean(form.endTime)) {
+    errors.endTime = "Set both the start time and the end time, or leave both empty.";
+  } else if (form.startTime && form.endTime && form.endTime <= form.startTime) {
+    errors.endTime = "The end time must be after the start time.";
+  }
 
   if (!pinConfirmed) {
     errors.pin = "Pin the job site: use your current location, drag the pin on the map, or pin it manually.";

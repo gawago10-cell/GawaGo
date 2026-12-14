@@ -74,6 +74,47 @@ def _build_application_trend():
     ]
 
 
+def _build_monthly_hiring():
+    """Per month, for the last six: jobs posted, workers hired, jobs completed
+    and jobs cancelled (panel feedback, 2026-12-07). "Posted vs employed" is
+    posted against hired, month by month.
+
+    Hires and cancellations are counted from the status history, in the month
+    they happened; a job counts as completed in the month it was marked done.
+    """
+    from apps.jobs.models import JobStatusEvent
+
+    def by_month(queryset, field):
+        return {
+            (row["month"].year, row["month"].month): row["total"]
+            for row in queryset.annotate(month=TruncMonth(field)).values("month").annotate(total=Count("id"))
+            if row["month"]
+        }
+
+    posted = by_month(JobPosting.objects.all(), "created_at")
+    completed = by_month(JobPosting.objects.filter(status=JobPosting.STATUS_COMPLETED), "completed_at")
+    hired = by_month(
+        JobStatusEvent.objects.filter(
+            entity=JobStatusEvent.ENTITY_APPLICATION, to_status=JobApplication.STATUS_HIRED
+        ),
+        "created_at",
+    )
+    cancelled = by_month(
+        JobStatusEvent.objects.filter(entity=JobStatusEvent.ENTITY_JOB, to_status=JobPosting.STATUS_CANCELLED),
+        "created_at",
+    )
+    return [
+        {
+            "month": calendar.month_abbr[month],
+            "posted": posted.get((year, month), 0),
+            "hired": hired.get((year, month), 0),
+            "completed": completed.get((year, month), 0),
+            "cancelled": cancelled.get((year, month), 0),
+        }
+        for year, month in _last_six_months()
+    ]
+
+
 def _percent(part, whole):
     return round((part / whole) * 100, 1) if whole else 0.0
 
@@ -105,6 +146,7 @@ def _build_enhanced_analytics(jobs, total_workers):
             "hirePercentage": _percent(len(hires_per_worker), total_workers),
         },
         "applicationTrends": _build_application_trend(),
+        "monthlyHiring": _build_monthly_hiring(),
     }
 
 
@@ -418,6 +460,14 @@ def build_dashboard_metrics(include_complaints=False):
                 ),
                 "averageWorkerRating": f"{float(rating_avg):.2f}" if rating_avg is not None else "No ratings yet",
                 "ratedWorkerCount": rated_worker_count,
+                # Complaints nobody has opened yet, for the badge on the
+                # superadmin's Complaints tab (panel feedback, 2026-12-07).
+                # Superadmins only: complaints are confidential.
+                **(
+                    {"newComplaints": Complaint.objects.filter(status=Complaint.STATUS_SUBMITTED).count()}
+                    if include_complaints
+                    else {}
+                ),
             },
             "monthlyJobRequests": _build_monthly_job_requests(),
             "serviceAnalytics": _build_service_analytics(jobs),

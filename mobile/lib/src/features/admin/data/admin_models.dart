@@ -22,7 +22,25 @@ class AdminDashboardMetrics {
     this.monthlyJobPostings = const [],
     this.serviceDistribution = const [],
     this.pricingTrends = const [],
+    this.newComplaints = 0,
+    this.monthlyHiring = const [],
+    this.totalUsers = 0,
+    this.totalWorkers = 0,
+    this.households = 0,
+    this.rejectedVerifications = 0,
+    this.averageWorkerRatingLabel = 'No ratings yet',
+    this.hirePercentage = 0,
   });
+
+  // The website's overview panels (SuperAdminDashboardView.jsx): accounts by
+  // role, rejected ID checks, the rating as the server words it ("4.38" or
+  // "No ratings yet"), and the hired workers' share of all workers.
+  final int totalUsers;
+  final int totalWorkers;
+  final int households;
+  final int rejectedVerifications;
+  final String averageWorkerRatingLabel;
+  final double hirePercentage;
 
   /// Open job postings (the same count as the web dashboard's Open Jobs).
   final int openJobs;
@@ -54,6 +72,13 @@ class AdminDashboardMetrics {
   final List<AdminAnalyticsItem> serviceDistribution;
   final List<AdminAnalyticsItem> pricingTrends;
 
+  /// Complaints nobody has opened yet (superadmins only; 0 otherwise).
+  final int newComplaints;
+
+  /// Jobs posted, workers hired, jobs completed and cancelled for each of the
+  /// last six months.
+  final List<AdminMonthlyHiring> monthlyHiring;
+
   factory AdminDashboardMetrics.fromJson(Map<String, dynamic> json) {
     final analytics = _map(json['analytics']);
     final geographic = _map(analytics['geographicAnalytics']);
@@ -70,6 +95,7 @@ class AdminDashboardMetrics {
       totalAccounts: _integer(json['total_accounts']),
       averageRating: _number(json['avg_rating']),
       pendingVerifications: _integer(summary['pendingVerifications']),
+      newComplaints: _integer(summary['newComplaints']),
       ongoingMatches: _integer(summary['ongoingMatches']),
       barangayDemand: _items(geographic['barangayDemand']),
       workerAvailability: _items(geographic['workerAvailability']),
@@ -86,12 +112,52 @@ class AdminDashboardMetrics {
       hiredWorkers: _integer(hiring['hiredWorkers']),
       applicationTrend: _items(enhanced['applicationTrends']),
       monthlyJobPostings: _items(analytics['monthlyJobRequests']),
-      serviceDistribution: _items(
-        analytics['serviceAnalytics'],
-      ).where((item) => item.value > 0).toList(),
+      // Every service, in the server's order, as the website's chart shows
+      // them (a service with no jobs yet reads 0); empty only when no job has
+      // been posted at all. The app used to drop the zeros and show 8 rows,
+      // which hid Carpentry, Painting and Aircon Repair (2026-12-13 sweep).
+      serviceDistribution: _withAnyJobs(_items(analytics['serviceAnalytics'])),
       pricingTrends: _items(rates['pricingTrends']),
+      monthlyHiring: _list(
+        enhanced['monthlyHiring'],
+      ).map((row) => AdminMonthlyHiring.fromJson(_map(row))).toList(),
+      totalUsers: _integer(summary['totalUsers']),
+      totalWorkers: _integer(summary['totalWorkers']),
+      households: _integer(summary['households']),
+      rejectedVerifications: _integer(summary['rejectedVerifications']),
+      averageWorkerRatingLabel: _text(
+        summary['averageWorkerRating'],
+        'No ratings yet',
+      ),
+      hirePercentage: _number(hiring['hirePercentage']) ?? 0,
     );
   }
+}
+
+/// One month of "jobs posted vs. workers hired".
+class AdminMonthlyHiring {
+  const AdminMonthlyHiring({
+    required this.month,
+    required this.posted,
+    required this.hired,
+    required this.completed,
+    required this.cancelled,
+  });
+
+  final String month;
+  final int posted;
+  final int hired;
+  final int completed;
+  final int cancelled;
+
+  factory AdminMonthlyHiring.fromJson(Map<String, dynamic> json) =>
+      AdminMonthlyHiring(
+        month: (json['month'] ?? '').toString(),
+        posted: _integer(json['posted']),
+        hired: _integer(json['hired']),
+        completed: _integer(json['completed']),
+        cancelled: _integer(json['cancelled']),
+      );
 }
 
 class AdminAnalyticsItem {
@@ -270,7 +336,16 @@ class AdminCertificate {
     required this.status,
     required this.notes,
     required this.submittedAt,
+    this.verifiedAt = '',
+    this.workerMemberSince = '',
   });
+
+  /// When the worker joined: the website's "Member since Dec 2026".
+  final String workerMemberSince;
+
+  /// When it was approved or rejected ('' while pending): the website's
+  /// "Approved Today" counts approvals made today.
+  final String verifiedAt;
 
   final int id;
   final String workerUsername;
@@ -313,6 +388,8 @@ class AdminCertificate {
       status: _text(json['verification_status'], 'pending'),
       notes: _text(json['verification_notes']),
       submittedAt: _text(json['created_at']),
+      verifiedAt: _text(json['verified_at']),
+      workerMemberSince: _text(json['worker_member_since']),
     );
   }
 }
@@ -321,6 +398,9 @@ Map<String, dynamic> _map(dynamic value) =>
     value is Map<String, dynamic> ? value : <String, dynamic>{};
 
 List<dynamic> _list(dynamic value) => value is List ? value : const [];
+
+List<AdminAnalyticsItem> _withAnyJobs(List<AdminAnalyticsItem> items) =>
+    items.any((item) => item.value > 0) ? items : const [];
 
 List<AdminAnalyticsItem> _items(dynamic value) => _list(
   value,

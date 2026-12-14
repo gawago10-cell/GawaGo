@@ -1,9 +1,13 @@
+import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
+
+import '../../core/errors/api_error.dart';
 
 import '../../core/theme/gawago_colors.dart';
 import '../../features/complaints/data/complaint_models.dart';
 import '../../features/complaints/data/complaint_repository.dart';
 import '../utils/display_formatters.dart';
+import 'auth_video_player.dart';
 import 'authenticated_image.dart';
 import 'authenticated_shell.dart';
 import 'complaint_job_picker_dialog.dart';
@@ -109,6 +113,60 @@ class _MyComplaintsViewState extends State<MyComplaintsView> {
       _filter = 'all';
     });
     await _reload();
+  }
+
+  bool _canAddProof(ComplaintReport complaint) =>
+      complaint.status == 'submitted' || complaint.status == 'under_review';
+
+  /// Photos or one video added to a complaint still being reviewed.
+  Future<void> _addProof(ComplaintReport complaint) async {
+    const group = XTypeGroup(
+      label: 'Photos or video',
+      extensions: [
+        'jpg',
+        'jpeg',
+        'png',
+        'webp',
+        'heic',
+        'heif',
+        'mp4',
+        'mov',
+        'm4v',
+        'webm',
+      ],
+    );
+    final files = await openFiles(acceptedTypeGroups: [group]);
+    if (files.isEmpty || !mounted) return;
+    bool isVideo(XFile file) {
+      final name = file.name.toLowerCase();
+      return name.endsWith('.mp4') ||
+          name.endsWith('.mov') ||
+          name.endsWith('.m4v') ||
+          name.endsWith('.webm');
+    }
+
+    final videos = files.where(isVideo).toList();
+    final photos = files.where((file) => !isVideo(file)).toList();
+    final messenger = ScaffoldMessenger.of(context);
+    if (videos.length > 1) {
+      messenger.showSnackBar(
+        const SnackBar(content: Text('Add one video at most.')),
+      );
+      return;
+    }
+    try {
+      await widget.repository.addEvidence(
+        complaint.id,
+        photoPaths: [for (final photo in photos) photo.path],
+        videoPath: videos.isEmpty ? null : videos.first.path,
+      );
+      messenger.showSnackBar(
+        const SnackBar(content: Text('Proof added to your complaint.')),
+      );
+      await _reload();
+    } catch (error) {
+      messenger.showSnackBar(SnackBar(content: Text(friendlyApiError(error))));
+    }
   }
 
   Future<void> _reload() async {
@@ -235,7 +293,13 @@ class _MyComplaintsViewState extends State<MyComplaintsView> {
       else
         for (var i = 0; i < visible.length; i++) ...[
           if (i > 0) const SizedBox(height: 16),
-          _ComplaintCard(complaint: visible[i], onOpenJob: widget.onOpenJob),
+          _ComplaintCard(
+            complaint: visible[i],
+            onOpenJob: widget.onOpenJob,
+            onAddProof: _canAddProof(visible[i])
+                ? () => _addProof(visible[i])
+                : null,
+          ),
         ],
     ];
   }
@@ -264,27 +328,27 @@ class _FileComplaintButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // The website's full-width btn-success at phone width: text only,
+    // 38 px tall, then the heading's 16 px bottom padding.
     return Padding(
-      padding: const EdgeInsets.only(bottom: 4),
+      padding: const EdgeInsets.only(bottom: 16),
       child: SizedBox(
         width: double.infinity,
-        child: FilledButton.icon(
+        height: 38,
+        child: FilledButton(
           onPressed: onPressed,
-          icon: const FeatherIcon(
-            FeatherIcons.flag,
-            size: 16,
-            color: GawaGoColors.onPrimary,
-          ),
-          label: const Text('File a Complaint'),
           style: FilledButton.styleFrom(
             backgroundColor: GawaGoColors.primary,
             foregroundColor: GawaGoColors.onPrimary,
-            padding: const EdgeInsets.symmetric(vertical: 13),
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            minimumSize: const Size(0, 38),
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(10),
             ),
-            textStyle: _text(14.4, weight: FontWeight.w700),
+            textStyle: _text(16, weight: FontWeight.w700),
           ),
+          child: const Text('File a Complaint'),
         ),
       ),
     );
@@ -319,9 +383,12 @@ class _Header extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // At phone width the website wraps its heading row: the flag on a line
+    // of its own, the title and text under it, then File a Complaint.
     return Padding(
-      padding: const EdgeInsets.only(bottom: 16),
-      child: Row(
+      padding: const EdgeInsets.only(bottom: 13.6),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Container(
             width: 44,
@@ -337,26 +404,19 @@ class _Header extends StatelessWidget {
               color: GawaGoColors.leafDeep,
             ),
           ),
-          const SizedBox(width: 13.6),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'My Complaints',
-                  style: gawagoHeading(
-                    fontSize: 24.8,
-                    height: 1.2,
-                  ).copyWith(letterSpacing: -0.248),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  'Complaints you have filed. Our admin team reviews each one '
-                  'confidentially and updates its status here.',
-                  style: _text(14, color: GawaGoColors.inkMuted),
-                ),
-              ],
-            ),
+          const SizedBox(height: 13.6),
+          Text(
+            'My Complaints',
+            style: gawagoHeading(
+              fontSize: 24.8,
+              height: 1.2,
+            ).copyWith(letterSpacing: -0.248),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            'Complaints you have filed. Our admin team reviews each one '
+            'confidentially and updates its status here.',
+            style: _text(14, color: GawaGoColors.inkMuted),
           ),
         ],
       ),
@@ -411,10 +471,17 @@ class _FilterPill extends StatelessWidget {
 }
 
 class _ComplaintCard extends StatelessWidget {
-  const _ComplaintCard({required this.complaint, this.onOpenJob});
+  const _ComplaintCard({
+    required this.complaint,
+    this.onOpenJob,
+    this.onAddProof,
+  });
 
   final ComplaintReport complaint;
   final ValueChanged<int>? onOpenJob;
+
+  /// Adds photos or a video; null once the complaint is decided.
+  final VoidCallback? onAddProof;
 
   /// "2026-11-12T09:15:00+08:00" is already in Philippine time, so the date
   /// part is the local day.
@@ -555,7 +622,8 @@ class _ComplaintCard extends StatelessWidget {
             const SizedBox(height: 9.6),
             Text(complaint.description, style: _text(14.08)),
           ],
-          if (complaint.evidenceUrls.isNotEmpty) ...[
+          if (complaint.evidenceUrls.isNotEmpty ||
+              complaint.evidenceVideoUrls.isNotEmpty) ...[
             const SizedBox(height: 13.6),
             Wrap(
               spacing: 8,
@@ -572,7 +640,7 @@ class _ComplaintCard extends StatelessWidget {
                     ),
                     const SizedBox(width: 5.6),
                     Text(
-                      'Evidence (${complaint.evidenceUrls.length})',
+                      'Evidence (${complaint.evidenceUrls.length + complaint.evidenceVideoUrls.length})',
                       style: _text(
                         12.16,
                         weight: FontWeight.w700,
@@ -596,7 +664,43 @@ class _ComplaintCard extends StatelessWidget {
                       unavailableLabel: 'Photo no longer available',
                     ),
                   ),
+                // The website's <video controls>: 320 px wide at most, on a
+                // line of its own, playing with the viewer's sign-in.
+                for (final url in complaint.evidenceVideoUrls)
+                  AuthVideoPlayer(url: url),
               ],
+            ),
+          ],
+          if (onAddProof != null) ...[
+            // The website's small grey outline button (btn-sm), right under
+            // the evidence.
+            SizedBox(
+              height:
+                  complaint.evidenceUrls.isEmpty &&
+                      complaint.evidenceVideoUrls.isEmpty
+                  ? 9.6
+                  : 0,
+            ),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: OutlinedButton(
+                onPressed: onAddProof,
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: GawaGoColors.ink,
+                  side: const BorderSide(color: GawaGoColors.lineStrong),
+                  minimumSize: const Size(0, 31),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 4,
+                  ),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  textStyle: _text(14, weight: FontWeight.w700),
+                ),
+                child: const Text('Add photo or video'),
+              ),
             ),
           ],
           if (complaint.resolution.isNotEmpty) ...[

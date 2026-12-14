@@ -323,6 +323,8 @@ export default function SuperAdminDashboardView({
     {
       id: "complaints",
       label: "Complaints",
+      // Complaints nobody has opened yet (panel feedback, 2026-12-07).
+      count: Number(analyticsSummary.newComplaints) || 0,
     },
     {
       id: "adminmgmt",
@@ -513,6 +515,39 @@ export default function SuperAdminDashboardView({
                               </ResponsiveContainer>
                             ) : (
                               <p className="text-muted">No application data available</p>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Jobs posted against workers hired, month by month (panel
+                        feedback, 2026-12-07) */}
+                    <div className="row g-3 mt-3">
+                      <div className="col-12">
+                        <div className="card border-0 shadow-sm">
+                          <div className="card-header bg-light fw-bold">Jobs Posted vs. Workers Hired (Monthly)</div>
+                          <div className="card-body">
+                            <p className="analytics-chart-note">
+                              For each of the last six months: jobs posted, workers hired, jobs completed and jobs
+                              cancelled. Hires and cancellations count in the month they happened.
+                            </p>
+                            {(dashboardMetrics.analytics?.enhancedAnalytics?.monthlyHiring || []).length > 0 ? (
+                              <ResponsiveContainer width="100%" height={300}>
+                                <BarChart data={dashboardMetrics.analytics.enhancedAnalytics.monthlyHiring}>
+                                  <CartesianGrid strokeDasharray="3 3" />
+                                  <XAxis dataKey="month" />
+                                  <YAxis allowDecimals={false} />
+                                  <Tooltip />
+                                  <Legend />
+                                  <Bar dataKey="posted" name="Jobs posted" fill="#9ebf5e" />
+                                  <Bar dataKey="hired" name="Workers hired" fill="#5c7a34" />
+                                  <Bar dataKey="completed" name="Jobs completed" fill="#2f6f8f" />
+                                  <Bar dataKey="cancelled" name="Jobs cancelled" fill="#b5573e" />
+                                </BarChart>
+                              </ResponsiveContainer>
+                            ) : (
+                              <p className="text-muted">No hiring data available</p>
                             )}
                           </div>
                         </div>

@@ -504,6 +504,26 @@ class GawaGoApi {
     return _asMap(data);
   }
 
+  /// Like [multipartPost], but each file is `(field, path)`, so one request
+  /// can carry several fields (completion proof: photos and a video).
+  static Future<Map<String, dynamic>> multipartPostParts(
+    String path, {
+    required Map<String, String> fields,
+    required List<(String, String)> files,
+  }) async {
+    final data = await _send(() async {
+      final request = http.MultipartRequest('POST', _uri(path));
+      request.headers.addAll(_headers(true)..remove('Content-Type'));
+      request.fields.addAll(fields);
+      for (final (field, filePath) in files) {
+        request.files.add(await _multipartFile(field, filePath));
+      }
+      final streamed = await _client.send(request);
+      return http.Response.fromStream(streamed);
+    }, timeout: ApiConfig.uploadTimeout);
+    return _asMap(data);
+  }
+
   static Future<Map<String, dynamic>> multipartPostMany(
     String path, {
     required Map<String, String> fields,
@@ -577,6 +597,7 @@ class GawaGoApi {
     if (startsWith([0x89, 0x50, 0x4E, 0x47])) return '.png';
     if (startsWith([0xFF, 0xD8, 0xFF])) return '.jpg';
     if (startsWith([0x25, 0x50, 0x44, 0x46])) return '.pdf';
+    if (startsWith([0x66, 0x74, 0x79, 0x70], 4)) return '.mp4';
     if (startsWith([0x52, 0x49, 0x46, 0x46]) &&
         startsWith([0x57, 0x45, 0x42, 0x50], 8)) {
       return '.webp';

@@ -1,6 +1,7 @@
 import React from "react";
 
 import { fetchPublicSummary } from "../services/backendDataService";
+import LandingSections from "./LandingSections";
 
 export default function HomeView({
   dashboardMetrics,
@@ -31,6 +32,14 @@ export default function HomeView({
   }, []);
   const homeMetrics = { ...dashboardMetrics, ...(publicSummary || {}) };
   const [authMode, setAuthMode] = React.useState("login");
+  const [infoTab, setInfoTab] = React.useState("how");
+  // The header's links open the matching tab below the hero and scroll to it.
+  const openInfoTab = (id) => {
+    setInfoTab(id);
+    window.requestAnimationFrame(() => {
+      document.getElementById("landing-info")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+  };
   // Set when opening the panel added a history entry, so Back (ours or the
   // phone's) can return to the landing page instead of leaving the site.
   const pushedAuthEntryRef = React.useRef(false);
@@ -169,6 +178,13 @@ export default function HomeView({
     <React.Fragment>
       <header className="home-landing-header">
         <span className="home-landing-brand">Gawa<span>Go</span></span>
+        <nav className="home-landing-nav" aria-label="About GawaGo">
+          <button type="button" onClick={() => openInfoTab("how")}>How it works</button>
+          <button type="button" onClick={() => openInfoTab("households")}>Households</button>
+          <button type="button" onClick={() => openInfoTab("workers")}>Workers</button>
+          <button type="button" onClick={() => openInfoTab("services")}>Services</button>
+          <button type="button" onClick={() => openInfoTab("trust")}>Trust &amp; safety</button>
+        </nav>
         <div className="home-landing-actions">
           <button
             className="btn btn-outline-light home-landing-signin"
@@ -355,6 +371,15 @@ export default function HomeView({
           </div>
         </div>
       </section>
+      {!showLogin && (
+        <LandingSections
+          metrics={homeMetrics}
+          activeTab={infoTab}
+          onTabChange={setInfoTab}
+          onOpenHouseholdRegister={onOpenHouseholdRegister}
+          onOpenWorkerRegister={onOpenWorkerRegister}
+        />
+      )}
     </React.Fragment>
   );
 }

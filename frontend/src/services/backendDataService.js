@@ -615,7 +615,7 @@ export async function fetchMyComplaints(statusFilter) {
   return records.map(normalizeBackendComplaint).filter(Boolean);
 }
 
-export async function createComplaint({ jobId, respondentId, complaintType, otherType = "", description, evidence = [] }) {
+export async function createComplaint({ jobId, respondentId, complaintType, otherType = "", description, evidence = [], video = null }) {
   const fields = {
     job: jobId,
     respondent: respondentId,
@@ -627,12 +627,13 @@ export async function createComplaint({ jobId, respondentId, complaintType, othe
   // Photos force multipart; without them keep the plain JSON body so the
   // existing (JSON-only) callers and tests are unaffected.
   let body = fields;
-  if (evidence.length > 0) {
+  if (evidence.length > 0 || video) {
     body = new FormData();
     Object.entries(fields).forEach(([key, value]) => {
       if (value !== undefined && value !== null) body.append(key, value);
     });
     evidence.forEach((file) => body.append("evidence", file));
+    if (video) body.append("video", video);
   }
   const response = await apiRequest("complaints/create/", {
     method: "POST",
@@ -642,6 +643,24 @@ export async function createComplaint({ jobId, respondentId, complaintType, othe
   const data = await readResponseData(response);
   if (!response.ok) {
     throw new Error(getApiErrorMessage(data, "Unable to submit this complaint."));
+  }
+  return normalizeBackendComplaint(data);
+}
+
+/** The person who filed a complaint adds photos or a video while it is still
+ * being reviewed. */
+export async function addComplaintEvidence(complaintId, { photos = [], video = null } = {}) {
+  const body = new FormData();
+  photos.forEach((file) => body.append("evidence", file));
+  if (video) body.append("video", video);
+  const response = await apiRequest(`complaints/${complaintId}/add-evidence/`, {
+    method: "POST",
+    auth: true,
+    body,
+  });
+  const data = await readResponseData(response);
+  if (!response.ok) {
+    throw new Error(getApiErrorMessage(data, "Unable to add this proof."));
   }
   return normalizeBackendComplaint(data);
 }
@@ -916,6 +935,63 @@ export async function fetchAdminCertificates(statusFilter = "pending") {
   return records.map(normalizeCertificate).filter(Boolean);
 }
 
+/** Downloads the signed-in person's own job history (worker) or employer
+ * record (household) as "csv" or "pdf". */
+export async function downloadJobHistory(format, { isHousehold = false } = {}) {
+  const response = await apiRequest(`reports/me/history/?export=${format === "pdf" ? "pdf" : "csv"}`, {
+    auth: true,
+    timeoutMs: 60000,
+  });
+  if (!response.ok) {
+    const data = await readResponseData(response);
+    throw new Error(getApiErrorMessage(data, "Unable to download your record."));
+  }
+  const blob = await response.blob();
+  const match = /filename="([^"]+)"/.exec(response.headers.get("Content-Disposition") || "");
+  // The server's own name; a cross-origin response hides Content-Disposition,
+  // so the same name is built here (the app saves it under it too).
+  const filename = match
+    ? match[1]
+    : `gawago-${isHousehold ? "household-record" : "worker-history"}.${format === "pdf" ? "pdf" : "csv"}`;
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+/** The worker proposes a different rate and/or start date on their
+ * application or invitation. */
+export async function proposeCounterOffer(applicationId, { rate = "", startDate = "", message = "" } = {}) {
+  const response = await apiRequest(`jobs/applications/${applicationId}/counter-offer/`, {
+    method: "POST",
+    auth: true,
+    body: { rate: rate === "" ? null : rate, start_date: startDate || null, message },
+  });
+  const data = await readResponseData(response);
+  if (!response.ok) {
+    throw new Error(getApiErrorMessage(data, "Unable to send your offer."));
+  }
+  return data;
+}
+
+/** The household accepts or declines a worker's counter offer. */
+export async function decideCounterOffer(offerId, decision) {
+  const response = await apiRequest(`jobs/counter-offers/${offerId}/decision/`, {
+    method: "POST",
+    auth: true,
+    body: { decision },
+  });
+  const data = await readResponseData(response);
+  if (!response.ok) {
+    throw new Error(getApiErrorMessage(data, "Unable to answer this offer."));
+  }
+  return data;
+}
+
 /** The worker steps away from a job: takes back a pending application, or
  * backs out of a hire before the job starts (a reason is required then). */
 export async function withdrawApplication(applicationId, reason = "") {
@@ -927,6 +1003,28 @@ export async function withdrawApplication(applicationId, reason = "") {
   const data = await readResponseData(response);
   if (!response.ok) {
     throw new Error(getApiErrorMessage(data, "Unable to withdraw from this job."));
+  }
+  return data;
+}
+
+/** The worker says the work is finished, with an optional note, up to five
+ * photos and one short video as proof. The household still marks the job
+ * done. */
+export async function confirmWorkFinished(applicationId, { note = "", photos = [], video = null } = {}) {
+  const body = new FormData();
+  body.append("note", note);
+  photos.forEach((photo) => body.append("photos", photo));
+  if (video) {
+    body.append("video", video);
+  }
+  const response = await apiRequest(`jobs/applications/${applicationId}/confirm-completion/`, {
+    method: "POST",
+    auth: true,
+    body,
+  });
+  const data = await readResponseData(response);
+  if (!response.ok) {
+    throw new Error(getApiErrorMessage(data, "Unable to send your confirmation."));
   }
   return data;
 }

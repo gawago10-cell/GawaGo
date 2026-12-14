@@ -16,6 +16,23 @@ String workingDaysText(String? startDate, String? endDate, int? workingDays) {
   return span != null && days < span ? '$text out of $span' : text;
 }
 
+/// "08:30" -> "8:30 AM"; '' for anything that isn't a time.
+String formatClock(String? value) {
+  final match = RegExp(r'^(\d{1,2}):(\d{2})').firstMatch((value ?? '').trim());
+  if (match == null) return '';
+  final hour = int.parse(match.group(1)!);
+  final twelve = hour % 12 == 0 ? 12 : hour % 12;
+  return '$twelve:${match.group(2)} ${hour < 12 ? 'AM' : 'PM'}';
+}
+
+/// "8:00 AM to 5:00 PM", or '' unless the job has both times -- the web's
+/// describeJobHours.
+String jobHoursText(String? startTime, String? endTime) {
+  final start = formatClock(startTime);
+  final end = formatClock(endTime);
+  return start.isNotEmpty && end.isNotEmpty ? '$start to $end' : '';
+}
+
 /// Calendar days from start to end, both counted; null without both dates.
 int? _calendarSpan(String? startDate, String? endDate) {
   final start = (startDate ?? '').trim();
@@ -109,6 +126,8 @@ class JobScheduleBox extends StatelessWidget {
     required this.startDate,
     required this.endDate,
     this.workingDays,
+    this.startTime,
+    this.endTime,
     this.finished = false,
     this.cancelled = false,
     this.today,
@@ -117,6 +136,10 @@ class JobScheduleBox extends StatelessWidget {
   final String? startDate;
   final String? endDate;
   final int? workingDays;
+
+  /// "HH:MM" hours of the job, shown beside the working days when both exist.
+  final String? startTime;
+  final String? endTime;
   final bool finished;
 
   /// A cancelled job: its dates read "Planned start" / "Planned end".
@@ -140,7 +163,10 @@ class JobScheduleBox extends StatelessWidget {
     final end = schedule.end;
     final startWord = schedule.startWord;
     final endWord = schedule.endWord;
-    final days = schedule.workingDays;
+    final strip = [
+      jobHoursText(startTime, endTime),
+      schedule.daysText,
+    ].where((part) => part.isNotEmpty).join(' · ');
 
     // Sizes and colours of the web's .job-schedule-box (main.css).
     return Container(
@@ -171,7 +197,7 @@ class JobScheduleBox extends StatelessWidget {
                 ],
               ),
             ),
-          if (days != null)
+          if (strip.isNotEmpty)
             Container(
               padding: const EdgeInsets.symmetric(
                 horizontal: 12,
@@ -182,7 +208,7 @@ class JobScheduleBox extends StatelessWidget {
                 border: Border(top: BorderSide(color: GawaGoColors.line)),
               ),
               child: Text(
-                schedule.daysText,
+                strip,
                 style: const TextStyle(
                   fontFamily: GawaGoColors.fontBody,
                   color: GawaGoColors.leafText,
@@ -208,6 +234,8 @@ class JobScheduleLines extends StatelessWidget {
     required this.startDate,
     required this.endDate,
     this.workingDays,
+    this.startTime,
+    this.endTime,
     this.finished = false,
     this.cancelled = false,
     this.scheduleLabel = '',
@@ -217,6 +245,8 @@ class JobScheduleLines extends StatelessWidget {
   final String? startDate;
   final String? endDate;
   final int? workingDays;
+  final String? startTime;
+  final String? endTime;
   final bool finished;
 
   /// A cancelled job: its dates read "Planned start" / "Planned end" (they
@@ -254,6 +284,7 @@ class JobScheduleLines extends StatelessWidget {
     }
     final extra = [
       scheduleLabel,
+      jobHoursText(startTime, endTime),
       schedule.daysText,
     ].where((part) => part.isNotEmpty).join(' · ');
     return Column(

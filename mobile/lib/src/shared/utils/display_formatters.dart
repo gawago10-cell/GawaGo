@@ -195,6 +195,14 @@ String formatJobDate(String? value, {String fallback = 'Not set'}) {
   return '${_month(local.month)} ${local.day}, ${local.year}';
 }
 
+/// "Dec 2026", the website's formatMonthYear (e.g. "Member since Dec 2026").
+String formatMonthYear(String? value, {String fallback = ''}) {
+  final date = DateTime.tryParse((value ?? '').trim());
+  if (date == null) return fallback;
+  final local = date.toLocal();
+  return '${_month(local.month)} ${local.year}';
+}
+
 /// "Nov 16, 2026", or "Nov 16, 2026 to Nov 18, 2026" for a longer job,
 /// like the web's formatJobPeriod. Job Details printed raw ISO dates, and a
 /// one-day job as "Nov 21, 2026 to Nov 21, 2026" (full audit, 2026-11-16).

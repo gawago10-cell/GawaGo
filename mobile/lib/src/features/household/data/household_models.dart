@@ -1,3 +1,5 @@
+import '../../../shared/models/completion_proof.dart';
+import '../../../shared/models/counter_offer.dart';
 import '../../worker/data/worker_models.dart';
 
 class HouseholdProfile {
@@ -108,6 +110,7 @@ class HouseholdJob {
     this.statusLabel = '',
     required this.canReview,
     this.canMarkDone = false,
+    this.complaintRespondentIds = const [],
     this.markDoneNote = '',
     this.estimatedValue,
     this.cancelReason = '',
@@ -120,6 +123,9 @@ class HouseholdJob {
     required this.jobEndDate,
     required this.estimatedWorkingDays,
     required this.geographicBoundary,
+    this.startTime,
+    this.endTime,
+    this.requirements = '',
   });
 
   final int id;
@@ -146,6 +152,11 @@ class HouseholdJob {
 
   /// The household can mark this job done now (backend `can_mark_done`).
   final bool canMarkDone;
+
+  /// The workers a complaint about this job could name now (backend
+  /// `complaint_respondent_ids`): hired on it, once it has started. "File a
+  /// Complaint" shows only when there is one.
+  final List<int> complaintRespondentIds;
 
   /// Why "Mark as done" isn't available yet, e.g. the start date; "" if it is.
   final String markDoneNote;
@@ -174,6 +185,11 @@ class HouseholdJob {
   final int? estimatedWorkingDays;
   final String geographicBoundary;
 
+  /// "HH:MM" hours of the job and what it requires of a worker.
+  final String? startTime;
+  final String? endTime;
+  final String requirements;
+
   factory HouseholdJob.fromJson(Map<String, dynamic> json) {
     return HouseholdJob(
       id: _integer(json['id']),
@@ -197,6 +213,11 @@ class HouseholdJob {
       statusLabel: _text(json['status_label'] ?? ''),
       canReview: json['can_review'] == true,
       canMarkDone: json['can_mark_done'] == true,
+      complaintRespondentIds: [
+        for (final id
+            in (json['complaint_respondent_ids'] as List? ?? const []))
+          ?int.tryParse('$id'),
+      ],
       markDoneNote: _text(json['mark_done_note'] ?? ''),
       estimatedValue: _number(json['estimated_value']),
       cancelReason: _text(json['cancel_reason'] ?? ''),
@@ -218,6 +239,9 @@ class HouseholdJob {
           ? null
           : _integer(json['estimated_working_days']),
       geographicBoundary: _text(json['geographic_boundary'], '1km'),
+      startTime: json['start_time'] as String?,
+      endTime: json['end_time'] as String?,
+      requirements: _text(json['requirements'] ?? ''),
     );
   }
 }
@@ -253,7 +277,28 @@ class HouseholdApplication {
     required this.routePoints,
     this.householdCanReview = false,
     this.invited = false,
+    this.workerConfirmedAt = '',
+    this.completionNote = '',
+    this.completionProofs = const [],
+    this.counterOffer,
+    this.canDecideCounterOffer = false,
+    this.agreedRate,
   });
+
+  /// The worker's counter offer on this application, and whether this
+  /// household can still answer it.
+  final CounterOffer? counterOffer;
+  final bool canDecideCounterOffer;
+
+  /// The rate an accepted counter offer settled on this application only
+  /// (the API's `agreed_rate`); null when the job's own rate stands.
+  final double? agreedRate;
+
+  /// The worker said the work is finished ('' until then), with a note and
+  /// proof; the household still marks the job done.
+  final String workerConfirmedAt;
+  final String completionNote;
+  final List<CompletionProof> completionProofs;
 
   /// The household invited this worker rather than the worker applying
   /// (the API's `invited`). The card said "Applied 1 minute ago" for an
@@ -354,6 +399,12 @@ class HouseholdApplication {
         json['route_points'],
       ).map(RoutePoint.fromJson).whereType<RoutePoint>().toList(),
       householdCanReview: json['household_can_review'] == true,
+      workerConfirmedAt: _text(json['worker_confirmed_at']),
+      completionNote: _text(json['completion_note']),
+      completionProofs: CompletionProof.listFrom(json['completion_proofs']),
+      counterOffer: CounterOffer.fromJson(json['counter_offer']),
+      canDecideCounterOffer: json['can_decide_counter_offer'] == true,
+      agreedRate: _number(json['agreed_rate']),
     );
   }
 }

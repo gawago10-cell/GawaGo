@@ -5,6 +5,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:gawago_mobile/src/core/api/gawago_api.dart';
 import 'package:gawago_mobile/src/core/storage/session_storage.dart';
+import 'package:gawago_mobile/src/core/theme/gawago_colors.dart';
 import 'package:gawago_mobile/src/features/admin/data/admin_models.dart';
 import 'package:gawago_mobile/src/features/admin/data/admin_repository.dart';
 import 'package:gawago_mobile/src/features/admin/presentation/admin_credentials_queue.dart';
@@ -235,9 +236,23 @@ void main() {
       expect(metrics.ratingDistribution.map((item) => item.label), ['5 stars']);
       expect(metrics.monthlyJobPostings.single.label, 'Oct');
       expect(metrics.monthlyJobPostings.single.value, 4);
+      // Every service, zeros included, as the website's chart shows them.
       expect(metrics.serviceDistribution.map((item) => item.label), [
         'Cleaning',
+        'Welding',
       ]);
+      // With no job posted anywhere the list is empty ("No job postings
+      // yet"), not a column of zeros.
+      expect(
+        AdminDashboardMetrics.fromJson({
+          'analytics': {
+            'serviceAnalytics': [
+              {'service': 'Cleaning', 'requests': 0},
+            ],
+          },
+        }).serviceDistribution,
+        isEmpty,
+      );
       expect(metrics.hiringSuccessRate, 42.5);
       expect(metrics.jobMatchRate, 60);
       expect(metrics.hiredWorkers, 4);
@@ -255,6 +270,10 @@ void main() {
       final repository = _FakeAdminRepository([
         _certificate(withFile: withFile, fileType: fileType),
       ]);
+      // The website's four count cards come first, as on a phone, so give
+      // the list room to show the certificate under them.
+      await tester.binding.setSurfaceSize(const Size(800, 2000));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
       await tester.pumpWidget(
         MaterialApp(
           home: Scaffold(body: AdminCredentialsQueue(repository: repository)),
@@ -263,6 +282,143 @@ void main() {
       await tester.pumpAndSettle();
       return repository;
     }
+
+    testWidgets('counts, chips and search follow the website', (tester) async {
+      await tester.binding.setSurfaceSize(const Size(800, 2400));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final repository = _FakeAdminRepository([
+        _certificate(),
+        AdminCertificate.fromJson({
+          'id': 8,
+          'worker_username': 'ana',
+          'worker_name': 'Ana Cruz',
+          'certificate_name': 'Electrical NC II',
+          'certificate_file_url': 'https://api.test/file.png',
+          'certificate_file_type': 'image',
+          'verification_status': 'approved',
+          'verified_at': DateTime.now().toIso8601String(),
+        }),
+      ]);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(body: AdminCredentialsQueue(repository: repository)),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text(
+          'Review and verify TESDA certificates, licences and other '
+          'credentials submitted by workers.',
+        ),
+        findsOneWidget,
+      );
+      for (final label in ['Approved Today', 'Total Submitted']) {
+        expect(find.text(label), findsOneWidget);
+      }
+      // A count card, and the pending certificate's own badge.
+      expect(find.text('Pending Review'), findsNWidgets(2));
+      // "Rejected" is both a count card and a chip.
+      expect(find.text('Rejected'), findsNWidgets(2));
+      // The one "Certificates" tab counts every certificate.
+      expect(find.text('Certificates'), findsOneWidget);
+      // Every chip carries its count, and All is picked to begin with.
+      Finder chip(String status) =>
+          find.byKey(ValueKey('credential-filter-$status'));
+      for (final (status, count) in [
+        ('all', '2'),
+        ('pending', '1'),
+        ('approved', '1'),
+        ('rejected', '0'),
+      ]) {
+        expect(
+          find.descendant(of: chip(status), matching: find.text(count)),
+          findsOneWidget,
+        );
+      }
+      Color? chipColor(String status) => tester
+          .widget<Material>(
+            find.descendant(of: chip(status), matching: find.byType(Material)),
+          )
+          .color;
+      expect(chipColor('all'), GawaGoColors.ink);
+      expect(chipColor('pending'), Colors.transparent);
+      expect(find.text('NC II Housekeeping'), findsOneWidget);
+      expect(find.text('Electrical NC II'), findsOneWidget);
+
+      await tester.enterText(find.byType(TextField), 'electrical');
+      await tester.pumpAndSettle();
+      expect(find.text('NC II Housekeeping'), findsNothing);
+      expect(find.text('Electrical NC II'), findsOneWidget);
+
+      // A chip narrows the list to its status.
+      await tester.enterText(find.byType(TextField), '');
+      await tester.tap(chip('pending'));
+      await tester.pumpAndSettle();
+      expect(find.text('NC II Housekeeping'), findsOneWidget);
+      expect(find.text('Electrical NC II'), findsNothing);
+      expect(chipColor('pending'), GawaGoColors.ink);
+    });
+
+    testWidgets('a card reads like the website\'s', (tester) async {
+      await tester.binding.setSurfaceSize(const Size(800, 2000));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final repository = _FakeAdminRepository([
+        AdminCertificate.fromJson({
+          'id': 9,
+          'worker_username': 'rico',
+          'worker_name': 'Rico Salazar',
+          'worker_location_label': 'San Roque Zone II',
+          'worker_member_since': '2026-12-01T08:00:00+08:00',
+          'certificate_type_label': 'TESDA Certificate',
+          'certificate_name': 'Carpentry NC II',
+          'certificate_file_url': 'http://host/api/file/9/',
+          'certificate_file_type': 'image',
+          'verification_status': 'approved',
+          'created_at': '2026-12-13T09:00:00+08:00',
+          'expiry_date': '2029-12-13',
+        }),
+      ]);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(body: AdminCredentialsQueue(repository: repository)),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('RS'), findsOneWidget);
+      expect(find.text('Rico Salazar'), findsOneWidget);
+      expect(
+        find.text('San Roque Zone II · Member since Dec 2026'),
+        findsOneWidget,
+      );
+      expect(find.text('TESDA Certificate'), findsOneWidget);
+      expect(find.text('Submitted: Dec 13, 2026'), findsOneWidget);
+      expect(find.text('Expires: Dec 13, 2029'), findsOneWidget);
+      expect(
+        find.widgetWithText(OutlinedButton, 'View Document'),
+        findsOneWidget,
+      );
+      expect(
+        find.widgetWithText(OutlinedButton, 'Withdraw approval'),
+        findsOneWidget,
+      );
+      // An approved card offers no second Approve.
+      expect(find.widgetWithText(FilledButton, 'Approve'), findsNothing);
+      // Like the website's, the two buttons share the whole row, the wider
+      // word keeping the wider button.
+      final view = tester.getRect(
+        find.widgetWithText(OutlinedButton, 'View Document'),
+      );
+      final withdraw = tester.getRect(
+        find.widgetWithText(OutlinedButton, 'Withdraw approval'),
+      );
+      expect(withdraw.left - view.right, moreOrLessEquals(9.6));
+      expect(withdraw.width, greaterThan(view.width));
+      // 800 wide, less the list's 12 and the card's 18.6 on each side.
+      expect(view.left, moreOrLessEquals(12 + 18.6));
+      expect(withdraw.right, moreOrLessEquals(800 - 12 - 18.6));
+    });
 
     testWidgets('lists a certificate and approves it', (tester) async {
       final repository = await pump(tester);
@@ -306,12 +462,13 @@ void main() {
       // Blank or spaces only, it says what is missing (as the website's
       // dialog does) and rejects nothing.
       final reject = find.widgetWithText(FilledButton, 'Reject');
-      await tester.enterText(find.byType(TextField), '   ');
+      // The reason box is the dialog's; the page has a search box too.
+      await tester.enterText(find.byType(TextField).last, '   ');
       await tester.tap(reject);
       await tester.pumpAndSettle();
       expect(find.text('Give a reason first.'), findsOneWidget);
       expect(repository.reviews, isEmpty);
-      await tester.enterText(find.byType(TextField), 'Blurry scan');
+      await tester.enterText(find.byType(TextField).last, 'Blurry scan');
       await tester.pump();
       expect(find.text('Give a reason first.'), findsNothing);
     });
@@ -331,7 +488,7 @@ void main() {
 
       await tester.tap(find.widgetWithText(OutlinedButton, 'Reject'));
       await tester.pumpAndSettle();
-      await tester.enterText(find.byType(TextField), 'Blurry scan');
+      await tester.enterText(find.byType(TextField).last, 'Blurry scan');
       await tester.pump();
       await tester.tap(find.widgetWithText(FilledButton, 'Reject'));
       await tester.pumpAndSettle();

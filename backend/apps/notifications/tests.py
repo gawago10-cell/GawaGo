@@ -278,7 +278,7 @@ class AdminAlertTests(TestCase):
             longitude="121.5632841",
             service_rate="500.00",
         )
-        JobApplication.objects.create(job=job, worker=worker)
+        JobApplication.objects.create(job=job, worker=worker, status=JobApplication.STATUS_HIRED)
         client = APIClient()
         client.force_authenticate(user=household)
 

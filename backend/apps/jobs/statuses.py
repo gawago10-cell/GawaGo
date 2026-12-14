@@ -106,6 +106,11 @@ def get_application_stage(application_status, job_status=None, job=None, applica
     if application_status == JobApplication.STATUS_HIRED:
         if job_status == JobPosting.STATUS_COMPLETION_REQUESTED:
             return STAGE_AWAITING_CONFIRMATION
+        # The worker has said the work is finished; the household still has to
+        # mark the job done (panel feedback, 2026-12-07). The job's status
+        # doesn't change, so holds and transitions are untouched.
+        if application is not None and getattr(application, "worker_confirmed_at", None):
+            return STAGE_AWAITING_CONFIRMATION
         # Past the job's last day only the household can finish it
         # (can_mark_done); "In progress" read as if the work were still
         # going on (My Applications audit, 2026-11-12). Callers that pass
@@ -136,6 +141,11 @@ def get_job_stage(job_status, job=None):
                 status__in=[JobApplication.STATUS_HIRED, JobApplication.STATUS_COMPLETED]
             ).exists():
                 return STAGE_OPEN
+            # Every hired worker has confirmed: waiting on the household.
+            if not job.applications.filter(
+                status=JobApplication.STATUS_HIRED, worker_confirmed_at__isnull=True
+            ).exists():
+                return STAGE_AWAITING_CONFIRMATION
             if job_has_lapsed(job):
                 return STAGE_AWAITING_MARK_DONE
             if _job_not_started(job):

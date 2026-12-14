@@ -63,7 +63,7 @@ class ComplaintCreateViewTests(TestCase):
             service_rate="500.00",
             status=JobPosting.STATUS_OPEN,
         )
-        JobApplication.objects.create(job=self.job, worker=self.worker, status=JobApplication.STATUS_PENDING)
+        JobApplication.objects.create(job=self.job, worker=self.worker, status=JobApplication.STATUS_HIRED)
 
     def test_household_can_report_an_applicant_on_an_open_job(self):
         authenticate(self.client, self.household)
@@ -411,7 +411,7 @@ class ComplaintEvidenceAndBlockingTests(TestCase):
             service_rate=Decimal("500.00"),
             worker_slots=1,
         )
-        JobApplication.objects.create(job=self.job, worker=self.worker)
+        JobApplication.objects.create(job=self.job, worker=self.worker, status=JobApplication.STATUS_HIRED)
 
     def _png(self, name="evidence.png"):
         # 1x1 PNG so ImageField validation passes.
@@ -636,7 +636,7 @@ class ComplaintConfidentialityTests(TestCase):
             longitude="121.5632841",
             service_rate="500.00",
         )
-        JobApplication.objects.create(job=self.job, worker=self.worker)
+        JobApplication.objects.create(job=self.job, worker=self.worker, status=JobApplication.STATUS_HIRED)
 
         authenticate(self.client, self.household)
         created = self.client.post(
@@ -801,7 +801,7 @@ class ComplaintWarningAndShortSuspensionTests(TestCase):
             longitude=Decimal("121.56"),
             service_rate=Decimal("500.00"),
         )
-        JobApplication.objects.create(job=self.job, worker=self.worker)
+        JobApplication.objects.create(job=self.job, worker=self.worker, status=JobApplication.STATUS_HIRED)
         self.complaint = Complaint.objects.create(
             complainant=self.household,
             respondent=self.worker,
@@ -901,7 +901,7 @@ class ComplaintWarningAndShortSuspensionTests(TestCase):
         self.assertEqual({row["respondent_warning_count"] for row in rows}, {2})
 
     def test_a_household_lists_its_jobs_with_applicants_to_file_about(self):
-        JobApplication.objects.create(job=self.job, worker=self.other_worker)
+        JobApplication.objects.create(job=self.job, worker=self.other_worker, status=JobApplication.STATUS_HIRED)
         JobPosting.objects.create(
             household=self.household,
             title="No applicants yet",
@@ -936,3 +936,258 @@ class ComplaintWarningAndShortSuspensionTests(TestCase):
         authenticate(self.client, self.other_worker)
         self.assertEqual(self.client.get(reverse("complaint-fileable-jobs")).json()["results"], [])
 
+
+
+class NoComplaintBeforeTheJobTests(TestCase):
+    """Panel feedback, 2026-12-07: a complaint needs a hire, and the job must
+    have started."""
+
+    def setUp(self):
+        self.household = User.objects.create_user(username="gate-household", password="password")
+        UserProfile.objects.create(user=self.household, role=UserProfile.ROLE_HOUSEHOLD)
+        self.worker = User.objects.create_user(username="gate-worker", password="password")
+        UserProfile.objects.create(user=self.worker, role=UserProfile.ROLE_WORKER)
+        self.job = JobPosting.objects.create(
+            household=self.household,
+            title="Gate job",
+            job_type="Cooking",
+            required_skill="Cooking",
+            schedule="One-Time",
+            location_label="Calumpang, Tayabas City",
+            latitude=Decimal("13.98"),
+            longitude=Decimal("121.56"),
+            service_rate=Decimal("500.00"),
+            job_start_date=timezone.localdate() - timedelta(days=1),
+        )
+        self.application = JobApplication.objects.create(
+            job=self.job, worker=self.worker, status=JobApplication.STATUS_PENDING
+        )
+
+    def _file_as_household(self):
+        authenticate(self.client, self.household)
+        return self.client.post(
+            reverse("complaint-create"),
+            {
+                "job": self.job.id,
+                "respondent": self.worker.id,
+                "complaint_type": Complaint.TYPE_NO_SHOW,
+                "description": "Never showed up.",
+            },
+            content_type="application/json",
+        )
+
+    def _file_as_worker(self):
+        authenticate(self.client, self.worker)
+        return self.client.post(
+            reverse("complaint-create"),
+            {"job": self.job.id, "complaint_type": Complaint.TYPE_PAYMENT_ISSUE, "description": "Not paid."},
+            content_type="application/json",
+        )
+
+    def test_a_plain_applicant_cannot_be_reported_or_report(self):
+        for response in (self._file_as_household(), self._file_as_worker()):
+            self.assertEqual(response.status_code, 400)
+            self.assertIn("hired", response.json()["detail"])
+        self.assertEqual(Complaint.objects.count(), 0)
+
+    def test_a_hired_worker_on_a_job_that_has_not_started_cannot_be_reported(self):
+        self.application.status = JobApplication.STATUS_HIRED
+        self.application.save()
+        self.job.job_start_date = timezone.localdate() + timedelta(days=3)
+        self.job.save()
+        for response in (self._file_as_household(), self._file_as_worker()):
+            self.assertEqual(response.status_code, 400)
+            self.assertIn("once the job has started", response.json()["detail"])
+        self.assertEqual(Complaint.objects.count(), 0)
+
+    def test_it_opens_once_the_job_has_started(self):
+        self.application.status = JobApplication.STATUS_HIRED
+        self.application.save()
+        self.assertEqual(self._file_as_household().status_code, 201)
+
+    def test_a_worker_who_was_hired_then_backed_out_can_still_be_named(self):
+        from apps.jobs.models import JobStatusEvent
+
+        self.application.status = JobApplication.STATUS_WITHDRAWN
+        self.application.save()
+        JobStatusEvent.objects.create(
+            job=self.job,
+            application=self.application,
+            entity=JobStatusEvent.ENTITY_APPLICATION,
+            from_status="pending",
+            to_status=JobApplication.STATUS_HIRED,
+        )
+        self.assertEqual(self._file_as_household().status_code, 201)
+
+    def test_the_picker_lists_only_started_jobs_with_a_hired_worker(self):
+        authenticate(self.client, self.household)
+        self.assertEqual(self.client.get(reverse("complaint-fileable-jobs")).json()["results"], [])
+        self.application.status = JobApplication.STATUS_HIRED
+        self.application.save()
+        rows = self.client.get(reverse("complaint-fileable-jobs")).json()["results"]
+        self.assertEqual([row["job"] for row in rows], [self.job.id])
+        authenticate(self.client, self.worker)
+        self.assertEqual([r["job"] for r in self.client.get(reverse("complaint-fileable-jobs")).json()["results"]], [self.job.id])
+        self.job.job_start_date = timezone.localdate() + timedelta(days=2)
+        self.job.save()
+        self.assertEqual(self.client.get(reverse("complaint-fileable-jobs")).json()["results"], [])
+
+    def _respondents(self, user):
+        authenticate(self.client, user)
+        return self.client.get(reverse("job-detail", args=[self.job.id])).json()["complaint_respondent_ids"]
+
+    def test_the_job_says_who_a_complaint_could_name(self):
+        """The job cards show "File a Complaint" from this field, so it follows
+        the rule the create endpoint enforces."""
+        self.assertEqual(self._respondents(self.household), [])
+        self.assertEqual(self._respondents(self.worker), [])
+        self.application.status = JobApplication.STATUS_HIRED
+        self.application.save()
+        self.assertEqual(self._respondents(self.household), [self.worker.id])
+        self.assertEqual(self._respondents(self.worker), [self.household.id])
+        outsider = User.objects.create_user(username="gate-outsider", password="password")
+        UserProfile.objects.create(user=outsider, role=UserProfile.ROLE_WORKER)
+        self.assertEqual(self._respondents(outsider), [])
+        self.job.job_start_date = timezone.localdate() + timedelta(days=2)
+        self.job.save()
+        self.assertEqual(self._respondents(self.household), [])
+        self.assertEqual(self._respondents(self.worker), [])
+
+    def test_a_worker_who_backed_out_after_the_hire_is_still_listed(self):
+        from apps.jobs.models import JobStatusEvent
+
+        self.application.status = JobApplication.STATUS_WITHDRAWN
+        self.application.save()
+        JobStatusEvent.objects.create(
+            job=self.job,
+            application=self.application,
+            entity=JobStatusEvent.ENTITY_APPLICATION,
+            from_status="pending",
+            to_status=JobApplication.STATUS_HIRED,
+        )
+        self.assertEqual(self._respondents(self.household), [self.worker.id])
+        self.assertEqual(self._respondents(self.worker), [self.household.id])
+
+
+class NewComplaintsBadgeTests(TestCase):
+    """The superadmin's Complaints tab counts complaints nobody has opened."""
+
+    def setUp(self):
+        self.admin = User.objects.create_superuser(username="badge-admin", password="testpass")
+        self.household = User.objects.create_user(username="badge-household", password="password")
+        UserProfile.objects.create(user=self.household, role=UserProfile.ROLE_HOUSEHOLD)
+        self.worker = User.objects.create_user(username="badge-worker", password="password")
+        UserProfile.objects.create(user=self.worker, role=UserProfile.ROLE_WORKER)
+
+    def _complaint(self, status):
+        return Complaint.objects.create(
+            complainant=self.household,
+            respondent=self.worker,
+            complaint_type=Complaint.TYPE_NO_SHOW,
+            description="x",
+            status=status,
+        )
+
+    def test_only_submitted_complaints_count(self):
+        self._complaint(Complaint.STATUS_SUBMITTED)
+        self._complaint(Complaint.STATUS_SUBMITTED)
+        self._complaint(Complaint.STATUS_UNDER_REVIEW)
+        authenticate(self.client, self.admin)
+        summary = self.client.get("/api/analytics/dashboard-metrics/").json()["analytics"]["summary"]
+        self.assertEqual(summary["newComplaints"], 2)
+
+    def test_other_staff_never_see_the_count(self):
+        self._complaint(Complaint.STATUS_SUBMITTED)
+        staff = User.objects.create_user(username="badge-staff", password="password", is_staff=True)
+        authenticate(self.client, staff)
+        response = self.client.get("/api/analytics/dashboard-metrics/")
+        if response.status_code == 200:
+            self.assertNotIn("newComplaints", response.json()["analytics"]["summary"])
+
+
+class ComplaintVideoAndMoreEvidenceTests(TestCase):
+    """Panel feedback, 2026-12-07: a short video as evidence, and adding proof
+    after the complaint is filed."""
+
+    MP4 = b"\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00mp42isom" + b"\x00" * 64
+
+    def setUp(self):
+        self.household = User.objects.create_user(username="ev-household", password="password")
+        UserProfile.objects.create(user=self.household, role=UserProfile.ROLE_HOUSEHOLD)
+        self.worker = User.objects.create_user(username="ev-worker", password="password")
+        UserProfile.objects.create(user=self.worker, role=UserProfile.ROLE_WORKER)
+        self.job = JobPosting.objects.create(
+            household=self.household,
+            title="Evidence job",
+            job_type="Cooking",
+            required_skill="Cooking",
+            schedule="One-Time",
+            location_label="Calumpang, Tayabas City",
+            latitude=Decimal("13.98"),
+            longitude=Decimal("121.56"),
+            service_rate=Decimal("500.00"),
+            job_start_date=timezone.localdate() - timedelta(days=1),
+            status=JobPosting.STATUS_ASSIGNED,
+        )
+        JobApplication.objects.create(job=self.job, worker=self.worker, status=JobApplication.STATUS_HIRED)
+
+    @staticmethod
+    def _png(name="a.png"):
+        import io
+
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        from PIL import Image
+
+        buffer = io.BytesIO()
+        Image.new("RGB", (8, 8), "white").save(buffer, format="PNG")
+        return SimpleUploadedFile(name, buffer.getvalue(), content_type="image/png")
+
+    def _video(self):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        return SimpleUploadedFile("clip.mp4", self.MP4, content_type="video/mp4")
+
+    def _file(self, **extra):
+        authenticate(self.client, self.household)
+        data = {
+            "job": self.job.id,
+            "respondent": self.worker.id,
+            "complaint_type": Complaint.TYPE_NO_SHOW,
+            "description": "Left early.",
+        }
+        data.update(extra)
+        return self.client.post(reverse("complaint-create"), data)
+
+    def test_a_complaint_can_carry_a_video(self):
+        response = self._file(evidence=[self._png()], video=self._video())
+        self.assertEqual(response.status_code, 201, response.content)
+        kinds = sorted(item["kind"] for item in response.json()["evidence"])
+        self.assertEqual(kinds, ["photo", "video"])
+
+    def test_a_fake_video_is_refused(self):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        fake = SimpleUploadedFile("clip.mp4", b"plain text, not a video", content_type="video/mp4")
+        response = self._file(video=fake)
+        self.assertEqual(response.status_code, 400)
+        self.assertFalse(Complaint.objects.exists())
+
+    def test_proof_can_be_added_after_filing(self):
+        complaint_id = self._file(evidence=[self._png()]).json()["id"]
+        authenticate(self.client, self.household)
+        response = self.client.post(reverse("complaint-add-evidence", args=[complaint_id]), {"video": self._video()})
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(len(response.json()["evidence"]), 2)
+        again = self.client.post(reverse("complaint-add-evidence", args=[complaint_id]), {"video": self._video()})
+        self.assertEqual(again.status_code, 400)
+        self.assertIn("one video", again.json()["detail"])
+
+    def test_only_the_filer_adds_proof_and_not_after_a_decision(self):
+        complaint_id = self._file().json()["id"]
+        authenticate(self.client, self.worker)
+        refused = self.client.post(reverse("complaint-add-evidence", args=[complaint_id]), {"evidence": self._png()})
+        self.assertEqual(refused.status_code, 404)  # the person named can't tell it exists
+        Complaint.objects.filter(id=complaint_id).update(status=Complaint.STATUS_RESOLVED)
+        authenticate(self.client, self.household)
+        closed = self.client.post(reverse("complaint-add-evidence", args=[complaint_id]), {"evidence": self._png()})
+        self.assertEqual(closed.status_code, 400)

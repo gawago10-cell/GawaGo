@@ -1,6 +1,7 @@
 from django.urls import path
 
 from apps.complaints.views import (
+    ComplaintAddEvidenceView,
     ComplaintCreateView,
     ComplaintDetailView,
     ComplaintEvidenceView,
@@ -22,6 +23,7 @@ urlpatterns = [
         ComplaintEvidenceView.as_view(),
         name="complaint-evidence",
     ),
+    path("<int:pk>/add-evidence/", ComplaintAddEvidenceView.as_view(), name="complaint-add-evidence"),
     path("admin/", ComplaintListAdminView.as_view(), name="complaint-list-admin"),
     path("admin/<int:pk>/", ComplaintUpdateAdminView.as_view(), name="complaint-update-admin"),
     path(

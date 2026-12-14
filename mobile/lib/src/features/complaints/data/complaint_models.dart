@@ -22,6 +22,8 @@ class ComplaintReport {
     this.otherType = '',
     this.updatedAt = '',
     this.evidenceUrls = const [],
+    this.evidenceVideoCount = 0,
+    this.evidenceVideoUrls = const [],
     this.respondentIsBlocked = false,
     this.respondentBlockedUntil,
     this.complainantDetail,
@@ -91,6 +93,11 @@ class ComplaintReport {
   /// Photos the filer attached so admin can see what happened.
   final List<String> evidenceUrls;
 
+  /// Videos attached as evidence, and their addresses: they play in the
+  /// app as on the website (behind the same sign-in).
+  final int evidenceVideoCount;
+  final List<String> evidenceVideoUrls;
+
   /// Whether the reported account is currently suspended.
   final bool respondentIsBlocked;
 
@@ -125,6 +132,15 @@ class ComplaintReport {
       updatedAt: _text(json['updated_at']),
       respondentName: _text(json['respondent_name']),
       evidenceUrls: (json['evidence'] as List<dynamic>? ?? const [])
+          .where((item) => (item as Map<String, dynamic>)['kind'] != 'video')
+          .map((item) => _text((item as Map<String, dynamic>)['image_url']))
+          .where((url) => url.isNotEmpty)
+          .toList(),
+      evidenceVideoCount: (json['evidence'] as List<dynamic>? ?? const [])
+          .where((item) => (item as Map<String, dynamic>)['kind'] == 'video')
+          .length,
+      evidenceVideoUrls: (json['evidence'] as List<dynamic>? ?? const [])
+          .where((item) => (item as Map<String, dynamic>)['kind'] == 'video')
           .map((item) => _text((item as Map<String, dynamic>)['image_url']))
           .where((url) => url.isNotEmpty)
           .toList(),

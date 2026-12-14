@@ -16,6 +16,9 @@ export default function EditJobDialog({ job, onSave, onClose, todayIsoDate }) {
     workersNeeded: String(job.workersNeeded || 1),
     jobStartDate: job.jobStartDate || "",
     jobEndDate: job.jobEndDate || "",
+    startTime: job.startTime || "",
+    endTime: job.endTime || "",
+    requirements: job.requirements || "",
   });
   const [error, setError] = useState("");
   const [fieldErrors, setFieldErrors] = useState({});
@@ -51,6 +54,11 @@ export default function EditJobDialog({ job, onSave, onClose, todayIsoDate }) {
     }
     if (form.jobEndDate && form.jobStartDate && form.jobEndDate < form.jobStartDate) {
       errors.jobEndDate = "The end date can't be before the start date.";
+    }
+    if (Boolean(form.startTime) !== Boolean(form.endTime)) {
+      errors.endTime = "Set both the start time and the end time, or leave both empty.";
+    } else if (form.startTime && form.endTime && form.endTime <= form.startTime) {
+      errors.endTime = "The end time must be after the start time.";
     }
     return errors;
   };
@@ -162,6 +170,41 @@ export default function EditJobDialog({ job, onSave, onClose, todayIsoDate }) {
                 {...invalidProps("jobEndDate")}
               />
               {fieldError("jobEndDate")}
+            </div>
+            <div className="col-6">
+              <label className="form-label fw-semibold" htmlFor="edit-job-start-time">Start time (optional)</label>
+              <input
+                id="edit-job-start-time"
+                type="time"
+                className={`form-control ${fieldErrors.endTime ? "is-invalid" : ""}`}
+                value={form.startTime}
+                onChange={update("startTime")}
+              />
+            </div>
+            <div className="col-6">
+              <label className="form-label fw-semibold" htmlFor="edit-job-end-time">End time (optional)</label>
+              <input
+                id="edit-job-end-time"
+                type="time"
+                className={`form-control ${fieldErrors.endTime ? "is-invalid" : ""}`}
+                value={form.endTime}
+                onChange={update("endTime")}
+                {...invalidProps("endTime")}
+              />
+              {fieldError("endTime")}
+            </div>
+            <div className="col-12">
+              <label className="form-label fw-semibold" htmlFor="edit-job-requirements">
+                Qualifications / requirements (optional)
+              </label>
+              <textarea
+                id="edit-job-requirements"
+                className="form-control"
+                rows="2"
+                maxLength={1000}
+                value={form.requirements}
+                onChange={update("requirements")}
+              />
             </div>
             <div className="col-12">
               <label className="form-label fw-semibold" htmlFor="edit-job-workers">Workers needed</label>

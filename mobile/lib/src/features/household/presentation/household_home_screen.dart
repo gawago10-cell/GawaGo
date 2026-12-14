@@ -22,7 +22,10 @@ import '../../../shared/utils/map_tile_guard.dart';
 import '../../../shared/widgets/async_state.dart';
 import '../../../shared/widgets/authenticated_shell.dart';
 import '../../../shared/widgets/change_password_dialog.dart';
+import '../../../shared/widgets/completion_proofs.dart';
+import '../../../shared/widgets/counter_offer_note.dart';
 import '../../../shared/widgets/get_verified_view.dart';
+import '../../../shared/widgets/job_history_download_bar.dart';
 import '../../../shared/widgets/job_schedule_box.dart';
 import '../../../shared/widgets/list_map_view_toggle.dart';
 import '../../../shared/widgets/location_route_map.dart';
@@ -31,6 +34,7 @@ import '../../../shared/widgets/my_complaints_view.dart';
 import '../../../shared/widgets/notification_pieces.dart';
 import '../../../shared/widgets/persistent_action_bar.dart';
 import '../../../shared/widgets/ai_match_breakdown.dart';
+import '../../../shared/widgets/app_dialog.dart';
 import '../../../shared/widgets/profile_section.dart';
 import '../../../shared/widgets/portfolio_pieces.dart';
 import '../../../shared/widgets/profile_tabs.dart';
@@ -38,6 +42,7 @@ import '../../../shared/widgets/rate_review_dialog.dart';
 import '../../../shared/widgets/report_issue_dialog.dart';
 import '../../../shared/widgets/review_history.dart';
 import '../../../shared/widgets/reason_dialog.dart';
+import '../../../shared/widgets/repost_job_dialog.dart';
 import '../../../shared/widgets/status_card.dart';
 import '../../../shared/widgets/web_form_controls.dart';
 import '../../../shared/widgets/worker_cards.dart';
@@ -471,13 +476,7 @@ class _DashboardState extends State<_Dashboard> {
     // dialog covers the button and would open (and send) a second one.
     if (!_jobsInFlight.add(job.id)) return;
     try {
-      final confirmed = await _confirmDialog(
-        context,
-        title: 'Mark this job as done?',
-        message:
-            "The worker will be notified and you can both leave a review. "
-            "This can't be undone.",
-      );
+      final confirmed = await _confirmMarkDone(context, job);
       if (!confirmed) return;
       try {
         await widget.repository.updateJobStatus(job.id, 'completed');
@@ -497,23 +496,11 @@ class _DashboardState extends State<_Dashboard> {
     try {
       var reason = '';
       if (job.cancelNeedsReason || job.hiredCount > 0) {
-        final answer = await showReasonDialog(
-          context,
-          title: 'Cancel this job?',
-          message:
-              "The hired worker will see your reason. This can't be undone.",
-          label: 'Why are you cancelling?',
-          actionLabel: 'Cancel Job',
-        );
+        final answer = await _askCancelReason(context, job);
         if (answer == null || !mounted) return;
         reason = answer;
       } else {
-        final confirmed = await _confirmDialog(
-          context,
-          title: 'Cancel this job?',
-          message: "This can't be undone.",
-          destructive: true,
-        );
+        final confirmed = await _confirmCancelJob(context, job);
         if (!confirmed) return;
       }
       try {
@@ -734,34 +721,78 @@ class _DashboardState extends State<_Dashboard> {
   }
 }
 
+/// The website's styled confirm (AppDialogs.jsx `confirmDialog`): a named
+/// action button and "Go back", in place of the plain Material
+/// "Cancel / Confirm" box the app used.
 Future<bool> _confirmDialog(
   BuildContext context, {
   required String title,
   required String message,
+  required String confirmLabel,
+  String cancelLabel = 'Go back',
   bool destructive = false,
-}) async {
-  final result = await showDialog<bool>(
-    context: context,
-    builder: (dialogContext) => AlertDialog(
-      title: Text(title),
-      content: Text(message),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.of(dialogContext).pop(false),
-          child: const Text('Cancel'),
-        ),
-        FilledButton(
-          onPressed: () => Navigator.of(dialogContext).pop(true),
-          style: destructive
-              ? FilledButton.styleFrom(backgroundColor: GawaGoColors.danger)
-              : null,
-          child: const Text('Confirm'),
-        ),
-      ],
-    ),
+}) => showAppConfirmDialog(
+  context,
+  title: title,
+  message: message,
+  confirmLabel: confirmLabel,
+  cancelLabel: cancelLabel,
+  danger: destructive,
+);
+
+/// "Mark this job as done?" worded as on the website: it names who is told.
+Future<bool> _confirmMarkDone(BuildContext context, HouseholdJob job) {
+  final hiredNames = [
+    for (final application in _hiredApplications(job))
+      application.workerName.isEmpty
+          ? application.workerUsername
+          : application.workerName,
+  ];
+  final worker = _selectedWorker(job);
+  final who = hiredNames.length > 1
+      ? hiredNames.join(', ')
+      : (worker == null
+            ? 'The worker'
+            : (worker.workerName.isEmpty
+                  ? worker.workerUsername
+                  : worker.workerName));
+  return _confirmDialog(
+    context,
+    title: 'Mark this job as done?',
+    message:
+        "$who will be notified and you can both leave a review. "
+        "This can't be undone.",
+    confirmLabel: 'Mark as done',
   );
-  return result ?? false;
 }
+
+/// Cancelling a job nobody is hired on, worded as on the website.
+Future<bool> _confirmCancelJob(BuildContext context, HouseholdJob job) =>
+    _confirmDialog(
+      context,
+      title: 'Cancel ${job.title.isEmpty ? 'this job' : job.title}?',
+      message:
+          'Workers no longer see it, and anyone waiting is told. '
+          "This can't be undone.",
+      confirmLabel: 'Cancel job',
+      cancelLabel: 'Keep job',
+      destructive: true,
+    );
+
+/// Cancelling a job with a hired worker asks why, as on the website.
+Future<String?> _askCancelReason(BuildContext context, HouseholdJob job) =>
+    showReasonDialog(
+      context,
+      title: 'Cancel ${job.title.isEmpty ? 'this job' : job.title}?',
+      message:
+          "The hired worker is told the job is off and why. "
+          "This can't be undone.",
+      label: 'Why are you cancelling?',
+      hintText: "e.g. The worker didn't arrive on the agreed day.",
+      actionLabel: 'Cancel job',
+      cancelLabel: 'Keep job',
+      requiredMessage: 'Please give a reason; the hired worker will see it.',
+    );
 
 class _HouseholdWelcomeBanner extends StatelessWidget {
   const _HouseholdWelcomeBanner({required this.profile});
@@ -1514,6 +1545,8 @@ class _InProcessJobCard extends StatelessWidget {
                   startDate: job.jobStartDate,
                   endDate: job.jobEndDate,
                   workingDays: job.estimatedWorkingDays,
+                  startTime: job.startTime,
+                  endTime: job.endTime,
                   finished: expired,
                 ),
               ),
@@ -1606,6 +1639,20 @@ class _InProcessJobCard extends StatelessWidget {
             ),
           if (isAssigned && job.markDoneNote.isNotEmpty)
             _FlowItem.full(_processNote(job.markDoneNote)),
+          if (isAssigned)
+            for (final confirmed in hired.where(
+              (application) => application.workerConfirmedAt.isNotEmpty,
+            ))
+              _FlowItem.full(
+                CompletionProofs(
+                  workerName: confirmed.workerName.isNotEmpty
+                      ? confirmed.workerName
+                      : confirmed.workerUsername,
+                  confirmedAt: confirmed.workerConfirmedAt,
+                  note: confirmed.completionNote,
+                  proofs: confirmed.completionProofs,
+                ),
+              ),
           if (!isAssigned && !expired && pendingCount == 0)
             _FlowItem.full(
               _processNote(
@@ -1616,7 +1663,8 @@ class _InProcessJobCard extends StatelessWidget {
               ),
             ),
           if (job.canCancel) _cancelJobItem(onCancel),
-          if (job.applications.isNotEmpty) _fileComplaintItem(onReport),
+          if (job.complaintRespondentIds.isNotEmpty)
+            _fileComplaintItem(onReport),
         ],
       ),
     );
@@ -2214,6 +2262,8 @@ class _PostJobState extends State<_PostJob> {
   late Future<HouseholdProfile> _profileFuture = widget.repository.getProfile();
   final _title = TextEditingController();
   final _description = TextEditingController();
+  // What a worker needs for the job (panel feedback, 2026-12-07).
+  final _requirements = TextEditingController();
   final _location = TextEditingController();
   final _rate = TextEditingController();
   final _slots = TextEditingController(text: '1');
@@ -2225,6 +2275,8 @@ class _PostJobState extends State<_PostJob> {
   String _rateType = 'Per Day';
   DateTime? _startDate;
   DateTime? _endDate;
+  TimeOfDay? _startTime;
+  TimeOfDay? _endTime;
 
   /// The job site on the map. Opening the page or choosing a barangay puts
   /// it at the barangay's centre as a suggestion only; posting needs a pin
@@ -2316,6 +2368,14 @@ class _PostJobState extends State<_PostJob> {
         _endDate!.isBefore(_startDate!)) {
       errors['endDate'] = "The end date can't be before the start date.";
     }
+    if ((_startTime == null) != (_endTime == null)) {
+      errors['endTime'] =
+          'Set both the start time and the end time, or neither.';
+    } else if (_startTime != null &&
+        _endTime != null &&
+        _minutes(_endTime!) <= _minutes(_startTime!)) {
+      errors['endTime'] = 'The end time must be after the start time.';
+    }
     if (_pin == null || !_pinConfirmed) {
       errors['pin'] =
           'Pin the job site: use your current location, or pin it on the map.';
@@ -2371,6 +2431,7 @@ class _PostJobState extends State<_PostJob> {
     }
     _title.dispose();
     _description.dispose();
+    _requirements.dispose();
     _location.dispose();
     _rate.dispose();
     _slots.dispose();
@@ -2476,6 +2537,9 @@ class _PostJobState extends State<_PostJob> {
       _imageError = '';
       _title.clear();
       _description.clear();
+      _requirements.clear();
+      _startTime = null;
+      _endTime = null;
       _rate.clear();
       _slots.text = '1';
       _customService.clear();
@@ -2591,6 +2655,9 @@ class _PostJobState extends State<_PostJob> {
         'required_skill': serviceType,
         'schedule_type': _scheduleType,
         'description': _description.text.trim(),
+        'requirements': _requirements.text.trim(),
+        if (_startTime != null) 'start_time': _clock(_startTime!),
+        if (_endTime != null) 'end_time': _clock(_endTime!),
         'rate_type': switch (_rateType) {
           'Per Hour' => 'per_hour',
           'Fixed Rate' => 'fixed',
@@ -2643,6 +2710,15 @@ class _PostJobState extends State<_PostJob> {
   void _message(String value) {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(value)));
   }
+
+  static int _minutes(TimeOfDay time) => time.hour * 60 + time.minute;
+
+  static String _clock(TimeOfDay time) =>
+      '${time.hour.toString().padLeft(2, '0')}:'
+      '${time.minute.toString().padLeft(2, '0')}';
+
+  String _timeLabel(TimeOfDay? time) =>
+      time == null ? 'Select time' : formatClock(_clock(time));
 
   String _dateLabel(DateTime? date) => date == null
       ? 'mm/dd/yyyy'
@@ -2973,6 +3049,37 @@ class _PostJobState extends State<_PostJob> {
         },
       ),
     );
+    final startTime = _JobField(
+      label: 'Start Time',
+      optional: true,
+      control: _JobDateBox(
+        value: _timeLabel(_startTime),
+        invalid: errors['endTime'] != null,
+        onTap: () async {
+          final value = await showTimePicker(
+            context: context,
+            initialTime: _startTime ?? const TimeOfDay(hour: 8, minute: 0),
+          );
+          if (value != null) setState(() => _startTime = value);
+        },
+      ),
+    );
+    final endTime = _JobField(
+      label: 'End Time',
+      optional: true,
+      error: errors['endTime'],
+      control: _JobDateBox(
+        value: _timeLabel(_endTime),
+        invalid: errors['endTime'] != null,
+        onTap: () async {
+          final value = await showTimePicker(
+            context: context,
+            initialTime: _endTime ?? const TimeOfDay(hour: 17, minute: 0),
+          );
+          if (value != null) setState(() => _endTime = value);
+        },
+      ),
+    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -3023,6 +3130,22 @@ class _PostJobState extends State<_PostJob> {
           ),
         ),
         const SizedBox(height: 16),
+        _JobField(
+          label: 'Qualifications / Requirements',
+          optional: true,
+          block: true,
+          control: _JobTextBox(
+            controller: _requirements,
+            // The website's placeholder, word for word.
+            hint:
+                'What should the worker have or be able to do? One per line '
+                '(e.g. 2 years of cooking experience, own tools)',
+            lines: 2,
+            // The page's textareas are at least 76 px on the website.
+            minHeight: 76,
+          ),
+        ),
+        const SizedBox(height: 16),
         if (wide)
           _JobFieldRow(fields: [barangay, street])
         else ...[
@@ -3047,6 +3170,8 @@ class _PostJobState extends State<_PostJob> {
         ),
         const SizedBox(height: 16),
         _JobFieldRow(fields: [start, end]),
+        const SizedBox(height: 16),
+        _JobFieldRow(fields: [startTime, endTime]),
         const SizedBox(height: 16),
         Text(
           '${describeJobSpan(_startDate, _endDate)} Matching looks for '
@@ -3957,6 +4082,25 @@ class _MyJobsState extends State<_MyJobs> {
     }
   }
 
+  /// Posts a cancelled job again with its details; the household only picks
+  /// the new dates, in the website's "Post again" dialog (an empty end date
+  /// keeps the job as long as it was). Panel feedback, 2026-12-07.
+  Future<void> _repostJob(HouseholdJob job) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final posted = await showRepostJobDialog(
+      context,
+      jobTitle: job.title,
+      onRepost: ({required startDate, required endDate}) => widget.repository
+          .repostJob(job.id, startDate: startDate, endDate: endDate),
+    );
+    if (!posted || !mounted) return;
+    widget.onChanged();
+    _reload();
+    messenger.showSnackBar(
+      const SnackBar(content: Text('Your job was posted again.')),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return FutureBuilder<(List<HouseholdJob>, List<GawaGoReview>)>(
@@ -4049,6 +4193,8 @@ class _MyJobsState extends State<_MyJobs> {
                   ),
                 ),
               ),
+              const SizedBox(height: 8),
+              padded(const JobHistoryDownloadBar(isHousehold: true)),
               const SizedBox(height: 16),
               padded(
                 IntrinsicHeight(
@@ -4117,6 +4263,7 @@ class _MyJobsState extends State<_MyJobs> {
                       givenReviews: givenReviews,
                       onRate: (application) => _rateWorker(job, application),
                       onReport: () => _fileJobComplaint(context, job),
+                      onRepost: () => _repostJob(job),
                     ),
                   ),
                 ],
@@ -4191,14 +4338,22 @@ class _HistoryStatCard extends StatelessWidget {
                 : Icon(icon, size: 18, color: iconColor),
           ),
           const SizedBox(height: 5.6),
-          Text(
-            value,
-            style: const TextStyle(
-              fontFamily: GawaGoColors.fontHeading,
-              fontSize: 16,
-              height: 1.5,
-              fontWeight: FontWeight.w800,
-              color: GawaGoColors.ink,
+          // One line, as on the website: a long peso amount shrinks to fit
+          // the tile instead of breaking in two.
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text(
+              value,
+              maxLines: 1,
+              softWrap: false,
+              style: const TextStyle(
+                fontFamily: GawaGoColors.fontHeading,
+                fontSize: 16,
+                height: 1.5,
+                fontWeight: FontWeight.w800,
+                color: GawaGoColors.ink,
+              ),
             ),
           ),
           // A small label on the card's 24 px lines, as on the web.
@@ -4443,10 +4598,14 @@ class _HistoryJobCard extends StatelessWidget {
     required this.givenReviews,
     required this.onRate,
     required this.onReport,
+    this.onRepost,
   });
 
   final HouseholdJob job;
   final List<GawaGoReview> givenReviews;
+
+  /// Posts a cancelled job again; only offered on a cancelled card.
+  final VoidCallback? onRepost;
 
   /// Rate one of the job's hired workers.
   final ValueChanged<HouseholdApplication?> onRate;
@@ -4529,12 +4688,18 @@ class _HistoryJobCard extends StatelessWidget {
                 startDate: job.jobStartDate,
                 endDate: job.jobEndDate,
                 workingDays: job.estimatedWorkingDays,
+                startTime: job.startTime,
+                endTime: job.endTime,
                 finished: _normalizedJobStatus(job.status) == 'completed',
                 cancelled: isCancelled,
               ),
             ),
             if (isCancelled)
-              _HistoryCancelledNote(job: job, onReport: onReport)
+              _HistoryCancelledNote(
+                job: job,
+                onReport: onReport,
+                onRepost: onRepost,
+              )
             else
               // One block per hired worker, so each can be rated and their
               // rating read from here.
@@ -4677,10 +4842,15 @@ class _HistoryRateButton extends StatelessWidget {
 
 /// "×" and who, if anyone, was booked when the job was called off.
 class _HistoryCancelledNote extends StatelessWidget {
-  const _HistoryCancelledNote({required this.job, required this.onReport});
+  const _HistoryCancelledNote({
+    required this.job,
+    required this.onReport,
+    this.onRepost,
+  });
 
   final HouseholdJob job;
   final VoidCallback onReport;
+  final VoidCallback? onRepost;
 
   @override
   Widget build(BuildContext context) {
@@ -4755,7 +4925,35 @@ class _HistoryCancelledNote extends StatelessWidget {
                     color: GawaGoColors.inkMuted,
                   ),
                 ),
-                if (job.applications.isNotEmpty) ...[
+                if (onRepost != null) ...[
+                  const SizedBox(height: 8),
+                  // The website's small outlined button (btn-sm, 31 px).
+                  OutlinedButton(
+                    onPressed: onRepost,
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: GawaGoColors.ink,
+                      side: const BorderSide(color: GawaGoColors.lineStrong),
+                      minimumSize: const Size(0, 31),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 4,
+                      ),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      textStyle: const TextStyle(
+                        fontFamily: GawaGoColors.fontBody,
+                        fontSize: 14,
+                        height: 1.5,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: 0,
+                      ),
+                    ),
+                    child: const Text('Post again'),
+                  ),
+                ],
+                if (job.complaintRespondentIds.isNotEmpty) ...[
                   const SizedBox(height: 4),
                   _HistoryComplaintLink(onTap: onReport, flag: false),
                 ],
@@ -5028,13 +5226,43 @@ class _HistoryCardBody extends StatelessWidget {
 
 /// The complaint form for one of the household's jobs, with its applicants
 /// to choose from (Dashboard and My Jobs).
+/// Accepts or declines a worker's counter offer from an applicant card.
+Future<void> _answerCounterOffer(
+  BuildContext context,
+  HouseholdRepository repository,
+  int offerId,
+  String decision,
+  VoidCallback onChanged,
+) async {
+  final messenger = ScaffoldMessenger.of(context);
+  try {
+    await repository.decideCounterOffer(offerId, decision);
+    onChanged();
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(
+          decision == 'accept' ? 'Offer accepted.' : 'Offer declined.',
+        ),
+      ),
+    );
+  } catch (error) {
+    messenger.showSnackBar(SnackBar(content: Text(friendlyApiError(error))));
+  }
+}
+
 Future<void> _fileJobComplaint(BuildContext context, HouseholdJob job) async {
   final submitted = await showReportIssueDialog(
     context: context,
     jobId: job.id,
     jobTitle: job.title,
     isHousehold: true,
+    // Only the workers a complaint may name: hired on this job, which has
+    // started (the backend's complaint_respondent_ids).
     applicants: job.applications
+        .where(
+          (application) =>
+              job.complaintRespondentIds.contains(application.workerId),
+        )
         .map(
           (application) => ReportApplicantOption(
             workerId: application.workerId,
@@ -5131,23 +5359,13 @@ class _JobDetailState extends State<_JobDetail> {
                     ? () async {
                         var reason = '';
                         if (job.cancelNeedsReason) {
-                          final answer = await showReasonDialog(
-                            context,
-                            title: 'Cancel this job?',
-                            message:
-                                'The hired worker will see your reason. '
-                                "This can't be undone.",
-                            label: 'Why are you cancelling?',
-                            actionLabel: 'Cancel Job',
-                          );
+                          final answer = await _askCancelReason(context, job);
                           if (answer == null || !mounted) return;
                           reason = answer;
                         } else {
-                          final confirmed = await _confirmDialog(
+                          final confirmed = await _confirmCancelJob(
                             context,
-                            title: 'Cancel this job?',
-                            message: "This can't be undone.",
-                            destructive: true,
+                            job,
                           );
                           if (!confirmed) return;
                         }
@@ -5170,13 +5388,7 @@ class _JobDetailState extends State<_JobDetail> {
                 // start date reached) through can_mark_done.
                 onMarkDone: job.canMarkDone
                     ? () async {
-                        final confirmed = await _confirmDialog(
-                          context,
-                          title: 'Mark this job as done?',
-                          message:
-                              "The worker will be notified and you can both "
-                              "leave a review. This can't be undone.",
-                        );
+                        final confirmed = await _confirmMarkDone(context, job);
                         if (!confirmed) return;
                         await _run(
                           () => widget.repository.updateJobStatus(
@@ -5278,12 +5490,50 @@ class _EditJobDialogState extends State<_EditJobDialog> {
       : 'Per Day';
   late DateTime? _start = DateTime.tryParse(widget.job.jobStartDate ?? '');
   late DateTime? _end = DateTime.tryParse(widget.job.jobEndDate ?? '');
+  late final _requirements = TextEditingController(
+    text: widget.job.requirements,
+  );
+  late TimeOfDay? _startTime = _parseClock(widget.job.startTime);
+  late TimeOfDay? _endTime = _parseClock(widget.job.endTime);
   String? _error;
+
+  static TimeOfDay? _parseClock(String? value) {
+    final parts = (value ?? '').split(':');
+    if (parts.length < 2) return null;
+    final hour = int.tryParse(parts[0]);
+    final minute = int.tryParse(parts[1]);
+    if (hour == null || minute == null) return null;
+    return TimeOfDay(hour: hour, minute: minute);
+  }
+
+  String _clock(TimeOfDay? time) => time == null
+      ? ''
+      : '${time.hour.toString().padLeft(2, '0')}:'
+            '${time.minute.toString().padLeft(2, '0')}';
+
+  Future<void> _pickTime({required bool start}) async {
+    final picked = await showTimePicker(
+      context: context,
+      initialTime:
+          (start ? _startTime : _endTime) ??
+          TimeOfDay(hour: start ? 8 : 17, minute: 0),
+    );
+    if (picked == null) return;
+    setState(() {
+      _error = null;
+      if (start) {
+        _startTime = picked;
+      } else {
+        _endTime = picked;
+      }
+    });
+  }
 
   @override
   void dispose() {
     _title.dispose();
     _description.dispose();
+    _requirements.dispose();
     _rate.dispose();
     _slots.dispose();
     super.dispose();
@@ -5344,6 +5594,19 @@ class _EditJobDialogState extends State<_EditJobDialog> {
       setState(() => _error = 'A job needs a start date.');
       return;
     }
+    if ((_startTime == null) != (_endTime == null)) {
+      setState(
+        () => _error = 'Set both the start time and the end time, or neither.',
+      );
+      return;
+    }
+    if (_startTime != null &&
+        _endTime != null &&
+        _endTime!.hour * 60 + _endTime!.minute <=
+            _startTime!.hour * 60 + _startTime!.minute) {
+      setState(() => _error = 'The end time must be after the start time.');
+      return;
+    }
     final changes = <String, dynamic>{};
     if (_title.text.trim() != job.title) changes['title'] = _title.text.trim();
     if (_description.text.trim() != job.description) {
@@ -5356,6 +5619,17 @@ class _EditJobDialogState extends State<_EditJobDialog> {
       changes['rate_type'] = _rateTypeValue(_rateType);
     }
     if (slots != job.workerSlots) changes['worker_slots'] = slots;
+    if (_requirements.text.trim() != job.requirements) {
+      changes['requirements'] = _requirements.text.trim();
+    }
+    final previousStart = _clock(_parseClock(job.startTime));
+    final previousEnd = _clock(_parseClock(job.endTime));
+    if (_clock(_startTime) != previousStart) {
+      changes['start_time'] = _startTime == null ? null : _clock(_startTime);
+    }
+    if (_clock(_endTime) != previousEnd) {
+      changes['end_time'] = _endTime == null ? null : _clock(_endTime);
+    }
     if (_iso(_start) != (job.jobStartDate ?? '')) {
       changes['job_start_date'] = _iso(_start);
     }
@@ -5395,6 +5669,13 @@ class _EditJobDialogState extends State<_EditJobDialog> {
               decoration: const InputDecoration(labelText: 'Description'),
             ),
             TextField(
+              controller: _requirements,
+              maxLines: 2,
+              decoration: const InputDecoration(
+                labelText: 'Qualifications / requirements (optional)',
+              ),
+            ),
+            TextField(
               controller: _rate,
               keyboardType: const TextInputType.numberWithOptions(
                 decimal: true,
@@ -5430,6 +5711,22 @@ class _EditJobDialogState extends State<_EditJobDialog> {
               title: const Text('End date (optional)'),
               trailing: Text(_end == null ? 'None' : _iso(_end)),
               onTap: () => _pickDate(start: false),
+            ),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Start time (optional)'),
+              trailing: Text(
+                _startTime == null ? 'None' : formatClock(_clock(_startTime)),
+              ),
+              onTap: () => _pickTime(start: true),
+            ),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('End time (optional)'),
+              trailing: Text(
+                _endTime == null ? 'None' : formatClock(_clock(_endTime)),
+              ),
+              onTap: () => _pickTime(start: false),
             ),
             const SizedBox(height: 8),
             const Text(
@@ -5735,152 +6032,278 @@ Future<void> showApplicantsDialog({
 }) {
   return showDialog<void>(
     context: context,
-    builder: (context) {
-      final applicants = _visibleApplicants(job);
-      final topMatchId = _topApplicantId(applicants);
-      return Dialog(
-        backgroundColor: GawaGoColors.surface,
-        insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        clipBehavior: Clip.antiAlias,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
+    builder: (_) => _ApplicantsDialog(
+      job: job,
+      repository: repository,
+      onOpenApplicant: onOpenApplicant,
+      onChanged: onChanged,
+    ),
+  );
+}
+
+/// The Applicants modal's body. It keeps its own copy of the job so that
+/// answering a counter offer reloads it in place, as the website's modal
+/// does; hiring, declining or opening a profile still closes it.
+class _ApplicantsDialog extends StatefulWidget {
+  const _ApplicantsDialog({
+    required this.job,
+    required this.repository,
+    required this.onOpenApplicant,
+    required this.onChanged,
+  });
+
+  final HouseholdJob job;
+  final HouseholdRepository repository;
+  final ValueChanged<HouseholdApplication> onOpenApplicant;
+  final VoidCallback onChanged;
+
+  @override
+  State<_ApplicantsDialog> createState() => _ApplicantsDialogState();
+}
+
+class _ApplicantsDialogState extends State<_ApplicantsDialog> {
+  late HouseholdJob _job = widget.job;
+
+  Future<void> _reloadAfterOffer() async {
+    // The dashboard behind reloads too, so it matches once this closes.
+    widget.onChanged();
+    try {
+      final fresh = await widget.repository.getJob(_job.id);
+      if (mounted) setState(() => _job = fresh);
+    } catch (_) {
+      // The snackbar already said whether the answer went through; the
+      // modal keeps what it showed.
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final job = _job;
+    final applicants = _visibleApplicants(job);
+    final topMatchId = _topApplicantId(applicants);
+    final waiting = applicants
+        .where((application) => application.status == 'pending')
+        .length;
+    final hired = _hiredApplications(job).length;
+    // The website's line: "N applicants waiting · X of Y hired · review and
+    // respond below", each part only when it says something.
+    final subtitle = [
+      if (waiting > 0) '$waiting applicant${waiting == 1 ? '' : 's'} waiting',
+      if (job.workerSlots > 1) '$hired of ${job.workerSlots} hired',
+      'review and respond below',
+    ].join(' · ');
+    // The website's `gg-modal-*` applicants dialog: 12 px from the screen's
+    // edges, a dark head with a round close button, the applicant strip,
+    // the cards, and a Close footer.
+    return Dialog(
+      backgroundColor: GawaGoColors.surface,
+      insetPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 24),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Container(
+            padding: const EdgeInsets.symmetric(
+              horizontal: 17.6,
+              vertical: 19.2,
+            ),
+            color: GawaGoColors.deepGreen,
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              spacing: 16,
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'APPLICANTS',
+                        style: TextStyle(
+                          color: GawaGoColors.mutedText,
+                          fontSize: 11.52,
+                          height: 1.5,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: 0.92,
+                        ),
+                      ),
+                      const SizedBox(height: 4.8),
+                      Text(
+                        job.title,
+                        style: const TextStyle(
+                          fontFamily: GawaGoColors.fontHeading,
+                          color: Colors.white,
+                          fontSize: 23.2,
+                          height: 1.2,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: -0.232,
+                        ),
+                      ),
+                      const SizedBox(height: 5.6),
+                      Text(
+                        subtitle,
+                        style: const TextStyle(
+                          color: GawaGoColors.mutedText,
+                          fontSize: 13.6,
+                          height: 1.5,
+                          letterSpacing: 0,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Semantics(
+                  button: true,
+                  label: 'Close',
+                  child: Material(
+                    color: const Color(0x24FFFFFF),
+                    shape: const CircleBorder(),
+                    child: InkWell(
+                      customBorder: const CircleBorder(),
+                      onTap: () => Navigator.of(context).pop(),
+                      child: const SizedBox(
+                        width: 38.4,
+                        height: 38.4,
+                        child: Icon(
+                          Icons.close_rounded,
+                          size: 20,
+                          color: Color(0xD9FFFFFF),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          if (applicants.isNotEmpty)
             Container(
-              padding: const EdgeInsets.fromLTRB(18, 16, 10, 16),
-              color: GawaGoColors.deepGreen,
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(
+                horizontal: 16,
+                vertical: 11.2,
+              ),
+              decoration: const BoxDecoration(
+                color: GawaGoColors.surfaceMuted,
+                border: Border(bottom: BorderSide(color: GawaGoColors.line)),
+              ),
+              // Full names, as on the website's strip (first names alone
+              // could not tell two Marias apart).
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
+                  for (var index = 0; index < applicants.length; index++)
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
                       children: [
-                        const Text(
-                          'APPLICANTS',
-                          style: TextStyle(
-                            color: GawaGoColors.primaryLight,
-                            fontSize: 11,
-                            fontWeight: FontWeight.w900,
-                            letterSpacing: 1.1,
+                        if (index > 0) ...[
+                          Container(
+                            width: 3,
+                            height: 3,
+                            decoration: const BoxDecoration(
+                              color: Color(0xFFB9B2A3),
+                              shape: BoxShape.circle,
+                            ),
                           ),
+                          const SizedBox(width: 5.6),
+                        ],
+                        WorkerPhoto(
+                          photoUrl: applicants[index].workerProfilePhotoUrl,
+                          name: applicants[index].workerName,
+                          size: 30.4,
+                          fontSize: 10.88,
                         ),
-                        const SizedBox(height: 3),
-                        Text(
-                          job.title,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontFamily: GawaGoColors.fontHeading,
-                            color: Colors.white,
-                            fontSize: 18,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                        const SizedBox(height: 3),
-                        Text(
-                          '${applicants.length} applicant'
-                          '${applicants.length == 1 ? '' : 's'} waiting · '
-                          'review and respond below',
-                          style: const TextStyle(
-                            color: GawaGoColors.mutedText,
-                            fontSize: 12,
+                        const SizedBox(width: 7.2),
+                        ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 149.6),
+                          child: Text(
+                            applicants[index].workerName.isEmpty
+                                ? applicants[index].workerUsername
+                                : applicants[index].workerName,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: GawaGoColors.inkMuted,
+                              fontSize: 13.6,
+                              fontWeight: FontWeight.w600,
+                              letterSpacing: 0,
+                            ),
                           ),
                         ),
                       ],
                     ),
-                  ),
-                  IconButton(
-                    onPressed: () => Navigator.of(context).pop(),
-                    icon: const Icon(Icons.close, color: Colors.white),
-                  ),
                 ],
               ),
             ),
-            if (applicants.isNotEmpty)
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 14,
-                  vertical: 10,
-                ),
-                color: GawaGoColors.cream,
-                child: Wrap(
-                  spacing: 10,
-                  runSpacing: 8,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: applicants
-                      .map(
-                        (application) => Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            WorkerPhoto(
-                              photoUrl: application.workerProfilePhotoUrl,
-                              name: application.workerName,
-                              size: 26,
-                            ),
-                            const SizedBox(width: 6),
-                            Text(
-                              application.workerName.split(' ').first,
-                              style: const TextStyle(
-                                color: GawaGoColors.textMuted,
-                                fontSize: 12.5,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          ],
-                        ),
-                      )
-                      .toList(),
-                ),
-              ),
-            Flexible(
-              child: applicants.isEmpty
-                  ? const Padding(
-                      padding: EdgeInsets.all(20),
-                      child: Text(
-                        'No workers have applied to this job yet.',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(color: GawaGoColors.textMuted),
-                      ),
-                    )
-                  : ListView.separated(
-                      shrinkWrap: true,
-                      padding: const EdgeInsets.all(14),
-                      itemCount: applicants.length,
-                      separatorBuilder: (_, _) => const SizedBox(height: 12),
-                      itemBuilder: (context, index) => _buildApplicantCard(
-                        context: context,
-                        job: job,
-                        repository: repository,
-                        application: applicants[index],
-                        topMatchId: topMatchId,
-                        onOpenApplicant: (application) {
-                          Navigator.of(context).pop();
-                          onOpenApplicant(application);
-                        },
-                        onChanged: () {
-                          Navigator.of(context).pop();
-                          onChanged();
-                        },
-                      ),
+          Flexible(
+            child: applicants.isEmpty
+                ? const Padding(
+                    padding: EdgeInsets.all(20),
+                    child: Text(
+                      'No workers have applied to this job yet.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: GawaGoColors.textMuted),
                     ),
-            ),
-            const Divider(height: 1, color: GawaGoColors.border),
-            TextButton(
-              onPressed: () => Navigator.of(context).pop(),
-              style: TextButton.styleFrom(
-                foregroundColor: GawaGoColors.textMuted,
-                padding: const EdgeInsets.symmetric(vertical: 14),
+                  )
+                : ListView.separated(
+                    shrinkWrap: true,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 17.6,
+                    ),
+                    itemCount: applicants.length,
+                    separatorBuilder: (_, _) => const SizedBox(height: 16),
+                    itemBuilder: (context, index) => _buildApplicantCard(
+                      context: context,
+                      job: job,
+                      repository: widget.repository,
+                      application: applicants[index],
+                      topMatchId: topMatchId,
+                      onOpenApplicant: (application) {
+                        Navigator.of(context).pop();
+                        widget.onOpenApplicant(application);
+                      },
+                      onChanged: () {
+                        Navigator.of(context).pop();
+                        widget.onChanged();
+                      },
+                      onOfferAnswered: _reloadAfterOffer,
+                    ),
+                  ),
+          ),
+          const Divider(height: 1, color: GawaGoColors.line),
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 16),
+            child: Center(
+              child: TextButton(
+                onPressed: () => Navigator.of(context).pop(),
+                style: TextButton.styleFrom(
+                  foregroundColor: GawaGoColors.inkMuted,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 6,
+                    vertical: 1,
+                  ),
+                  minimumSize: Size.zero,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  textStyle: const TextStyle(
+                    fontFamily: GawaGoColors.fontBody,
+                    fontSize: 14.4,
+                    height: 1.5,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 0,
+                  ),
+                ),
+                child: const Text('Close'),
               ),
-              child: const Text('Close'),
             ),
-          ],
-        ),
-      );
-    },
-  );
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 /// Rejected/closed applications are history, not something the household
@@ -5915,11 +6338,19 @@ Widget _buildApplicantCard({
   required int? topMatchId,
   required ValueChanged<HouseholdApplication> onOpenApplicant,
   required VoidCallback onChanged,
+  // Answering a counter offer: the Applicants dialog stays open and
+  // reloads, as on the website, where hiring or declining closes it.
+  VoidCallback? onOfferAnswered,
 }) {
   final status = application.status.trim().toLowerCase();
-  final settled =
-      status == 'hired' || status == 'completed' || status == 'hire_requested';
-  final unavailable = !settled && !application.workerAvailable;
+  final hired = status == 'hired' || status == 'completed';
+  final requested = status == 'hire_requested';
+  // Suspended: shown as unavailable, never why (AGENTS.md II.D). The
+  // website's rule: anyone not hired whose account can't take work.
+  final unavailable = !hired && !application.workerAvailable;
+  final stage = application.statusLabel.isNotEmpty
+      ? application.statusLabel
+      : applicationStatusLabel(application.status);
 
   Future<void> respond(String next) async {
     try {
@@ -5949,7 +6380,10 @@ Widget _buildApplicantCard({
 
   return ApplicantCard(
     name: application.workerName,
-    locationLabel: application.locationLabel,
+    // The website names the worker's barangay here, not their street.
+    locationLabel:
+        _savedJobLocation(application.locationLabel).barangay ??
+        application.locationLabel.split(',').first.trim(),
     photoUrl: application.workerProfilePhotoUrl,
     verified: application.workerVerificationStatus.toLowerCase() == 'verified',
     matchScore: application.workerMatchScore,
@@ -5960,33 +6394,71 @@ Widget _buildApplicantCard({
     skills: application.workerSkills,
     bio: application.workerBio,
     appliedAgo: formatTimeAgo(application.appliedAt),
-    invited: application.invited || status == 'hire_requested',
+    extra: application.counterOffer == null
+        ? null
+        : CounterOfferNote(
+            offer: application.counterOffer!,
+            rateTypeLabel: job.rateTypeLabel,
+            workerName: application.workerName,
+            onAccept: application.canDecideCounterOffer
+                ? () => _answerCounterOffer(
+                    context,
+                    repository,
+                    application.counterOffer!.id,
+                    'accept',
+                    onOfferAnswered ?? onChanged,
+                  )
+                : null,
+            onDecline: application.canDecideCounterOffer
+                ? () => _answerCounterOffer(
+                    context,
+                    repository,
+                    application.counterOffer!.id,
+                    'decline',
+                    onOfferAnswered ?? onChanged,
+                  )
+                : null,
+          ),
+    // The rate an accepted counter offer settled, as the website shows it.
+    agreedRateLabel: application.agreedRate == null
+        ? ''
+        : 'Agreed rate: PHP ${application.agreedRate!.toStringAsFixed(2)} '
+              '${job.rateTypeLabel.toLowerCase()}',
+    invited: application.invited || requested,
     // A request still waiting can be taken back, as on the website; the
     // app had no way to (mobile household audit, 2026-11-23).
-    onWithdrawInvite: status == 'hire_requested'
+    onWithdrawInvite: requested
         ? () async {
             final confirmed = await _confirmDialog(
               context,
               title: 'Withdraw your invitation to ${application.workerName}?',
               message: "They're told you withdrew it. This can't be undone.",
+              confirmLabel: 'Withdraw invitation',
               destructive: true,
             );
             if (confirmed) await respond('rejected');
           }
         : null,
     isTopMatch: topMatchId != null && topMatchId == application.id,
-    statusLabel: unavailable
-        ? 'Not available right now'
-        : settled
-        ? (application.statusLabel.isNotEmpty
-              ? application.statusLabel
-              : applicationStatusLabel(application.status))
+    statusLabel: unavailable ? 'Not available right now' : null,
+    // The website shows every applicant's stage ("Pending" too), not only
+    // the settled ones.
+    stageLabel: stage,
+    // The website keeps the third button and greys it out with the reason.
+    hired: hired,
+    acceptBlockedLabel: hired
+        ? 'Hired'
+        : requested
+        ? 'Waiting for worker'
+        : unavailable
+        ? 'Not available'
         : null,
     onDecline: () async {
       final confirmed = await _confirmDialog(
         context,
         title: 'Decline this application?',
-        message: "This can't be undone.",
+        message: "The worker is told it was declined. This can't be undone.",
+        confirmLabel: 'Decline',
         destructive: true,
       );
       if (confirmed) await respond('rejected');
@@ -5999,6 +6471,7 @@ Widget _buildApplicantCard({
         context,
         title: 'Accept ${application.workerName}?',
         message: 'They will be hired and the job moves to In progress.',
+        confirmLabel: 'Accept',
       );
       if (confirmed) await respond('hired');
     },
@@ -6442,12 +6915,18 @@ class _ApplicantDetailState extends State<_ApplicantDetail> {
   Future<void> _action(BuildContext context, String status) async {
     if (_busy) return;
     final isHire = status == 'hired';
+    final name = application.workerName.isEmpty
+        ? application.workerUsername
+        : application.workerName;
+    // The website's wording for the same two answers.
     final confirmed = await _confirmDialog(
       context,
-      title: isHire ? 'Hire this worker?' : 'Reject this application?',
+      title: isHire ? 'Accept $name?' : 'Reject this application?',
       message: isHire
-          ? '${application.workerName.isEmpty ? application.workerUsername : application.workerName} will be hired for this job.'
-          : "This can't be undone.",
+          ? 'They applied, so they will be hired and the job moves to In '
+                'progress.'
+          : "The worker is told it was rejected. This can't be undone.",
+      confirmLabel: isHire ? 'Accept' : 'Reject',
       destructive: !isHire,
     );
     if (!confirmed || !context.mounted) return;
@@ -9456,6 +9935,7 @@ Future<bool> _hireRecommendedWorker({
         ? 'They applied, so they will be hired and the job moves to In '
               'progress.'
         : 'They will be asked to accept or decline ${job.title}.',
+    confirmLabel: existingStatus == 'pending' ? 'Accept' : 'Send request',
   );
   if (!confirmed) return false;
 

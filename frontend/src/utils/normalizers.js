@@ -383,6 +383,34 @@ export function normalizeBackendApplication(application) {
     // back a pending application, or back out of a hire before the start.
     canWithdraw: Boolean(application.can_withdraw ?? application.canWithdraw ?? false),
     canBackOut: Boolean(application.can_back_out ?? application.canBackOut ?? false),
+    // The worker's "work finished" confirmation and its proof (panel
+    // feedback, 2026-12-07); the household's confirmation is marking done.
+    workerConfirmedAt: application.worker_confirmed_at || application.workerConfirmedAt || "",
+    completionNote: application.completion_note || application.completionNote || "",
+    completionProofs: (application.completion_proofs || application.completionProofs || []).map((proof) => ({
+      id: proof.id,
+      kind: proof.kind,
+      url: proof.url,
+    })),
+    canConfirmCompletion: Boolean(application.can_confirm_completion ?? application.canConfirmCompletion ?? false),
+    // A worker's counter offer (a different rate and/or start date), and the
+    // terms the household agreed to (panel feedback, 2026-12-07).
+    counterOffer: application.counter_offer
+      ? {
+          id: application.counter_offer.id,
+          proposedRate: application.counter_offer.proposed_rate ?? null,
+          proposedStartDate: application.counter_offer.proposed_start_date || "",
+          message: application.counter_offer.message || "",
+          status: application.counter_offer.status || "pending",
+          createdAt: application.counter_offer.created_at || "",
+        }
+      : null,
+    canCounterOffer: Boolean(application.can_counter_offer ?? application.canCounterOffer ?? false),
+    canDecideCounterOffer: Boolean(
+      application.can_decide_counter_offer ?? application.canDecideCounterOffer ?? false,
+    ),
+    agreedRate: application.agreed_rate ?? application.agreedRate ?? null,
+    agreedStartDate: application.agreed_start_date || application.agreedStartDate || "",
   };
 }
 
@@ -421,6 +449,9 @@ export function normalizeBackendJob(job) {
     jobStartDate: job.job_start_date || job.jobStartDate || "",
     jobEndDate: job.job_end_date || job.jobEndDate || "",
     estimatedWorkingDays: job.estimated_working_days ?? job.estimatedWorkingDays ?? null,
+    startTime: job.start_time || job.startTime || "",
+    endTime: job.end_time || job.endTime || "",
+    requirements: job.requirements || "",
     maxDistanceKm: job.max_distance_km ?? job.maxDistanceKm ?? null,
     geographicBoundary: job.geographic_boundary || job.geographicBoundary || "",
     barangay: parsedLocation.barangay || job.barangay || "",
@@ -472,6 +503,10 @@ export function normalizeBackendJob(job) {
     // The reason the household gave when it cancelled ("" if none).
     cancelReason: job.cancel_reason || job.cancelReason || "",
     canReview: Boolean(job.can_review ?? job.canReview ?? false),
+    // Who a complaint about this job could name right now: the hired
+    // workers for the household, the household for a hired worker; empty
+    // before the job starts. "File a Complaint" shows only when it's not.
+    complaintRespondentIds: (job.complaint_respondent_ids ?? job.complaintRespondentIds ?? []).map(Number),
     applications,
     images,
     createdAt: job.created_at || job.createdAt || new Date().toISOString(),
@@ -573,7 +608,7 @@ export function normalizeBackendComplaint(complaint) {
     otherType: complaint.other_type || "",
     description: complaint.description || "",
     evidence: (complaint.evidence || [])
-      .map((item) => ({ id: item.id, imageUrl: item.image_url || "" }))
+      .map((item) => ({ id: item.id, imageUrl: item.image_url || "", kind: item.kind || "photo" }))
       .filter((item) => item.imageUrl),
     respondentIsBlocked: Boolean(complaint.respondent_is_blocked),
     respondentBlockedUntil: complaint.respondent_blocked_until || null,
@@ -606,9 +641,12 @@ export function dedupeNotifications(notifications) {
       "";
     const job = notification.jobId || "";
     const application = notification.applicationId || "";
+    // Keyed by title too: a counter offer, "Worker says the job is finished"
+    // or a back-out on the same job from the same worker is a different
+    // notice from their "New worker application", not a copy of it.
     const key =
       type === "application" || title === "new worker application"
-        ? `application-${job}-${actor || application}`
+        ? `application-${title}-${job}-${actor || application}`
         : type === "verification"
           ? `verification-${title}-${notification.backendId || notification.id}`
           : `${type}-${title}-${job}-${application}-${String(notification.message || "").trim().toLowerCase()}`;

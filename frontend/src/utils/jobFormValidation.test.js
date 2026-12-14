@@ -50,3 +50,15 @@ describe("householdJobFormErrors", () => {
     );
   });
 });
+
+describe("job hours", () => {
+  const base = { ...complete };
+  it("accepts no hours, or a start before an end", () => {
+    expect(householdJobFormErrors(base, ready).endTime).toBeUndefined();
+    expect(householdJobFormErrors({ ...base, startTime: "08:00", endTime: "17:00" }, ready).endTime).toBeUndefined();
+  });
+  it("needs both times or neither, and the end after the start", () => {
+    expect(householdJobFormErrors({ ...base, startTime: "08:00" }, ready).endTime).toMatch(/both/);
+    expect(householdJobFormErrors({ ...base, startTime: "17:00", endTime: "08:00" }, ready).endTime).toMatch(/after/);
+  });
+});

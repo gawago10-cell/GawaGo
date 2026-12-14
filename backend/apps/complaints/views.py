@@ -1,6 +1,7 @@
 import csv
 import mimetypes
 
+from django.db.models import Q
 from django.http import FileResponse, HttpResponse
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -24,12 +25,14 @@ from apps.common.pagination import paginated_response
 from apps.common.sanitize import sanitize_text
 from apps.common.support import support_sentence
 from apps.common.permissions import IsPlatformSuperAdmin, is_platform_superadmin
-from apps.common.uploads import UploadRejected, validate_image_upload
-from apps.jobs.models import JobApplication, JobPosting
+from apps.common.uploads import UploadRejected, validate_image_upload, validate_video_upload
+from apps.complaints.eligibility import HIRED_STATUSES, complaint_block_reason
+from apps.jobs.models import JobApplication, JobPosting, JobStatusEvent
 from apps.notifications.models import Notification
 from apps.notifications.services import create_notification, notify_admins
 
 MAX_EVIDENCE_IMAGES = 5
+MAX_EVIDENCE_VIDEOS = 1
 
 # Submitted -> Under Review -> Resolved/Closed (AGENTS.md II.D), forward
 # only. Any transition used to be accepted, so a resolved report could be
@@ -43,6 +46,35 @@ ALLOWED_COMPLAINT_TRANSITIONS = {
     Complaint.STATUS_RESOLVED: {Complaint.STATUS_CLOSED},
     Complaint.STATUS_CLOSED: set(),
 }
+
+
+def collect_evidence_files(request, have_photos=0, have_videos=0):
+    """Validate the evidence uploaded with a request: photos under
+    "evidence" and at most one video under "video". Returns
+    ``([(file, kind), ...], None)`` or ``(None, error_response)``. The counts
+    already stored are passed in when adding to a complaint."""
+    photos = request.FILES.getlist("evidence")
+    videos = request.FILES.getlist("video")
+    if have_photos + len(photos) > MAX_EVIDENCE_IMAGES:
+        return None, Response(
+            {"detail": f"A complaint can hold at most {MAX_EVIDENCE_IMAGES} photos."},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+    if have_videos + len(videos) > MAX_EVIDENCE_VIDEOS:
+        return None, Response(
+            {"detail": "A complaint can hold one video at most."}, status=status.HTTP_400_BAD_REQUEST
+        )
+    files = []
+    try:
+        for photo in photos:
+            validate_image_upload(photo)
+            files.append((photo, ComplaintEvidence.KIND_PHOTO))
+        for video in videos:
+            validate_video_upload(video)
+            files.append((video, ComplaintEvidence.KIND_VIDEO))
+    except UploadRejected as rejected:
+        return None, Response({"detail": str(rejected)}, status=status.HTTP_400_BAD_REQUEST)
+    return files, None
 
 
 class ComplaintCreateView(APIView):
@@ -104,6 +136,12 @@ class ComplaintCreateView(APIView):
                 status=status.HTTP_403_FORBIDDEN,
             )
 
+        # No complaint before the job: the worker must have been hired and the
+        # job started (panel feedback, 2026-12-07).
+        blocked = complaint_block_reason(job, respondent_id if job.household_id == user.id else user.id)
+        if blocked:
+            return Response({"detail": blocked}, status=status.HTTP_400_BAD_REQUEST)
+
         # The same report filed again (three identical ones in a test) only
         # repeated the superadmin alert; one stays open until it's decided.
         still_open = (
@@ -130,17 +168,9 @@ class ComplaintCreateView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        image_files = request.FILES.getlist("evidence")
-        if len(image_files) > MAX_EVIDENCE_IMAGES:
-            return Response(
-                {"detail": f"Attach at most {MAX_EVIDENCE_IMAGES} photos."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-        for image_file in image_files:
-            try:
-                validate_image_upload(image_file)
-            except UploadRejected as rejected:
-                return Response({"detail": str(rejected)}, status=status.HTTP_400_BAD_REQUEST)
+        evidence_files, refused = collect_evidence_files(request)
+        if refused:
+            return refused
 
         serializer = ComplaintSerializer(
             data={
@@ -157,8 +187,8 @@ class ComplaintCreateView(APIView):
         )
         serializer.is_valid(raise_exception=True)
         complaint = serializer.save(complainant=user, respondent_id=respondent_id)
-        for index, image_file in enumerate(image_files):
-            ComplaintEvidence.objects.create(complaint=complaint, image=image_file, order=index)
+        for index, (upload, kind) in enumerate(evidence_files):
+            ComplaintEvidence.objects.create(complaint=complaint, image=upload, kind=kind, order=index)
         # No names in the alert: the report stays confidential, and only the
         # superadmins who can open the queue are told it exists.
         notify_admins(
@@ -203,6 +233,46 @@ class ComplaintDetailView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request, pk):
+        complaint = get_object_or_404(filed_by(request.user), pk=pk)
+        return Response(ComplaintSerializer(complaint, context={"request": request}).data)
+
+
+class ComplaintAddEvidenceView(APIView):
+    """POST /api/complaints/<pk>/add-evidence/ (multipart: evidence photos,
+    one video) -- the person who filed a complaint adds proof while it is still
+    Submitted or Under Review. Admins are told by email only, and the person
+    named is told nothing (AGENTS.md II.D)."""
+
+    permission_classes = [IsAuthenticated]
+    parser_classes = [MultiPartParser, FormParser]
+
+    def post(self, request, pk):
+        complaint = get_object_or_404(filed_by(request.user), pk=pk)
+        if complaint.status not in (Complaint.STATUS_SUBMITTED, Complaint.STATUS_UNDER_REVIEW):
+            return Response(
+                {"detail": "This complaint has been decided, so proof can't be added to it."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        existing = list(complaint.evidence.values_list("kind", flat=True))
+        files, refused = collect_evidence_files(
+            request,
+            have_photos=existing.count(ComplaintEvidence.KIND_PHOTO),
+            have_videos=existing.count(ComplaintEvidence.KIND_VIDEO),
+        )
+        if refused:
+            return refused
+        if not files:
+            return Response(
+                {"detail": "Choose a photo or a video to add."}, status=status.HTTP_400_BAD_REQUEST
+            )
+        start = len(existing)
+        for index, (upload, kind) in enumerate(files):
+            ComplaintEvidence.objects.create(complaint=complaint, image=upload, kind=kind, order=start + index)
+        notify_admins(
+            title="Complaint updated with new proof",
+            message="A complainant added proof to a complaint. Review it in Complaints.",
+            superadmins_only=True,
+        )
         complaint = get_object_or_404(filed_by(request.user), pk=pk)
         return Response(ComplaintSerializer(complaint, context={"request": request}).data)
 
@@ -555,9 +625,18 @@ class FileableJobListView(APIView):
     def get(self, request):
         user = request.user
         profile = UserProfile.objects.filter(user=user).first()
+        started = Q(job_start_date__isnull=True) | Q(job_start_date__lte=timezone.localdate())
+        # Only jobs where a worker was hired and the work has started (panel
+        # feedback, 2026-12-07); the same rule the create endpoint enforces.
+        hired_event = Q(
+            status_events__entity=JobStatusEvent.ENTITY_APPLICATION,
+            status_events__to_status=JobApplication.STATUS_HIRED,
+        )
         if profile is not None and profile.role == UserProfile.ROLE_HOUSEHOLD:
             queryset = (
-                JobPosting.objects.filter(household=user, applications__isnull=False)
+                JobPosting.objects.filter(household=user)
+                .filter(Q(applications__status__in=HIRED_STATUSES) | hired_event)
+                .filter(started)
                 .select_related("household")
                 .prefetch_related("applications__worker")
                 .distinct()
@@ -565,7 +644,15 @@ class FileableJobListView(APIView):
             )
         else:
             queryset = (
-                JobPosting.objects.filter(applications__worker=user)
+                JobPosting.objects.filter(
+                    Q(applications__worker=user, applications__status__in=HIRED_STATUSES)
+                    | Q(
+                        status_events__application__worker=user,
+                        status_events__entity=JobStatusEvent.ENTITY_APPLICATION,
+                        status_events__to_status=JobApplication.STATUS_HIRED,
+                    )
+                )
+                .filter(started)
                 .select_related("household")
                 .prefetch_related("applications")
                 .distinct()

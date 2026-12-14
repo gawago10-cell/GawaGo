@@ -19,6 +19,12 @@ MAX_DOCUMENT_BYTES = 10 * 1024 * 1024
 
 PDF_MAGIC = b"%PDF-"
 
+# A short clip, not a film: private files live on Cloudinary's free "raw"
+# storage in production, which refuses anything over 10 MB.
+VIDEO_EXTENSIONS = frozenset({".mp4", ".mov", ".m4v", ".webm"})
+MAX_VIDEO_BYTES = 10 * 1024 * 1024
+WEBM_MAGIC = bytes.fromhex("1a45dfa3")
+
 
 class UploadRejected(Exception):
     """Carries a message meant for the person who picked the file."""
@@ -64,6 +70,21 @@ def validate_image_upload(upload, *, max_bytes=MAX_IMAGE_BYTES):
     return upload
 
 
+def validate_video_upload(upload, *, max_bytes=MAX_VIDEO_BYTES):
+    """A short MP4/MOV/M4V/WebM clip, checked by its own header: MP4 and MOV
+    carry "ftyp" at byte 4, WebM starts with the EBML magic."""
+    suffix = _check_extension_and_size(
+        upload, allowed_extensions=VIDEO_EXTENSIONS, max_bytes=max_bytes, kind="video"
+    )
+    upload.seek(0)
+    header = upload.read(12)
+    upload.seek(0)
+    readable = header[4:8] == b"ftyp" if suffix != ".webm" else header[:4] == WEBM_MAGIC
+    if not readable:
+        raise UploadRejected("That file isn't a readable video. Please pick a different clip.")
+    return upload
+
+
 def validate_document_upload(upload, *, max_bytes=MAX_DOCUMENT_BYTES):
     """An image or a PDF -- used for IDs and credentials."""
     suffix = _check_extension_and_size(
@@ -94,4 +115,6 @@ def stored_file_type(field_file) -> str:
         return "pdf"
     if name.endswith((".jpg", ".jpeg", ".png", ".webp", ".gif", ".heic", ".heif")):
         return "image"
+    if name.endswith((".mp4", ".mov", ".m4v", ".webm")):
+        return "video"
     return "file"

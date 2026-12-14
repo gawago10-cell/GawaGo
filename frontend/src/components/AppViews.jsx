@@ -12,6 +12,12 @@ import WorkerJobsMap from "./WorkerJobsMap";
 import HouseholdWorkersMap from "./HouseholdWorkersMap";
 import WorkerLocationPicker from "./WorkerLocationPicker";
 import WorkerSkillsDialog from "./WorkerSkillsDialog";
+import CompletionProofs from "./CompletionProofs";
+import CounterOfferDialog from "./CounterOfferDialog";
+import CounterOfferNote from "./CounterOfferNote";
+import JobHistoryDownload from "./JobHistoryDownload";
+import RepostJobDialog from "./RepostJobDialog";
+import ConfirmFinishedDialog from "./ConfirmFinishedDialog";
 import EditJobDialog from "./EditJobDialog";
 import VerificationBanFlag from "./VerificationBanFlag";
 import WorkerPortfolioViewPublic from "./WorkerPortfolioViewPublic";
@@ -104,6 +110,10 @@ export default function AppViews({
   handleApplyToJob,
   handleCancelJob,
   handleWorkerWithdraw,
+  handleConfirmWorkFinished,
+  handleProposeCounterOffer,
+  handleDecideCounterOffer,
+  handleRepostJob,
   handleConfirmJobCompleted,
   handleHireWorker,
   handleHouseholdChange,
@@ -379,6 +389,9 @@ export default function AppViews({
   const [workerHireRequestPreview, setWorkerHireRequestPreview] = useState(null);
   const [workerRateHouseholdJob, setWorkerRateHouseholdJob] = useState(null);
   const [editingJob, setEditingJob] = useState(null);
+  const [confirmingFinishedJob, setConfirmingFinishedJob] = useState(null);
+  const [repostingJob, setRepostingJob] = useState(null);
+  const [counterOfferJob, setCounterOfferJob] = useState(null);
   const [matchRadiusSaving, setMatchRadiusSaving] = useState(false);
   const [workerRateHouseholdDraft, setWorkerRateHouseholdDraft] = useState({ rating: "", feedback: "" });
   const hasRatedHouseholdForJob = (jobId) =>
@@ -556,6 +569,10 @@ export default function AppViews({
       avatar: existingWorker?.avatar || (application.workerName || application.workerUsername || "W").slice(0, 1).toUpperCase(),
       applicationStatus: application.status,
       applicationStatusLabel: application.statusLabel || "",
+      applicationId: application.id,
+      counterOffer: application.counterOffer || null,
+      canDecideCounterOffer: Boolean(application.canDecideCounterOffer),
+      agreedRate: application.agreedRate ?? null,
       workerAvailable: application.workerAvailable !== false,
       appliedAt: application.appliedAt,
     };
@@ -4277,6 +4294,7 @@ export default function AppViews({
                   <p className="text-muted mb-0">
                     The work you were hired for, and everything you have finished.
                   </p>
+                  <JobHistoryDownload label="Download my job history" />
                 </div>
 
                 {/* "Current", not "In progress": a job past its last day is
@@ -4321,6 +4339,8 @@ export default function AppViews({
                             startDate={job.jobStartDate}
                             endDate={job.jobEndDate}
                             workingDays={job.estimatedWorkingDays}
+                            startTime={job.startTime}
+                            endTime={job.endTime}
                           />
                           {/* The household marks a job done (AGENTS.md I.A). Past the
                               last day the card says so, and for a full-time job when
@@ -4342,6 +4362,24 @@ export default function AppViews({
                               </>
                             )}
                           </div>
+                          {job.workerConfirmedAt && (
+                            <CompletionProofs
+                              self
+                              confirmedAt={job.workerConfirmedAt}
+                              note={job.completionNote}
+                              proofs={job.completionProofs}
+                              formatDateTime={formatDateTime}
+                            />
+                          )}
+                          {job.canConfirmCompletion && handleConfirmWorkFinished && (
+                            <button
+                              type="button"
+                              className="btn btn-success btn-sm household-process-view-job"
+                              onClick={() => setConfirmingFinishedJob(job)}
+                            >
+                              {job.workerConfirmedAt ? "Add proof" : "Confirm work finished"}
+                            </button>
+                          )}
                           <button
                             type="button"
                             className="btn btn-outline-secondary btn-sm household-process-view-job"
@@ -4411,6 +4449,8 @@ export default function AppViews({
                             startDate={job.jobStartDate}
                             endDate={job.jobEndDate}
                             workingDays={job.estimatedWorkingDays}
+                            startTime={job.startTime}
+                            endTime={job.endTime}
                             finished
                           />
                           <button
@@ -4441,6 +4481,13 @@ export default function AppViews({
                 )}
               </div>
             </div>
+            {confirmingFinishedJob && (
+              <ConfirmFinishedDialog
+                job={confirmingFinishedJob}
+                onSend={(details) => handleConfirmWorkFinished(confirmingFinishedJob.applicationId, details)}
+                onClose={() => setConfirmingFinishedJob(null)}
+              />
+            )}
             {workerRateHouseholdJob && (
               <div
                 className="gg-modal-backdrop"
@@ -4682,6 +4729,8 @@ export default function AppViews({
                                       startDate={job.jobStartDate}
                                       endDate={job.jobEndDate}
                                       workingDays={job.estimatedWorkingDays}
+                                      startTime={job.startTime}
+                                      endTime={job.endTime}
                                       finished={job.status === "Completed" || job.applicationStatus === "Completed"}
                                       cancelled={job.status === "Cancelled"}
                                       // An old schedule written as a date would repeat the dates above.
@@ -4696,6 +4745,22 @@ export default function AppViews({
                                 {/* One wrapper, so the stacked card keeps the action beside its label. */}
                                 <div>
                                   <div>{getWorkerApplicationDisplayStatus(job)}</div>
+                                  {job.counterOffer && (
+                                    <CounterOfferNote
+                                      offer={job.counterOffer}
+                                      rateType={job.rateType}
+                                      formatDate={formatJobDate}
+                                    />
+                                  )}
+                                  {job.canCounterOffer && handleProposeCounterOffer && (
+                                    <button
+                                      type="button"
+                                      className="btn btn-link btn-sm p-0 me-2"
+                                      onClick={() => setCounterOfferJob(job)}
+                                    >
+                                      {job.counterOffer?.status === "pending" ? "Change offer" : "Propose different terms"}
+                                    </button>
+                                  )}
                                   {(job.canWithdraw || job.canBackOut) && (
                                     <button
                                       type="button"
@@ -4728,6 +4793,14 @@ export default function AppViews({
                 </div>
               </div>
             </div>
+            {counterOfferJob && (
+              <CounterOfferDialog
+                job={counterOfferJob}
+                todayIsoDate={todayIsoDate}
+                onSend={(details) => handleProposeCounterOffer(counterOfferJob.applicationId, details)}
+                onClose={() => setCounterOfferJob(null)}
+              />
+            )}
           </section>
         )}
         {(view === "worker-get-verified" || view === "household-get-verified") && (
@@ -5990,6 +6063,21 @@ export default function AppViews({
                           onChange={handleHouseholdJobChange}
                         />
                       </div>
+                      <div className="col-12">
+                        <label className="form-label fw-semibold" htmlFor="household-job-requirements">
+                          Qualifications / Requirements <span className="form-optional">Optional</span>
+                        </label>
+                        <textarea
+                          id="household-job-requirements"
+                          name="requirements"
+                          className="form-control"
+                          rows="2"
+                          maxLength={1000}
+                          placeholder="What should the worker have or be able to do? One per line (e.g. 2 years of cooking experience, own tools)"
+                          value={householdJobForm.requirements}
+                          onChange={handleHouseholdJobChange}
+                        />
+                      </div>
                       <div className="col-md-6">
                         <label className="form-label fw-semibold" htmlFor="household-job-barangay">
                           Barangay
@@ -6129,6 +6217,35 @@ export default function AppViews({
                         />
                         {(householdJobEndBeforeStart || householdJobErrors.jobEndDate) && (
                           <div className="invalid-feedback d-block">The end date can't be before the start date.</div>
+                        )}
+                      </div>
+                      <div className="col-6">
+                        <label className="form-label fw-semibold" htmlFor="household-job-start-time">
+                          Start Time <span className="form-optional">Optional</span>
+                        </label>
+                        <input
+                          id="household-job-start-time"
+                          type="time"
+                          name="startTime"
+                          className={`form-control ${householdJobErrors.endTime ? "is-invalid" : ""}`}
+                          value={householdJobForm.startTime || ""}
+                          onChange={handleHouseholdJobChange}
+                        />
+                      </div>
+                      <div className="col-6">
+                        <label className="form-label fw-semibold" htmlFor="household-job-end-time">
+                          End Time <span className="form-optional">Optional</span>
+                        </label>
+                        <input
+                          id="household-job-end-time"
+                          type="time"
+                          name="endTime"
+                          className={`form-control ${householdJobErrors.endTime ? "is-invalid" : ""}`}
+                          value={householdJobForm.endTime || ""}
+                          onChange={handleHouseholdJobChange}
+                        />
+                        {householdJobErrors.endTime && (
+                          <div className="invalid-feedback d-block">{householdJobErrors.endTime}</div>
                         )}
                       </div>
                       <p className="col-12 small text-muted mb-0" id="household-job-days-hint">
@@ -7230,6 +7347,7 @@ export default function AppViews({
                 <div className="household-history-topline">
                   <h1 className="household-my-jobs-title">My Jobs</h1>
                   <p>Your complete job history &mdash; every completed and cancelled job in one place.</p>
+                  <JobHistoryDownload label="Download my employer record" isHousehold />
                 </div>
 
                 <div className="household-history-stats">
@@ -7331,6 +7449,8 @@ export default function AppViews({
                               startDate={job.jobStartDate}
                               endDate={job.jobEndDate}
                               workingDays={job.estimatedWorkingDays}
+                              startTime={job.startTime}
+                              endTime={job.endTime}
                               finished={job.status === "Completed"}
                               cancelled={isCancelled}
                             />
@@ -7364,7 +7484,16 @@ export default function AppViews({
                                       </>
                                     );
                                   })()}
-                                  {(job.applications || []).length > 0 && (
+                                  {handleRepostJob && (
+                                    <button
+                                      type="button"
+                                      className="btn btn-outline-secondary btn-sm mt-2"
+                                      onClick={() => setRepostingJob(job)}
+                                    >
+                                      Post again
+                                    </button>
+                                  )}
+                                  {(job.complaintRespondentIds || []).length > 0 && (
                                     <button
                                       type="button"
                                       className="household-history-report-link"
@@ -7514,6 +7643,14 @@ export default function AppViews({
                 )}
               </div>
             </div>
+            {repostingJob && (
+              <RepostJobDialog
+                job={repostingJob}
+                todayIsoDate={todayIsoDate}
+                onRepost={(dates) => handleRepostJob(repostingJob, dates)}
+                onClose={() => setRepostingJob(null)}
+              />
+            )}
           </section>
         )}
         {view === "household-worker-profile" && !selectedWorker && (
@@ -8179,6 +8316,8 @@ export default function AppViews({
                             startDate={job.jobStartDate}
                             endDate={job.jobEndDate}
                             workingDays={job.estimatedWorkingDays}
+                            startTime={job.startTime}
+                            endTime={job.endTime}
                             finished={expired}
                           />
                           {expired && <div className="household-process-note is-expired">{job.expiredNote}</div>}
@@ -8207,6 +8346,19 @@ export default function AppViews({
                           {isAssigned && job.markDoneNote && (
                             <div className="household-process-note">{job.markDoneNote}</div>
                           )}
+                          {isAssigned &&
+                            hiredApplications
+                              .filter((application) => application.workerConfirmedAt)
+                              .map((application) => (
+                                <CompletionProofs
+                                  key={application.id}
+                                  workerName={application.workerName || application.workerUsername}
+                                  confirmedAt={application.workerConfirmedAt}
+                                  note={application.completionNote}
+                                  proofs={application.completionProofs}
+                                  formatDateTime={formatDateTime}
+                                />
+                              ))}
                           {worker && isAssigned && !worker.fromHireOnly && (
                             <button
                               type="button"
@@ -8269,7 +8421,7 @@ export default function AppViews({
                               Cancel Job
                             </button>
                           )}
-                          {(job.applications || []).length > 0 && (
+                          {(job.complaintRespondentIds || []).length > 0 && (
                             <button
                               type="button"
                               className="household-history-report-link household-process-report-link"
@@ -8450,6 +8602,23 @@ export default function AppViews({
                           {extraSkills > 0 && <span className="muted">+{extraSkills}</span>}
                         </div>
                         {applicant.bio && <p className="gg-applicant-bio">{applicant.bio}</p>}
+                        {applicant.counterOffer && (
+                          <CounterOfferNote
+                            offer={applicant.counterOffer}
+                            rateType={selectedJob.rateType}
+                            formatDate={formatJobDate}
+                            workerName={applicantName}
+                            canDecide={applicant.canDecideCounterOffer}
+                            busy={isActionPending(`counter-offer-${applicant.counterOffer.id}`)}
+                            onDecide={(decision) => handleDecideCounterOffer(applicant.counterOffer.id, decision)}
+                          />
+                        )}
+                        {applicant.agreedRate != null && (
+                          <p className="small text-muted mb-1">
+                            Agreed rate: PHP {Number(applicant.agreedRate).toFixed(2)}{" "}
+                            {String(selectedJob.rateType || "Per Day").toLowerCase()}
+                          </p>
+                        )}
                         <div className="gg-applicant-footnote">
                           <span>{applicant.appliedAt ? `Applied ${formatTimeAgo(applicant.appliedAt)}` : "Applied"}</span>
                           {(isUnavailable || applicant.applicationStatusLabel) && (
@@ -8658,11 +8827,15 @@ export default function AppViews({
             onSubmitted={() => addToast("Complaint submitted. Our admin team will review it.", "success")}
             job={selectedJob}
             role="household"
-            applicants={(selectedJob.applications || []).map((application) => ({
-              id: application.workerId,
-              username: application.workerUsername,
-              name: application.workerName,
-            }))}
+            // Only the workers a complaint may name: hired on this job, which
+            // has started (the backend's complaint_respondent_ids).
+            applicants={(selectedJob.applications || [])
+              .filter((application) => (selectedJob.complaintRespondentIds || []).includes(Number(application.workerId)))
+              .map((application) => ({
+                id: application.workerId,
+                username: application.workerUsername,
+                name: application.workerName,
+              }))}
           />
         )}
       </main>

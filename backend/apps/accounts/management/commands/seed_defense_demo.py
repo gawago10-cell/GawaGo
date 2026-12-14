@@ -394,6 +394,15 @@ class Command(BaseCommand):
                         from_status="pending", to_status="hire_requested", actor=household,
                     )
                     JobStatusEvent.objects.filter(pk=event.pk).update(created_at=applied)
+                if status in ("hired", "completed"):
+                    # The hire itself, as a real hire records it: the admin
+                    # dashboard counts "Workers hired" per month from these,
+                    # and read 0 for every seeded hire without them.
+                    event = JobStatusEvent.objects.create(
+                        job=job, application=application, entity=JobStatusEvent.ENTITY_APPLICATION,
+                        from_status="hire_requested" if invited else "pending", to_status="hired", actor=household,
+                    )
+                    JobStatusEvent.objects.filter(pk=event.pk).update(created_at=applied + timedelta(hours=4))
                 self.applications[(key, worker_name)] = application
             self.jobs[key] = job
 

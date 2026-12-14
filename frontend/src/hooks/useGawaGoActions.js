@@ -16,7 +16,12 @@ import { isConfirmedJobPin } from "./useHouseholdJobLocation";
 import { householdJobFormErrors } from "../utils/jobFormValidation";
 import { serverProfileFieldErrors } from "../utils/profileValidation";
 import { askReason, confirmDialog } from "../components/AppDialogs";
-import { withdrawApplication } from "../services/backendDataService";
+import {
+  confirmWorkFinished,
+  decideCounterOffer,
+  proposeCounterOffer,
+  withdrawApplication,
+} from "../services/backendDataService";
 
 function omitSensitiveAccountFields(account) {
   const { password, confirmPassword, ...safeAccount } = account;
@@ -362,6 +367,54 @@ export function useGawaGoActions({
   // The worker steps away (fourth scan, 2026-11-01): a pending application
   // is taken back after a confirm; a hire is given up before the job starts,
   // with a reason the household reads.
+  // The worker says the work is finished, with optional proof. Throws on a
+  // refusal so the dialog can show the reason and stay open.
+  // Posts a cancelled job again on new dates (panel feedback, 2026-12-07).
+  // Throws on a refusal (an unverified account, a posting block) so the
+  // dialog can show the reason.
+  async function handleRepostJob(job, { jobStartDate, jobEndDate }) {
+    const response = await apiRequest(`jobs/${job.id}/repost/`, {
+      method: "POST",
+      auth: true,
+      body: { job_start_date: jobStartDate, job_end_date: jobEndDate || null },
+    });
+    const data = await readResponseData(response);
+    if (!response.ok) {
+      throw new Error(getApiErrorMessage(data, "Unable to post this job again."));
+    }
+    await refreshJobsFromBackend();
+    return normalizeBackendJob(data);
+  }
+  // The worker proposes different terms; throws so the dialog shows why not.
+  async function handleProposeCounterOffer(applicationId, details) {
+    try {
+      await proposeCounterOffer(applicationId, details);
+    } finally {
+      await refreshJobsFromBackend();
+    }
+  }
+  // The household answers an offer.
+  function handleDecideCounterOffer(offerId, decision) {
+    runExclusive(`counter-offer-${offerId}`, async () => {
+      try {
+        await decideCounterOffer(offerId, decision);
+      } catch (error) {
+        window.alert(error.message || "Unable to answer this offer. Please try again.");
+      } finally {
+        await refreshJobsFromBackend();
+      }
+    });
+  }
+  async function handleConfirmWorkFinished(applicationId, details) {
+    if (!applicationId || !isNumericIdentifier(applicationId)) {
+      throw new Error("This job is not synced with the backend yet. Please refresh and try again.");
+    }
+    try {
+      await confirmWorkFinished(applicationId, details);
+    } finally {
+      await refreshJobsFromBackend();
+    }
+  }
   async function handleWorkerWithdraw(job) {
     if (!job?.applicationId || !isNumericIdentifier(job.applicationId)) {
       window.alert("This application is not synced with the backend yet. Please refresh and try again.");
@@ -1625,6 +1678,9 @@ export function useGawaGoActions({
     }
     setIfChanged("job_start_date", form.jobStartDate, job.jobStartDate);
     setIfChanged("job_end_date", form.jobEndDate || null, job.jobEndDate || null);
+    setIfChanged("start_time", form.startTime || null, job.startTime || null);
+    setIfChanged("end_time", form.endTime || null, job.endTime || null);
+    setIfChanged("requirements", (form.requirements || "").trim(), job.requirements || "");
     // Working days are no longer typed in: the dates set how long a job
     // runs. A job posted with a count keeps it until its dates change to
     // include an end date, then drops it, so the old count can't conflict
@@ -1793,6 +1849,9 @@ export function useGawaGoActions({
         worker_slots: getWorkersNeeded(householdJobForm),
         job_start_date: householdJobForm.jobStartDate || null,
         job_end_date: householdJobForm.jobEndDate || null,
+        start_time: householdJobForm.startTime || null,
+        end_time: householdJobForm.endTime || null,
+        requirements: householdJobForm.requirements.trim(),
         max_distance_km: distanceKmMap[geoBoundary] || 1.0,
         geographic_boundary: geoBoundary,
       };
@@ -1847,6 +1906,9 @@ export function useGawaGoActions({
             workersNeeded: "1",
             jobStartDate: "",
             jobEndDate: "",
+            startTime: "",
+            endTime: "",
+            requirements: "",
             geographicBoundary: "1km",
           });
           if (postedJobForMatching) {
@@ -2081,6 +2143,10 @@ export function useGawaGoActions({
     handleHireWorker,
     handleWorkerHireDecision,
     handleWorkerWithdraw,
+    handleConfirmWorkFinished,
+    handleProposeCounterOffer,
+    handleDecideCounterOffer,
+    handleRepostJob,
     handleRejectApplication,
     handleLoginSubmit,
     handleWorkerRegisterSubmit,

@@ -26,6 +26,88 @@ TextStyle webFormText(
   letterSpacing: 0,
 );
 
+/// The browser's file input in a form-control: "Choose File | No file
+/// chosen" in a 38 px beige box, the button part on the card colour.
+/// [multiple] reads "Choose Files"; [names] are the files picked, shown the
+/// way a browser shows them (the name, or "3 files").
+class WebFileBox extends StatelessWidget {
+  const WebFileBox({
+    super.key,
+    required this.label,
+    required this.names,
+    required this.onPick,
+    this.multiple = false,
+  });
+
+  /// The field's label, read out with the box.
+  final String label;
+  final List<String> names;
+
+  /// Null while the form is busy.
+  final VoidCallback? onPick;
+  final bool multiple;
+
+  @override
+  Widget build(BuildContext context) {
+    final button = multiple ? 'Choose Files' : 'Choose File';
+    final chosen = names.isEmpty
+        ? 'No file chosen'
+        : names.length == 1
+        ? names.first
+        : '${names.length} files';
+    return Semantics(
+      // Its own node, or the label merges into the panel around it.
+      container: true,
+      button: true,
+      enabled: onPick != null,
+      label: '$label, $button, $chosen',
+      // excludeSemantics drops the InkWell's action too, so it is given here.
+      onTap: onPick,
+      excludeSemantics: true,
+      child: Material(
+        color: GawaGoColors.input,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(10),
+          side: const BorderSide(color: GawaGoColors.inputBorder),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onPick,
+          child: SizedBox(
+            height: 38,
+            child: Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  alignment: Alignment.center,
+                  decoration: const BoxDecoration(
+                    color: GawaGoColors.surface,
+                    border: Border(
+                      right: BorderSide(color: GawaGoColors.inputBorder),
+                    ),
+                  ),
+                  child: Text(button, style: webFormText(16)),
+                ),
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    child: Text(
+                      chosen,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: webFormText(16),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// The web's input box: 38 px, beige fill, 10 px corners; red with a soft
 /// ring when invalid.
 class WebTextBox extends StatelessWidget {
@@ -37,6 +119,7 @@ class WebTextBox extends StatelessWidget {
     this.lines = 1,
     this.maxLength,
     this.invalid = false,
+    this.minHeight,
   });
 
   final TextEditingController controller;
@@ -46,12 +129,23 @@ class WebTextBox extends StatelessWidget {
   final int? maxLength;
   final bool invalid;
 
+  /// A textarea's CSS min-height. Post a Job's are 76 px, so its two-line
+  /// box is taller than two lines and shows a third line of a long hint,
+  /// cut off at the edge, as the website does.
+  final double? minHeight;
+
   @override
   Widget build(BuildContext context) {
     // The box draws the fill, border and ring; the field inside is bare, so
     // its lines are the web's 24 px (16 px text at 1.5) and one line makes
     // the box 38 px, three make it 86 px.
+    final natural = lines * 24.0 + 12 + 2;
+    final fixedHeight = minHeight != null && minHeight! > natural
+        ? minHeight
+        : null;
     return Container(
+      height: fixedHeight,
+      clipBehavior: fixedHeight == null ? Clip.none : Clip.antiAlias,
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
       decoration: BoxDecoration(
         color: GawaGoColors.input,
@@ -66,8 +160,12 @@ class WebTextBox extends StatelessWidget {
       child: TextField(
         controller: controller,
         keyboardType: keyboardType,
-        minLines: lines,
-        maxLines: lines,
+        // A box taller than its lines fills its height and scrolls, like a
+        // textarea.
+        minLines: fixedHeight == null ? lines : null,
+        maxLines: fixedHeight == null ? lines : null,
+        expands: fixedHeight != null,
+        textAlignVertical: fixedHeight == null ? null : TextAlignVertical.top,
         maxLength: maxLength,
         style: webFormText(16),
         strutStyle: const StrutStyle(
@@ -91,6 +189,7 @@ class WebTextBox extends StatelessWidget {
           focusedErrorBorder: InputBorder.none,
           counterText: '',
           hintText: hint,
+          hintMaxLines: fixedHeight == null ? null : lines + 1,
           hintStyle: webFormText(16, color: GawaGoColors.textFaint),
         ),
       ),

@@ -170,4 +170,27 @@ void main() {
     expect(find.text('ENDED'), findsOneWidget);
     expect(find.text('Mon, Nov 2, 2026'), findsOneWidget);
   });
+  test('formatClock and jobHoursText read times like the web', () {
+    expect(formatClock('08:30'), '8:30 AM');
+    expect(formatClock('00:05:00'), '12:05 AM');
+    expect(formatClock('17:00'), '5:00 PM');
+    expect(formatClock(''), '');
+    expect(jobHoursText('08:00', '17:00'), '8:00 AM to 5:00 PM');
+    expect(jobHoursText('08:00', null), '');
+  });
+
+  testWidgets('shows the hours beside the working days', (tester) async {
+    await _pump(
+      tester,
+      JobScheduleBox(
+        startDate: '2026-11-03',
+        endDate: '2026-11-05',
+        workingDays: 3,
+        startTime: '08:00',
+        endTime: '17:00',
+        today: today,
+      ),
+    );
+    expect(find.text('8:00 AM to 5:00 PM · 3 working days'), findsOneWidget);
+  });
 }

@@ -60,8 +60,10 @@ class WorkerMatchRing extends StatelessWidget {
   }
 }
 
-/// Five stars plus the numeric rating and review count. Falls back to
-/// "No ratings yet" so a new worker doesn't read as a zero-star one.
+/// Five stars plus the numeric rating and review count, as the website's
+/// `gg-star-row`: leaf stars for the rating, pale ones for the rest, and
+/// "No ratings yet" beside five pale stars so a new worker doesn't read as a
+/// zero-star one.
 class WorkerStarRow extends StatelessWidget {
   const WorkerStarRow({
     super.key,
@@ -74,6 +76,14 @@ class WorkerStarRow extends StatelessWidget {
   final int ratingCount;
   final double starSize;
 
+  static const _emptyStar = Color(0xFFD9D4C8);
+  static const _textStyle = TextStyle(
+    color: GawaGoColors.inkMuted,
+    fontSize: 13.28,
+    height: 1.5,
+    letterSpacing: 0,
+  );
+
   static double? parseRating(String label) {
     final match = RegExp(r'\d+(\.\d+)?').firstMatch(label);
     if (match == null) return null;
@@ -84,42 +94,40 @@ class WorkerStarRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final value = parseRating(ratingLabel);
-    if (value == null) {
-      return const Text(
-        'No ratings yet',
-        style: TextStyle(color: GawaGoColors.textMuted, fontSize: 12),
-      );
-    }
-    final rounded = value.round();
+    final rounded = value?.round() ?? 0;
     return Row(
       mainAxisSize: MainAxisSize.min,
+      spacing: 2.4,
       children: [
         ...List.generate(
           5,
           (index) => Icon(
-            index < rounded ? Icons.star_rounded : Icons.star_border_rounded,
-            size: starSize + 3,
-            color: GawaGoColors.leafDeep,
+            Icons.star_rounded,
+            size: starSize,
+            color: index < rounded ? GawaGoColors.primary : _emptyStar,
           ),
         ),
-        const SizedBox(width: 4),
-        Text(
-          value.toStringAsFixed(1),
-          style: const TextStyle(
-            color: GawaGoColors.ink,
-            fontSize: 12.5,
-            fontWeight: FontWeight.w800,
-          ),
-        ),
-        if (ratingCount > 0) ...[
-          const SizedBox(width: 3),
-          Text(
-            '($ratingCount)',
-            style: const TextStyle(
-              color: GawaGoColors.textMuted,
-              fontSize: 12.5,
+        if (value == null)
+          const Padding(
+            padding: EdgeInsets.only(left: 3.2),
+            child: Text('No ratings yet', style: _textStyle),
+          )
+        else ...[
+          Padding(
+            padding: const EdgeInsets.only(left: 4.8),
+            child: Text(
+              value.toStringAsFixed(1),
+              style: _textStyle.copyWith(
+                color: GawaGoColors.ink,
+                fontWeight: FontWeight.w800,
+              ),
             ),
           ),
+          if (ratingCount > 0)
+            Padding(
+              padding: const EdgeInsets.only(left: 3.2),
+              child: Text('($ratingCount)', style: _textStyle),
+            ),
         ],
       ],
     );
@@ -179,14 +187,12 @@ class WorkerPhoto extends StatelessWidget {
   }
 }
 
+/// The first two letters of the name, as the website's worker photos show
+/// them ("Ana Villareal" reads "AN").
 String _initials(String value) {
   final trimmed = value.trim();
   if (trimmed.isEmpty) return 'W';
-  final parts = trimmed.split(RegExp(r'\s+'));
-  if (parts.length == 1) {
-    return parts.first.substring(0, 1).toUpperCase();
-  }
-  return (parts.first.substring(0, 1) + parts[1].substring(0, 1)).toUpperCase();
+  return trimmed.substring(0, trimmed.length < 2 ? trimmed.length : 2).toUpperCase();
 }
 
 class _SkillChips extends StatelessWidget {
@@ -207,8 +213,8 @@ class _SkillChips extends StatelessWidget {
   Widget build(BuildContext context) {
     final extra = skills.length - visible;
     return Wrap(
-      spacing: 6,
-      runSpacing: 6,
+      spacing: 6.4,
+      runSpacing: 6.4,
       children: [
         if (otherSkill) const _Chip(label: 'Different skill', solidOther: true),
         ...skills
@@ -235,19 +241,33 @@ class _Chip extends StatelessWidget {
   final bool other;
   final bool solidOther;
 
+  // The website's skill chips on both lists (`.gg-match-skills span`,
+  // `.gg-applicant-tags span`): outlined, a faint leaf fill, 12.48 px.
+  static const _leafFill = Color(0x1F9EBF5E);
+  static const _mutedFill = Color(0x0F1F2A19);
+
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      padding: const EdgeInsets.symmetric(horizontal: 13.6, vertical: 4.8),
       decoration: BoxDecoration(
         color: solidOther
             ? GawaGoColors.otherSkill
             : other
             ? GawaGoColors.otherSkillTint
             : muted
-            ? GawaGoColors.surfaceMuted
-            : GawaGoColors.leafTint,
+            ? _mutedFill
+            : _leafFill,
         borderRadius: BorderRadius.circular(999),
+        border: Border.all(
+          color: solidOther
+              ? GawaGoColors.otherSkill
+              : other
+              ? GawaGoColors.otherSkillLine
+              : muted
+              ? GawaGoColors.lineStrong
+              : GawaGoColors.leafLine,
+        ),
       ),
       child: Text(
         label,
@@ -257,10 +277,12 @@ class _Chip extends StatelessWidget {
               : other
               ? GawaGoColors.otherSkillText
               : muted
-              ? GawaGoColors.textMuted
+              ? GawaGoColors.inkMuted
               : GawaGoColors.leafDeep,
-          fontSize: 11.5,
-          fontWeight: solidOther ? FontWeight.w800 : FontWeight.w700,
+          fontSize: 12.48,
+          height: 1.5,
+          letterSpacing: 0,
+          fontWeight: solidOther ? FontWeight.w800 : FontWeight.w600,
         ),
       ),
     );
@@ -657,7 +679,22 @@ class ApplicantCard extends StatelessWidget {
     required this.onAccept,
     this.invited = false,
     this.onWithdrawInvite,
+    this.extra,
+    this.stageLabel,
+    this.agreedRateLabel = '',
+    this.acceptBlockedLabel,
+    this.hired = false,
   });
+
+  /// Anything shown under the bio, e.g. the worker's counter offer.
+  final Widget? extra;
+
+  /// The application's stage ("Pending", "Hired", ...), shown as an outlined
+  /// pill on every card as on the website. [statusLabel] wins when set.
+  final String? stageLabel;
+
+  /// "Agreed rate: PHP 650.00 per day" once a counter offer was accepted.
+  final String agreedRateLabel;
 
   /// Reads "Invited ..." instead of "Applied ...".
   final bool invited;
@@ -680,28 +717,46 @@ class ApplicantCard extends StatelessWidget {
   final String appliedAgo;
   final bool isTopMatch;
 
-  /// "Hired"/"Hire Requested" etc. -- when set, the responses are spent and
-  /// only the profile stays reachable.
+  /// Shown in the stage pill instead of [stageLabel] ("Not available right
+  /// now" for a suspended worker, say).
   final String? statusLabel;
+
+  /// Set when the household can't accept this applicant: the third button is
+  /// greyed out and reads this instead ("Hired", "Waiting for worker", "Not
+  /// available"), as on the website.
+  final String? acceptBlockedLabel;
+
+  /// A hired worker has nothing left to decline, so the first button goes.
+  final bool hired;
   final VoidCallback onDecline;
   final VoidCallback onViewProfile;
   final VoidCallback onAccept;
 
+  // The website's `gg-applicant-*` sizes: 16 px padding, 12 px between the
+  // card's blocks, a 64 px photo and a 58 px match ring.
+  static const _gap = SizedBox(height: 12);
+  static const _statStyle = TextStyle(
+    color: GawaGoColors.inkMuted,
+    fontSize: 13.28,
+    height: 1.5,
+    letterSpacing: 0,
+  );
+
   @override
   Widget build(BuildContext context) {
-    final settled = statusLabel != null;
+    final pill = statusLabel ?? stageLabel;
     return Container(
       decoration: BoxDecoration(
         color: GawaGoColors.surface,
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: _cardBorder),
+        border: Border.all(color: GawaGoColors.line),
       ),
       clipBehavior: Clip.antiAlias,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(14, 14, 14, 12),
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 14.4),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -710,10 +765,11 @@ class ApplicantCard extends StatelessWidget {
                     WorkerPhoto(
                       photoUrl: photoUrl,
                       name: name,
-                      size: 54,
+                      size: 64,
                       radius: 12,
+                      fontSize: 16.8,
                     ),
-                    const SizedBox(width: 12),
+                    const SizedBox(width: 13.6),
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -723,37 +779,39 @@ class ApplicantCard extends StatelessWidget {
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(
+                              fontFamily: GawaGoColors.fontHeading,
                               color: GawaGoColors.ink,
-                              fontSize: 15.5,
-                              fontWeight: FontWeight.w900,
+                              fontSize: 16.8,
+                              height: 1.2,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: -0.168,
                             ),
                           ),
-                          const SizedBox(height: 2),
+                          const SizedBox(height: 2.4),
                           Text(
                             locationLabel.isEmpty
                                 ? 'Location not set'
                                 : locationLabel,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              color: GawaGoColors.textMuted,
-                              fontSize: 12,
-                            ),
+                            style: _statStyle,
                           ),
                         ],
                       ),
                     ),
                     if (matchScore != null) ...[
-                      const SizedBox(width: 8),
+                      const SizedBox(width: 13.6),
                       Column(
                         children: [
-                          WorkerMatchRing(score: matchScore!, size: 48),
-                          const SizedBox(height: 2),
+                          WorkerMatchRing(score: matchScore!, size: 58),
+                          const SizedBox(height: 2.4),
                           const Text(
                             'match',
                             style: TextStyle(
-                              color: GawaGoColors.textMuted,
-                              fontSize: 10.5,
+                              color: GawaGoColors.inkMuted,
+                              fontSize: 10.88,
+                              height: 1.5,
+                              letterSpacing: 0,
                             ),
                           ),
                         ],
@@ -761,19 +819,24 @@ class ApplicantCard extends StatelessWidget {
                     ],
                   ],
                 ),
-                const SizedBox(height: 10),
+                _gap,
                 Wrap(
-                  spacing: 8,
-                  runSpacing: 6,
+                  spacing: 11.2,
+                  runSpacing: 11.2,
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
                     if (verified)
-                      const CircleAvatar(
-                        radius: 9,
-                        backgroundColor: GawaGoColors.primary,
-                        child: Icon(
-                          Icons.check,
-                          size: 11,
+                      Container(
+                        width: 20.8,
+                        height: 20.8,
+                        alignment: Alignment.center,
+                        decoration: const BoxDecoration(
+                          color: GawaGoColors.primary,
+                          shape: BoxShape.circle,
+                        ),
+                        child: const Icon(
+                          Icons.check_rounded,
+                          size: 13,
                           color: GawaGoColors.onPrimary,
                         ),
                       ),
@@ -784,80 +847,90 @@ class ApplicantCard extends StatelessWidget {
                     if (rateLabel.isNotEmpty)
                       Text(
                         rateLabel,
-                        style: const TextStyle(
+                        style: _statStyle.copyWith(
                           color: GawaGoColors.ink,
-                          fontSize: 12.5,
                           fontWeight: FontWeight.w700,
                         ),
                       ),
                     Text(
                       '$completedJobs ${completedJobs == 1 ? 'job' : 'jobs'}',
-                      style: const TextStyle(
-                        color: GawaGoColors.textMuted,
-                        fontSize: 12.5,
-                      ),
+                      style: _statStyle,
                     ),
                   ],
                 ),
                 if (skills.isNotEmpty) ...[
-                  const SizedBox(height: 10),
+                  _gap,
                   _SkillChips(skills: skills, visible: 3),
                 ],
                 if (bio.trim().isNotEmpty) ...[
-                  const SizedBox(height: 10),
+                  _gap,
                   Text(
                     bio.trim(),
-                    maxLines: 3,
-                    overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
-                      color: GawaGoColors.textMuted,
-                      fontSize: 12.5,
-                      height: 1.35,
+                      color: GawaGoColors.inkMuted,
+                      fontSize: 13.92,
+                      height: 1.5,
+                      letterSpacing: 0,
                     ),
                   ),
                 ],
-                const SizedBox(height: 10),
+                // The note brings 8 px of its own.
+                if (extra != null) ...[const SizedBox(height: 4), extra!],
+                if (agreedRateLabel.isNotEmpty) ...[
+                  _gap,
+                  Text(
+                    agreedRateLabel,
+                    style: const TextStyle(
+                      color: GawaGoColors.inkMuted,
+                      fontSize: 14,
+                      height: 1.5,
+                      letterSpacing: 0,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                ],
+                _gap,
+                // Spread like the website's footnote: "Applied ..." on the
+                // left, the stage, then "Top match" at the far right.
                 Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  spacing: 12,
                   children: [
-                    Expanded(
+                    Flexible(
                       child: Text(
                         '${invited ? 'Invited' : 'Applied'}'
                         '${appliedAgo.isEmpty ? '' : ' $appliedAgo'}',
                         style: const TextStyle(
-                          color: GawaGoColors.textMuted,
-                          fontSize: 11.5,
+                          color: GawaGoColors.inkMuted,
+                          fontSize: 12.48,
+                          height: 1.5,
+                          letterSpacing: 0,
                         ),
                       ),
                     ),
+                    if (pill != null) _StagePill(label: pill),
                     // The list is in Smart Matching order; this marks the
-                    // highest AI score, so it says so.
+                    // highest score, so it says so.
                     if (isTopMatch) const _SoftPill(label: 'Top match'),
-                    if (settled) ...[
-                      if (isTopMatch) const SizedBox(width: 6),
-                      _SoftPill(label: statusLabel!),
-                    ],
                   ],
                 ),
               ],
             ),
           ),
-          const Divider(height: 1, color: _cardBorder),
+          const Divider(height: 1, color: GawaGoColors.line),
           IntrinsicHeight(
             child: Row(
               children: [
-                if (!settled) ...[
+                if (!hired) ...[
                   Expanded(
-                    child: _CardAction(label: 'Decline', onPressed: onDecline),
+                    child: onWithdrawInvite != null
+                        ? _CardAction(
+                            label: 'Withdraw invite',
+                            onPressed: onWithdrawInvite,
+                          )
+                        : _CardAction(label: 'Decline', onPressed: onDecline),
                   ),
-                  const VerticalDivider(width: 1, color: _cardBorder),
-                ] else if (onWithdrawInvite != null) ...[
-                  Expanded(
-                    child: _CardAction(
-                      label: 'Withdraw invite',
-                      onPressed: onWithdrawInvite!,
-                    ),
-                  ),
-                  const VerticalDivider(width: 1, color: _cardBorder),
+                  const VerticalDivider(width: 1, color: GawaGoColors.line),
                 ],
                 Expanded(
                   child: _CardAction(
@@ -865,16 +938,14 @@ class ApplicantCard extends StatelessWidget {
                     onPressed: onViewProfile,
                   ),
                 ),
-                if (!settled) ...[
-                  const VerticalDivider(width: 1, color: _cardBorder),
-                  Expanded(
-                    child: _CardAction(
-                      label: 'Accept',
-                      onPressed: onAccept,
-                      filled: true,
-                    ),
+                const VerticalDivider(width: 1, color: GawaGoColors.primary),
+                Expanded(
+                  child: _CardAction(
+                    label: acceptBlockedLabel ?? 'Accept',
+                    onPressed: acceptBlockedLabel == null ? onAccept : null,
+                    filled: true,
                   ),
-                ],
+                ),
               ],
             ),
           ),
@@ -892,26 +963,33 @@ class _CardAction extends StatelessWidget {
   });
 
   final String label;
-  final VoidCallback onPressed;
+
+  /// Null greys the button out (the website's 0.65 opacity).
+  final VoidCallback? onPressed;
   final bool filled;
 
   @override
   Widget build(BuildContext context) {
-    return Material(
-      color: filled ? GawaGoColors.primary : GawaGoColors.surface,
-      child: InkWell(
-        onTap: onPressed,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 6),
-          child: Text(
-            label,
-            textAlign: TextAlign.center,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              color: filled ? GawaGoColors.onPrimary : GawaGoColors.ink,
-              fontSize: 12.5,
-              fontWeight: FontWeight.w800,
+    return Opacity(
+      opacity: onPressed == null ? 0.65 : 1,
+      child: Material(
+        color: filled ? GawaGoColors.primary : GawaGoColors.surface,
+        child: InkWell(
+          onTap: onPressed,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 13.6, horizontal: 8),
+            child: Text(
+              label,
+              textAlign: TextAlign.center,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: filled ? GawaGoColors.onPrimary : GawaGoColors.inkMuted,
+                fontSize: 13.6,
+                height: 1.5,
+                fontWeight: FontWeight.w700,
+                letterSpacing: 0,
+              ),
             ),
           ),
         ),
@@ -920,6 +998,35 @@ class _CardAction extends StatelessWidget {
   }
 }
 
+/// The website's `gg-applicant-stage`: an outlined pill in muted ink.
+class _StagePill extends StatelessWidget {
+  const _StagePill({required this.label});
+
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 13.6, vertical: 4.8),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: GawaGoColors.line),
+      ),
+      child: Text(
+        label,
+        maxLines: 1,
+        style: const TextStyle(
+          color: GawaGoColors.inkMuted,
+          fontSize: 12.48,
+          fontWeight: FontWeight.w600,
+          letterSpacing: 0,
+        ),
+      ),
+    );
+  }
+}
+
+/// The website's `gg-applicant-top` ("Top match"): a leaf-tinted pill.
 class _SoftPill extends StatelessWidget {
   const _SoftPill({required this.label});
 
@@ -928,17 +1035,19 @@ class _SoftPill extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 13.6, vertical: 4.8),
       decoration: BoxDecoration(
         color: GawaGoColors.leafTint,
         borderRadius: BorderRadius.circular(999),
       ),
       child: Text(
         label,
+        maxLines: 1,
         style: const TextStyle(
           color: GawaGoColors.leafDeep,
-          fontSize: 11,
-          fontWeight: FontWeight.w800,
+          fontSize: 12.48,
+          fontWeight: FontWeight.w700,
+          letterSpacing: 0,
         ),
       ),
     );

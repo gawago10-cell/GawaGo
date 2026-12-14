@@ -69,6 +69,7 @@ class _ReportIssueDialogState extends State<_ReportIssueDialog> {
   final _otherType = TextEditingController();
   final _description = TextEditingController();
   final List<String> _evidencePaths = [];
+  XFile? _video;
   bool _submitting = false;
   String? _error;
 
@@ -76,6 +77,27 @@ class _ReportIssueDialogState extends State<_ReportIssueDialog> {
   // The backend's image limit (apps.common.uploads.MAX_IMAGE_BYTES); checked
   // here so an oversized photo is refused now, not after a long upload.
   static const _maxEvidenceBytes = 5 * 1024 * 1024;
+  static const _maxVideoBytes = 10 * 1024 * 1024;
+
+  Future<void> _pickVideo() async {
+    const group = XTypeGroup(
+      label: 'Video evidence',
+      extensions: ['mp4', 'mov', 'm4v', 'webm'],
+    );
+    final file = await openFile(acceptedTypeGroups: [group]);
+    if (file == null) return;
+    if (await file.length() > _maxVideoBytes) {
+      if (mounted) {
+        setState(() => _error = 'The video is over 10 MB. Record a shorter clip.');
+      }
+      return;
+    }
+    if (!mounted) return;
+    setState(() {
+      _video = file;
+      _error = null;
+    });
+  }
 
   Future<void> _pickEvidence() async {
     const group = XTypeGroup(
@@ -151,6 +173,7 @@ class _ReportIssueDialogState extends State<_ReportIssueDialog> {
         otherType: _complaintType == 'other' ? _otherType.text.trim() : '',
         description: _description.text.trim(),
         evidencePaths: _evidencePaths,
+        videoPath: _video?.path,
       );
       if (mounted) Navigator.of(context).pop(true);
     } catch (error) {
@@ -462,6 +485,25 @@ class _ReportIssueDialogState extends State<_ReportIssueDialog> {
                       .toList(),
                 ),
               ],
+              const SizedBox(height: 14),
+              _optionalLabel('Video evidence'),
+              OutlinedButton.icon(
+                onPressed: _submitting ? null : _pickVideo,
+                icon: const Icon(Icons.videocam_outlined, size: 18),
+                label: Text(
+                  _video == null
+                      ? 'Add a short video (up to 10 MB)'
+                      : _video!.name,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              if (_video != null)
+                TextButton(
+                  onPressed: _submitting
+                      ? null
+                      : () => setState(() => _video = null),
+                  child: const Text('Remove video'),
+                ),
               if (_error != null) ...[
                 const SizedBox(height: 10),
                 Text(

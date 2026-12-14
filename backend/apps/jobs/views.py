@@ -1,17 +1,23 @@
+import mimetypes
 from decimal import Decimal, InvalidOperation
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.db import transaction
+from django.http import FileResponse, Http404
 from django.shortcuts import get_object_or_404
+from django.utils.dateparse import parse_date
 from pathlib import Path
 from rest_framework import status, viewsets
+from rest_framework.decorators import action
 from rest_framework.exceptions import PermissionDenied, ValidationError
+from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from apps.jobs.models import JobApplication, JobImage, JobPosting
+from apps.jobs.counter_offers import CounterOfferError, decide_counter_offer, propose_counter_offer
+from apps.jobs.models import CompletionProof, CounterOffer, JobApplication, JobImage, JobPosting
 from apps.jobs.serializers import (
     JobApplicationCreateSerializer,
     JobApplicationSerializer,
@@ -21,6 +27,7 @@ from apps.jobs.serializers import (
     applicant_sort_key,
 )
 from apps.jobs.services import (
+    CompletionConfirmationError,
     HiringApplicationStateError,
     HiringCapacityReached,
     HiringHouseholdSuspendedError,
@@ -32,6 +39,7 @@ from apps.jobs.services import (
     WithdrawError,
     close_open_applications,
     complete_job,
+    confirm_work_finished,
     format_job_days,
     get_user_display_name,
     hire_application,
@@ -58,7 +66,7 @@ from apps.accounts.models import UserProfile, currently_suspended_q
 from apps.common.audit import log_admin_action
 from apps.common.models import AdminActionLog
 from apps.common.pagination import paginated_response
-from apps.common.uploads import UploadRejected, validate_image_upload
+from apps.common.uploads import UploadRejected, validate_image_upload, validate_video_upload
 from apps.jobs.statuses import get_job_stage, get_stage_label
 
 # AGENTS.md allows up to five reference photos on a job; the API used to take
@@ -224,6 +232,11 @@ class JobViewSet(viewsets.ModelViewSet):
                 validate_image_upload(image_file)
             except UploadRejected as rejected:
                 return Response({"detail": str(rejected)}, status=status.HTTP_400_BAD_REQUEST)
+        return self._post_job(request, serializer, image_files)
+
+    def _post_job(self, request, serializer, image_files):
+        """The trust gates and the create itself, shared by posting a job and
+        reposting a cancelled one (panel feedback, 2026-12-07)."""
         household = request.user
         auth_payload = request.auth if isinstance(request.auth, dict) else {}
         household_profile = ensure_household_profile(household, auth_payload.get("role", ""))
@@ -275,6 +288,58 @@ class JobViewSet(viewsets.ModelViewSet):
                 )
         return Response(JobPostingSerializer(job, context={"request": request}).data, status=status.HTTP_201_CREATED)
 
+    @action(detail=True, methods=["post"], url_path="repost")
+    def repost(self, request, pk=None):
+        """POST /api/jobs/<id>/repost/ {job_start_date, job_end_date?}
+
+        Posts a new job with a cancelled (or lapsed, never-hired) job's
+        details, on new dates. The same gates as posting a job apply."""
+        source = get_object_or_404(JobPosting, pk=pk, household=request.user)
+        never_hired = not source.applications.filter(
+            status__in=[JobApplication.STATUS_HIRED, JobApplication.STATUS_COMPLETED]
+        ).exists()
+        reopenable = source.status == JobPosting.STATUS_CANCELLED or (
+            source.status == JobPosting.STATUS_OPEN and job_has_lapsed(source) and never_hired
+        )
+        if not reopenable:
+            return Response(
+                {"detail": "Only a cancelled job, or one that passed with nobody hired, can be posted again."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        start = request.data.get("job_start_date")
+        if not start:
+            return Response(
+                {"job_start_date": "Choose the day the job starts."}, status=status.HTTP_400_BAD_REQUEST
+            )
+        end = request.data.get("job_end_date") or None
+        if not end and source.job_start_date and source.job_end_date:
+            # Keep the job as long as it was.
+            parsed_start = parse_date(str(start))
+            if parsed_start:
+                end = (parsed_start + (source.job_end_date - source.job_start_date)).isoformat()
+        data = {
+            "title": source.title,
+            "job_type": source.job_type,
+            "required_skill": source.required_skill,
+            "schedule_type": source.schedule_type,
+            "description": source.description,
+            "location_label": source.location_label,
+            "latitude": str(source.latitude),
+            "longitude": str(source.longitude),
+            "service_rate": str(source.service_rate),
+            "rate_type": source.rate_type,
+            "worker_slots": source.worker_slots,
+            "job_start_date": start,
+            "job_end_date": end,
+            "start_time": source.start_time.strftime("%H:%M") if source.start_time else None,
+            "end_time": source.end_time.strftime("%H:%M") if source.end_time else None,
+            "requirements": source.requirements,
+            "geographic_boundary": source.geographic_boundary or "1km",
+        }
+        serializer = JobCreateSerializer(data=data)
+        serializer.is_valid(raise_exception=True)
+        return self._post_job(request, serializer, [])
+
     def _create_job(self, household, data, image_files):
         job = JobPosting.objects.create(
             household=household,
@@ -294,6 +359,9 @@ class JobViewSet(viewsets.ModelViewSet):
             job_start_date=data.get("job_start_date"),
             job_end_date=data.get("job_end_date"),
             estimated_working_days=data.get("estimated_working_days"),
+            start_time=data.get("start_time"),
+            end_time=data.get("end_time"),
+            requirements=data.get("requirements", ""),
             max_distance_km=data.get("max_distance_km", 1.0),
             geographic_boundary=data.get("geographic_boundary", "1km"),
         )
@@ -936,6 +1004,143 @@ class JobApplicationDecisionView(APIView):
                 action_url=f"/household/jobs/{application.job_id}",
             )
         return Response(JobApplicationSerializer(application, context=write_response_context(request)).data)
+
+
+class JobApplicationConfirmCompletionView(APIView):
+    """POST /api/jobs/applications/<id>/confirm-completion/ (multipart)
+    note, photos (repeatable), video (one)
+
+    The worker's confirmation that the work is finished, with optional proof.
+    The household's confirmation is marking the job done. See
+    apps.jobs.services.confirm_work_finished (panel feedback, 2026-12-07)."""
+
+    permission_classes = [IsAuthenticated]
+    parser_classes = [JSONParser, MultiPartParser, FormParser]
+
+    def post(self, request, pk):
+        application = (
+            JobApplication.objects.select_related("job", "job__household", "worker").filter(pk=pk).first()
+        )
+        if not application:
+            return Response({"detail": "Application not found."}, status=status.HTTP_404_NOT_FOUND)
+        if application.worker_id != request.user.id:
+            return Response(
+                {"detail": "Only the worker on this application can confirm the work."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        proofs = []
+        try:
+            for photo in request.FILES.getlist("photos"):
+                validate_image_upload(photo)
+                proofs.append((photo, CompletionProof.KIND_PHOTO))
+            for video in request.FILES.getlist("video"):
+                validate_video_upload(video)
+                proofs.append((video, CompletionProof.KIND_VIDEO))
+        except UploadRejected as rejected:
+            return Response({"detail": str(rejected)}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            confirm_work_finished(application, request.user, request.data.get("note", ""), proofs)
+        except CompletionConfirmationError as refused:
+            return Response({"detail": str(refused)}, status=status.HTTP_400_BAD_REQUEST)
+        application.refresh_from_db()
+        return Response(JobApplicationSerializer(application, context=write_response_context(request)).data)
+
+
+def _counter_offer_payload(application, request):
+    return JobApplicationSerializer(application, context=write_response_context(request)).data
+
+
+class JobApplicationCounterOfferView(APIView):
+    """POST /api/jobs/applications/<id>/counter-offer/ {rate?, start_date?, message?}
+
+    The worker proposes a different rate and/or start date on their
+    application or invitation (panel feedback, 2026-12-07)."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, pk):
+        application = (
+            JobApplication.objects.select_related("job", "job__household", "worker").filter(pk=pk).first()
+        )
+        if not application or application.worker_id != request.user.id:
+            return Response({"detail": "Application not found."}, status=status.HTTP_404_NOT_FOUND)
+        start_raw = request.data.get("start_date")
+        start_date = None
+        if start_raw:
+            start_date = parse_date(str(start_raw))
+            if start_date is None:
+                return Response(
+                    {"detail": "Use a real date in YYYY-MM-DD form."}, status=status.HTTP_400_BAD_REQUEST
+                )
+        try:
+            propose_counter_offer(
+                application,
+                request.user,
+                rate=request.data.get("rate"),
+                start_date=start_date,
+                message=request.data.get("message", ""),
+            )
+        except CounterOfferError as refused:
+            return Response({"detail": str(refused)}, status=status.HTTP_400_BAD_REQUEST)
+        application.refresh_from_db()
+        return Response(_counter_offer_payload(application, request), status=status.HTTP_201_CREATED)
+
+
+class CounterOfferDecisionView(APIView):
+    """POST /api/jobs/counter-offers/<id>/decision/ {decision: accept|decline}
+
+    The job's household answers a worker's counter offer."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, pk):
+        offer = (
+            CounterOffer.objects.select_related("application__job__household", "application__worker")
+            .filter(pk=pk)
+            .first()
+        )
+        if not offer or offer.application.job.household_id != request.user.id:
+            return Response({"detail": "Counter offer not found."}, status=status.HTTP_404_NOT_FOUND)
+        try:
+            decide_counter_offer(offer, request.user, request.data.get("decision"))
+        except CounterOfferError as refused:
+            return Response({"detail": str(refused)}, status=status.HTTP_400_BAD_REQUEST)
+        application = JobApplication.objects.select_related("job", "worker").get(pk=offer.application_id)
+        return Response(_counter_offer_payload(application, request))
+
+
+class CompletionProofView(APIView):
+    """GET /api/jobs/completion-proofs/<id>/ -- streams one proof file to the
+    job's household, the worker who sent it, or staff. Anyone else gets a 404,
+    so the response doesn't confirm it exists."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, pk):
+        proof = get_object_or_404(
+            CompletionProof.objects.select_related("application__job"), pk=pk
+        )
+        application = proof.application
+        allowed = (
+            request.user.is_staff
+            or application.worker_id == request.user.id
+            or application.job.household_id == request.user.id
+        )
+        if not allowed:
+            raise Http404
+        try:
+            file = proof.file.open("rb")
+        except FileNotFoundError:
+            return Response(
+                {"detail": "This file is no longer stored on the server, so it can't be opened."},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+        content_type = mimetypes.guess_type(proof.file.name)[0] or "application/octet-stream"
+        response = FileResponse(file, content_type=content_type)
+        response["Content-Disposition"] = "inline"
+        response["X-Content-Type-Options"] = "nosniff"
+        response["Cache-Control"] = "private, no-store"
+        return response
 
 
 class JobApplicationWithdrawView(APIView):

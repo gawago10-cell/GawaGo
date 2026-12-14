@@ -3,6 +3,9 @@ djangorestframework>=3.15
 djangorestframework-simplejwt>=5.3
 psycopg[binary]>=3.1
 Pillow>=10.0
+# Builds the printable PDF of a worker's job history / an employer's record.
+# Pure Python, so it installs where compiled wheels are blocked.
+fpdf2>=2.7
 django-cors-headers>=4.4
 python-dotenv>=1.0
 scikit-learn>=1.3

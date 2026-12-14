@@ -5,6 +5,8 @@ from django.conf import settings
 from django.db import models
 from django.utils import timezone
 
+from apps.complaints.storage import PrivateMediaStorage
+
 
 def job_image_path(instance, filename):
     # Random name: the original filename is guessable and the public /media/
@@ -63,6 +65,12 @@ class JobPosting(models.Model):
     job_start_date = models.DateField(null=True, blank=True)
     job_end_date = models.DateField(null=True, blank=True)
     estimated_working_days = models.IntegerField(null=True, blank=True)
+    # Time of day the work runs (panel feedback, 2026-12-07: "date AND time").
+    # Optional; both or neither.
+    start_time = models.TimeField(null=True, blank=True)
+    end_time = models.TimeField(null=True, blank=True)
+    # What a worker needs to do this job (panel feedback, 2026-12-07).
+    requirements = models.TextField(blank=True, default="")
     max_distance_km = models.FloatField(default=1.0)
     geographic_boundary = models.CharField(max_length=20, choices=DISTANCE_CHOICES, default='1km')
 
@@ -112,6 +120,16 @@ class JobApplication(models.Model):
     applied_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
     note = models.TextField(blank=True, default="")
+    # The worker's side of the two confirmations (panel feedback, 2026-12-07):
+    # they say the work is finished, with an optional note and photo/video
+    # proof. The household's side is marking the job done, which stays the
+    # only thing that completes it.
+    worker_confirmed_at = models.DateTimeField(null=True, blank=True)
+    completion_note = models.CharField(max_length=500, blank=True, default="")
+    # Terms the household accepted from the worker's counter offer (panel
+    # feedback, 2026-12-07). Null means the job's own rate and dates stand.
+    agreed_rate = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
+    agreed_start_date = models.DateField(null=True, blank=True)
 
     class Meta:
         unique_together = ("job", "worker")
@@ -160,3 +178,63 @@ class JobStatusEvent(models.Model):
 
     def __str__(self) -> str:
         return f"{self.entity} {self.from_status or '-'} -> {self.to_status}"
+
+
+def completion_proof_path(instance, filename):
+    # Random name, like every private upload: the original filename can
+    # identify the person who took it.
+    return f"completion_proof/{instance.application_id}/{uuid.uuid4().hex}{Path(filename).suffix.lower()}"
+
+
+class CompletionProof(models.Model):
+    """A photo or short video a worker attached to say the work is finished.
+    Stored privately and served only to the job's household, that worker and
+    staff, through a permission-checked view (never from /media/)."""
+
+    KIND_PHOTO = "photo"
+    KIND_VIDEO = "video"
+    KIND_CHOICES = [(KIND_PHOTO, "Photo"), (KIND_VIDEO, "Video")]
+
+    application = models.ForeignKey(JobApplication, on_delete=models.CASCADE, related_name="completion_proofs")
+    file = models.FileField(upload_to=completion_proof_path, storage=PrivateMediaStorage())
+    kind = models.CharField(max_length=10, choices=KIND_CHOICES)
+    uploaded_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["uploaded_at", "id"]
+
+    def __str__(self) -> str:
+        return f"{self.kind} for application #{self.application_id}"
+
+
+class CounterOffer(models.Model):
+    """A worker's proposal of a different rate and/or start date on an
+    application or an invitation, in the job's own rate unit. The household
+    accepts or declines it; accepting records the agreed terms on the
+    application without touching the job, so other applicants are unaffected
+    (panel feedback, 2026-12-07)."""
+
+    STATUS_PENDING = "pending"
+    STATUS_ACCEPTED = "accepted"
+    STATUS_DECLINED = "declined"
+    STATUS_WITHDRAWN = "withdrawn"
+    STATUS_CHOICES = [
+        (STATUS_PENDING, "Pending"),
+        (STATUS_ACCEPTED, "Accepted"),
+        (STATUS_DECLINED, "Declined"),
+        (STATUS_WITHDRAWN, "Withdrawn"),
+    ]
+
+    application = models.ForeignKey(JobApplication, on_delete=models.CASCADE, related_name="counter_offers")
+    proposed_rate = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
+    proposed_start_date = models.DateField(null=True, blank=True)
+    message = models.CharField(max_length=300, blank=True, default="")
+    status = models.CharField(max_length=10, choices=STATUS_CHOICES, default=STATUS_PENDING)
+    created_at = models.DateTimeField(auto_now_add=True)
+    decided_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+
+    def __str__(self) -> str:
+        return f"Counter offer on application #{self.application_id} ({self.status})"

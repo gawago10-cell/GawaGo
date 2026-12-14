@@ -165,6 +165,7 @@ void main() {
     await tester.pumpWidget(const GawaGoApp());
     await tester.pumpAndSettle();
     // The worker form: its role is the one the email already has.
+    await tester.ensureVisible(find.text('Find Work'));
     await tester.tap(find.text('Find Work'));
     await tester.pumpAndSettle();
 
@@ -209,6 +210,7 @@ void main() {
     );
     await tester.pumpWidget(const GawaGoApp());
     await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Post a Job'));
     await tester.tap(find.text('Post a Job'));
     await tester.pumpAndSettle();
 

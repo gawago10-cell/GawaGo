@@ -131,15 +131,15 @@ void main() {
     expect(requested, isTrue);
   });
 
-  testWidgets('an answered applicant only keeps the profile link', (
-    tester,
-  ) async {
+  testWidgets('an invited applicant reads like the website: withdraw, '
+      'profile, and a greyed-out waiting button', (tester) async {
+    var accepted = false;
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
           body: ApplicantCard(
             name: 'Maria Santos',
-            locationLabel: 'Poblacion, Makati',
+            locationLabel: 'Isabang',
             photoUrl: '',
             verified: true,
             matchScore: null,
@@ -151,7 +151,55 @@ void main() {
             bio: '',
             appliedAgo: '2 hours ago',
             isTopMatch: false,
-            statusLabel: 'Hire Requested',
+            statusLabel: null,
+            stageLabel: 'Hire Requested',
+            acceptBlockedLabel: 'Waiting for worker',
+            onWithdrawInvite: () {},
+            onDecline: () {},
+            onViewProfile: () {},
+            onAccept: () => accepted = true,
+          ),
+        ),
+      ),
+    );
+
+    expect(find.text('Hire Requested'), findsOneWidget);
+    expect(find.text('Withdraw invite'), findsOneWidget);
+    expect(find.text('View Profile'), findsOneWidget);
+    expect(find.text('Decline'), findsNothing);
+    expect(find.text('Accept'), findsNothing);
+    await tester.tap(find.text('Waiting for worker'));
+    expect(accepted, isFalse);
+    // No score means no ring rather than a 0% one.
+    expect(find.text('match'), findsNothing);
+    // Initials as the website draws them: the name's first two letters.
+    expect(find.text('MA'), findsOneWidget);
+  });
+
+  testWidgets('a hired applicant keeps only the profile and a greyed Hired', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ApplicantCard(
+            name: 'Maria Santos',
+            locationLabel: 'Isabang',
+            photoUrl: '',
+            verified: true,
+            matchScore: 0.5,
+            ratingLabel: 'No ratings yet',
+            ratingCount: 0,
+            rateLabel: 'PHP 650.00/day',
+            completedJobs: 0,
+            skills: const ['House Cleaning'],
+            bio: '',
+            appliedAgo: '2 hours ago',
+            isTopMatch: false,
+            statusLabel: null,
+            stageLabel: 'Hired',
+            hired: true,
+            acceptBlockedLabel: 'Hired',
             onDecline: () {},
             onViewProfile: () {},
             onAccept: () {},
@@ -160,11 +208,13 @@ void main() {
       ),
     );
 
-    expect(find.text('Hire Requested'), findsOneWidget);
+    // The stage pill and the greyed-out button.
+    expect(find.text('Hired'), findsNWidgets(2));
     expect(find.text('View Profile'), findsOneWidget);
     expect(find.text('Decline'), findsNothing);
-    expect(find.text('Accept'), findsNothing);
-    // No score means no ring rather than a 0% one.
-    expect(find.text('match'), findsNothing);
+    expect(find.text('Withdraw invite'), findsNothing);
+    // Five pale stars beside "No ratings yet", as on the website.
+    expect(find.byIcon(Icons.star_rounded), findsNWidgets(5));
+    expect(find.text('No ratings yet'), findsOneWidget);
   });
 }

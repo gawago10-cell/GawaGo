@@ -220,3 +220,49 @@ class DashboardMetricsPermissionTests(TestCase):
         response = self.client.get(self.url)
 
         self.assertEqual(response.status_code, 200)
+
+
+
+class MonthlyHiringTests(TestCase):
+    """Panel feedback, 2026-12-07: posted, hired, completed and cancelled jobs
+    month by month."""
+
+    def test_this_month_counts_each_kind(self):
+        import calendar
+
+        from django.utils import timezone
+
+        from apps.jobs.models import JobStatusEvent
+
+        household = User.objects.create_user(username="mh-household", password="password")
+        UserProfile.objects.create(user=household, role=UserProfile.ROLE_HOUSEHOLD)
+        worker = User.objects.create_user(username="mh-worker", password="password")
+        UserProfile.objects.create(user=worker, role=UserProfile.ROLE_WORKER)
+
+        def job(title, status, **extra):
+            return JobPosting.objects.create(
+                household=household, title=title, job_type="Cooking", required_skill="Cooking",
+                schedule="One-Time", location_label="Alitao, Tayabas City", latitude=Decimal("13.98"),
+                longitude=Decimal("121.56"), service_rate=Decimal("500"), status=status, **extra,
+            )
+
+        done = job("done", JobPosting.STATUS_COMPLETED, completed_at=timezone.now())
+        job("open", JobPosting.STATUS_OPEN)
+        gone = job("gone", JobPosting.STATUS_CANCELLED)
+        application = JobApplication.objects.create(job=done, worker=worker, status=JobApplication.STATUS_COMPLETED)
+        JobStatusEvent.objects.create(
+            job=done, application=application, entity=JobStatusEvent.ENTITY_APPLICATION,
+            from_status="pending", to_status=JobApplication.STATUS_HIRED,
+        )
+        JobStatusEvent.objects.create(
+            job=gone, entity=JobStatusEvent.ENTITY_JOB, from_status="open", to_status=JobPosting.STATUS_CANCELLED,
+        )
+
+        months = build_dashboard_metrics()["analytics"]["enhancedAnalytics"]["monthlyHiring"]
+        self.assertEqual(len(months), 6)
+        now = months[-1]
+        self.assertEqual(now["month"], calendar.month_abbr[timezone.localdate().month])
+        self.assertEqual(
+            (now["posted"], now["hired"], now["completed"], now["cancelled"]), (3, 1, 1, 1)
+        )
+        self.assertEqual(sum(m["posted"] for m in months[:-1]), 0)

@@ -82,6 +82,30 @@ class HouseholdRepository {
     );
   }
 
+  /// Accepts or declines a worker's counter offer.
+  Future<void> decideCounterOffer(int offerId, String decision) async {
+    await GawaGoApi.post(
+      '/jobs/counter-offers/$offerId/decision/',
+      body: {'decision': decision},
+    );
+  }
+
+  /// Posts a cancelled job again with its details on a new start date (the
+  /// backend keeps its length when [endDate] is empty).
+  Future<void> repostJob(
+    int jobId, {
+    required String startDate,
+    String endDate = '',
+  }) async {
+    await GawaGoApi.post(
+      '/jobs/$jobId/repost/',
+      body: {
+        'job_start_date': startDate,
+        if (endDate.isNotEmpty) 'job_end_date': endDate,
+      },
+    );
+  }
+
   /// Edits an open job. The backend refuses changes once a worker is hired
   /// and never moves the job site, so [changes] carries only edited fields.
   Future<void> updateJob(int jobId, Map<String, dynamic> changes) async {

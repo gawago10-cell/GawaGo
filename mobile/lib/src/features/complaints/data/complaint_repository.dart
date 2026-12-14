@@ -31,10 +31,11 @@ class ComplaintRepository {
     String otherType = '',
     required String description,
     List<String> evidencePaths = const [],
+    String? videoPath,
   }) async {
-    // Photos force multipart; without them keep the plain JSON body.
-    if (evidencePaths.isNotEmpty) {
-      final response = await GawaGoApi.multipartPostMany(
+    // Photos or a video force multipart; without them keep the plain JSON body.
+    if (evidencePaths.isNotEmpty || videoPath != null) {
+      final response = await GawaGoApi.multipartPostParts(
         '/complaints/create/',
         fields: {
           'job': '$jobId',
@@ -43,8 +44,10 @@ class ComplaintRepository {
           'other_type': otherType,
           'description': description,
         },
-        fileField: 'evidence',
-        filePaths: evidencePaths,
+        files: [
+          for (final path in evidencePaths) ('evidence', path),
+          if (videoPath != null) ('video', videoPath),
+        ],
       );
       return ComplaintReport.fromJson(response);
     }
@@ -53,11 +56,29 @@ class ComplaintRepository {
       '/complaints/create/',
       body: {
         'job': jobId,
-        if (respondentId != null) 'respondent': respondentId,
+        'respondent': ?respondentId,
         'complaint_type': complaintType,
         'other_type': otherType,
         'description': description,
       },
+    );
+    return ComplaintReport.fromJson(response);
+  }
+
+  /// The person who filed a complaint adds photos or a video while it is
+  /// still being reviewed.
+  Future<ComplaintReport> addEvidence(
+    int complaintId, {
+    List<String> photoPaths = const [],
+    String? videoPath,
+  }) async {
+    final response = await GawaGoApi.multipartPostParts(
+      '/complaints/$complaintId/add-evidence/',
+      fields: const {},
+      files: [
+        for (final path in photoPaths) ('evidence', path),
+        if (videoPath != null) ('video', videoPath),
+      ],
     );
     return ComplaintReport.fromJson(response);
   }
@@ -117,6 +138,16 @@ class ComplaintRepository {
     return data.map((item) => ComplaintReport.fromJson(item)).toList();
   }
 
+  /// The admin list as the website's Export CSV downloads it, for the same
+  /// status filter.
+  Future<Uint8List> downloadAdminComplaintsCsv({String? status}) {
+    final params = [
+      'export=csv',
+      if (status != null && status.isNotEmpty) 'status=$status',
+    ];
+    return GawaGoApi.getBytes('/complaints/admin/?${params.join('&')}');
+  }
+
   Future<ComplaintReport> updateAdmin(
     int id, {
     String? status,
@@ -126,9 +157,9 @@ class ComplaintRepository {
     final response = await GawaGoApi.patch(
       '/complaints/admin/$id/',
       body: {
-        if (status != null) 'status': status,
-        if (resolution != null) 'resolution': resolution,
-        if (adminNotes != null) 'admin_notes': adminNotes,
+        'status': ?status,
+        'resolution': ?resolution,
+        'admin_notes': ?adminNotes,
       },
     );
     return ComplaintReport.fromJson(response);

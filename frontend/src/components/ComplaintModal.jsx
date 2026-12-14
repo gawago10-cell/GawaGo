@@ -54,6 +54,7 @@ export default function ComplaintModal({ isOpen, onClose, onSubmitted, job, role
   const [respondentId, setRespondentId] = useState("");
   const [description, setDescription] = useState("");
   const [evidence, setEvidence] = useState([]);
+  const [video, setVideo] = useState(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
   const [openComplaints, setOpenComplaints] = useState([]);
@@ -65,6 +66,7 @@ export default function ComplaintModal({ isOpen, onClose, onSubmitted, job, role
     setRespondentId("");
     setDescription("");
     setEvidence([]);
+    setVideo(null);
     setError("");
     // A complaint about this job that's still being reviewed: the backend
     // refuses a second one, so say so before the form is filled in.
@@ -122,6 +124,7 @@ export default function ComplaintModal({ isOpen, onClose, onSubmitted, job, role
         otherType: complaintType === "other" ? otherType.trim() : "",
         description: description.trim(),
         evidence,
+        video,
       });
       onSubmitted?.();
       onClose();
@@ -267,6 +270,28 @@ export default function ComplaintModal({ isOpen, onClose, onSubmitted, job, role
                   ))}
                 </div>
               )}
+            </div>
+
+            <div className="mb-3">
+              <label className="form-label fw-bold" htmlFor="complaint-video">Video evidence (optional)</label>
+              <input
+                id="complaint-video"
+                type="file"
+                className="form-control"
+                accept="video/mp4,video/quicktime,video/webm"
+                onChange={(event) => {
+                  const file = (event.target.files || [])[0] || null;
+                  if (file && file.size > 10 * 1024 * 1024) {
+                    setError("The video is over 10 MB. Record a shorter clip.");
+                    event.target.value = "";
+                    setVideo(null);
+                    return;
+                  }
+                  setError("");
+                  setVideo(file);
+                }}
+              />
+              <small className="text-muted">One short video, up to 10 MB.</small>
             </div>
 
             {error && <div className="alert alert-danger small py-2 mb-0">{error}</div>}

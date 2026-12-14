@@ -32,13 +32,38 @@ export function workingDaysText(startDate, endDate, workingDays) {
   return span && days < span ? `${text} out of ${span}` : text;
 }
 
+/** "08:30" -> "8:30 AM"; "" when there is no time. */
+export function formatClock(value) {
+  const match = /^(\d{1,2}):(\d{2})/.exec(String(value || ""));
+  if (!match) {
+    return "";
+  }
+  const hour = Number(match[1]);
+  return `${hour % 12 || 12}:${match[2]} ${hour < 12 ? "AM" : "PM"}`;
+}
+
+/** "8:00 AM to 5:00 PM", or "" unless the job has both times. */
+export function describeJobHours(startTime, endTime) {
+  const start = formatClock(startTime);
+  const end = formatClock(endTime);
+  return start && end ? `${start} to ${end}` : "";
+}
+
 /**
  * A job's schedule in words, shared by the box (My Jobs, dashboard) and the
  * compact lines (My Applications): Starts / Started, Ends / Ended, each date
  * with its day of the week. A one-day job with no end date ends the day it
  * starts. Null when the job has no dates.
  */
-export function describeJobSchedule({ startDate, endDate, workingDays, finished = false, cancelled = false }) {
+export function describeJobSchedule({
+  startDate,
+  endDate,
+  workingDays,
+  startTime = "",
+  endTime = "",
+  finished = false,
+  cancelled = false,
+}) {
   if (!startDate && !endDate) {
     return null;
   }
@@ -56,6 +81,7 @@ export function describeJobSchedule({ startDate, endDate, workingDays, finished 
     endText: formatJobDay(end) || "Not set",
     endSet: Boolean(end),
     daysText: workingDaysText(startDate, endDate, days),
+    hoursText: describeJobHours(startTime, endTime),
     // Starts and ends the same day: one date, not "Starts Wed, Dec 2 / Ends
     // Wed, Dec 2" (mobile worker audit, 2026-11-23).
     oneDay: Boolean(startDate) && end === startDate,
@@ -92,6 +118,7 @@ export default function JobScheduleBox(props) {
           </div>
         </>
       )}
+      {schedule.hoursText ? <div className="job-schedule-days">{schedule.hoursText}</div> : null}
       {schedule.daysText ? <div className="job-schedule-days">{schedule.daysText}</div> : null}
     </div>
   );
@@ -102,15 +129,24 @@ export default function JobScheduleBox(props) {
  * with the schedule type ("One-Time") beside the working days. Without dates
  * it shows the schedule wording alone, as before.
  */
-export function JobScheduleLines({ startDate, endDate, workingDays, finished = false, cancelled = false, scheduleLabel = "" }) {
+export function JobScheduleLines({
+  startDate,
+  endDate,
+  workingDays,
+  startTime = "",
+  endTime = "",
+  finished = false,
+  cancelled = false,
+  scheduleLabel = "",
+}) {
   // `cancelled`: "Planned start" / "Planned end" -- My Applications read
   // "Started" for a job that never took place (mobile worker audit,
   // 2026-11-23).
-  const schedule = describeJobSchedule({ startDate, endDate, workingDays, finished, cancelled });
+  const schedule = describeJobSchedule({ startDate, endDate, workingDays, startTime, endTime, finished, cancelled });
   if (!schedule) {
     return scheduleLabel || "Not set";
   }
-  const extra = [scheduleLabel, schedule.daysText].filter(Boolean).join(" · ");
+  const extra = [scheduleLabel, schedule.hoursText, schedule.daysText].filter(Boolean).join(" · ");
   return (
     <div className="job-schedule-lines">
       {schedule.oneDay ? (

@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import { describeJobHours } from "./JobScheduleBox";
 import ComplaintModal from "./ComplaintModal";
 import { DashboardSidebar, DashboardTopbar } from "./DashboardLayout";
 import JobImageGallery from "./JobImageGallery";
@@ -29,6 +30,7 @@ export default function WorkerJobDetailView({
   handleLogout,
   handleWorkerHireDecision,
   handleWorkerWithdraw,
+  handleConfirmWorkFinished,
   openWorkerApplications,
   openWorkerDashboard,
   openWorkerFindJobs,
@@ -256,6 +258,12 @@ export default function WorkerJobDetailView({
                               <dd>{formatJobPeriod(job.jobStartDate, job.jobEndDate)}</dd>
                             </div>
                           )}
+                          {describeJobHours(job.startTime, job.endTime) ? (
+                            <div>
+                              <dt>Hours</dt>
+                              <dd>{describeJobHours(job.startTime, job.endTime)}</dd>
+                            </div>
+                          ) : null}
                           {job.estimatedWorkingDays ? (
                             <div>
                               <dt>Working Days</dt>
@@ -282,6 +290,12 @@ export default function WorkerJobDetailView({
                           <p className="small text-muted fw-semibold mb-1">Description</p>
                           <p className="mb-0">{job.description || "No description provided."}</p>
                         </div>
+                        {job.requirements ? (
+                          <div className="worker-job-description">
+                            <p className="small text-muted fw-semibold mb-1">Qualifications / Requirements</p>
+                            <p className="mb-0" style={{ whiteSpace: "pre-line" }}>{job.requirements}</p>
+                          </div>
+                        ) : null}
                         {isAssignedWorker && (
                           <div className="worker-completion-request-card">
                             <div>
@@ -393,7 +407,10 @@ export default function WorkerJobDetailView({
                             Applications are unavailable for this job right now.
                           </div>
                         )}
-                        {hasApplication && (
+                        {/* Only once the job has started: before that a
+                            complaint is refused (the backend's
+                            complaint_respondent_ids is empty). */}
+                        {isAssignedWorker && (job?.complaintRespondentIds || []).length > 0 && (
                           <div style={{ marginTop: "1rem", paddingTop: "1rem", borderTop: "1px solid #e0e0e0" }}>
                             <button
                               type="button"

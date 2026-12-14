@@ -141,12 +141,19 @@ def complaint_evidence_path(instance, filename):
 
 
 class ComplaintEvidence(models.Model):
-    """A photo attached to a report so an admin can see what happened rather
-    than judging from the description alone. Stored privately and served only
-    by ComplaintEvidenceView, never from /media/."""
+    """A photo or short video attached to a report so an admin can see what
+    happened rather than judging from the description alone. Stored privately
+    and served only by ComplaintEvidenceView, never from /media/. The file
+    field is still called ``image`` from when only photos were accepted; a
+    video (panel feedback, 2026-12-07) has ``kind`` "video"."""
+
+    KIND_PHOTO = "photo"
+    KIND_VIDEO = "video"
+    KIND_CHOICES = [(KIND_PHOTO, "Photo"), (KIND_VIDEO, "Video")]
 
     complaint = models.ForeignKey(Complaint, on_delete=models.CASCADE, related_name="evidence")
-    image = models.ImageField(upload_to=complaint_evidence_path, storage=PrivateMediaStorage())
+    image = models.FileField(upload_to=complaint_evidence_path, storage=PrivateMediaStorage())
+    kind = models.CharField(max_length=10, choices=KIND_CHOICES, default=KIND_PHOTO)
     uploaded_at = models.DateTimeField(auto_now_add=True)
     order = models.PositiveIntegerField(default=0)
 

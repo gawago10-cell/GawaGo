@@ -11,6 +11,7 @@ import { formatJobDate } from "../utils/formatters";
 import { parseLocationLabel } from "../utils/locationUtils";
 import AdminUserHistorySection from "./AdminUserHistorySection";
 import AuthImage from "./AuthImage";
+import AuthVideo from "./AuthVideo";
 import SuspendAccountDialog from "./SuspendAccountDialog";
 
 // "1 rating", "3 ratings".
@@ -540,20 +541,24 @@ export default function AdminComplaintsQueue({
               </div>
 
               <div className="admin-report-info-card">
-                <p className="admin-report-info-kicker">Photo Evidence</p>
+                <p className="admin-report-info-kicker">Photo &amp; Video Evidence</p>
                 {selected.evidence?.length > 0 ? (
                   <div className="d-flex gap-2 flex-wrap">
-                    {selected.evidence.map((item) => (
-                      <AuthImage
-                        key={item.id}
-                        src={item.imageUrl}
-                        alt={`Evidence for complaint ${selected.id}`}
-                        className="admin-report-evidence-thumb"
-                      />
-                    ))}
+                    {selected.evidence.map((item) =>
+                      item.kind === "video" ? (
+                        <AuthVideo key={item.id} src={item.imageUrl} />
+                      ) : (
+                        <AuthImage
+                          key={item.id}
+                          src={item.imageUrl}
+                          alt={`Evidence for complaint ${selected.id}`}
+                          className="admin-report-evidence-thumb"
+                        />
+                      ),
+                    )}
                   </div>
                 ) : (
-                  <p className="small text-muted mb-0">No photos were attached to this complaint.</p>
+                  <p className="small text-muted mb-0">No photos or videos were attached to this complaint.</p>
                 )}
               </div>
 

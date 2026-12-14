@@ -75,6 +75,42 @@ class WorkerRepository {
     );
   }
 
+  /// Proposes a different rate and/or start date on an application or
+  /// invitation; the household accepts or declines.
+  Future<void> proposeCounterOffer(
+    int applicationId, {
+    String rate = '',
+    String startDate = '',
+    String message = '',
+  }) async {
+    await GawaGoApi.post(
+      '/jobs/applications/$applicationId/counter-offer/',
+      body: {
+        'rate': rate.isEmpty ? null : rate,
+        'start_date': startDate.isEmpty ? null : startDate,
+        'message': message,
+      },
+    );
+  }
+
+  /// The worker says the work is finished, with an optional note, up to five
+  /// photos and one short video. The household still marks the job done.
+  Future<void> confirmWorkFinished(
+    int applicationId, {
+    String note = '',
+    List<String> photoPaths = const [],
+    String? videoPath,
+  }) async {
+    await GawaGoApi.multipartPostParts(
+      '/jobs/applications/$applicationId/confirm-completion/',
+      fields: {'note': note},
+      files: [
+        for (final path in photoPaths) ('photos', path),
+        if (videoPath != null) ('video', videoPath),
+      ],
+    );
+  }
+
   Future<void> decideHireRequest(int applicationId, String decision) async {
     await GawaGoApi.patch(
       '/jobs/applications/$applicationId/decision/',

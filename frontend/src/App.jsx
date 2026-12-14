@@ -366,6 +366,9 @@ function App() {
     workersNeeded: "1",
     jobStartDate: "",
     jobEndDate: "",
+    startTime: "",
+    endTime: "",
+    requirements: "",
     geographicBoundary: "1km",
   });
   const [householdJobImages, setHouseholdJobImages] = useState([]);
@@ -811,6 +814,14 @@ function App() {
             applicationId: application.id,
             canWithdraw: application.canWithdraw,
             canBackOut: application.canBackOut,
+            canCounterOffer: application.canCounterOffer,
+            counterOffer: application.counterOffer,
+            agreedRate: application.agreedRate,
+            agreedStartDate: application.agreedStartDate,
+            canConfirmCompletion: application.canConfirmCompletion,
+            workerConfirmedAt: application.workerConfirmedAt,
+            completionNote: application.completionNote,
+            completionProofs: application.completionProofs,
           })),
       )
     : [];
@@ -1317,6 +1328,10 @@ function App() {
     handleHireWorker,
     handleWorkerHireDecision,
     handleWorkerWithdraw,
+    handleConfirmWorkFinished,
+    handleProposeCounterOffer,
+    handleDecideCounterOffer,
+    handleRepostJob,
     handleRejectApplication,
     handleLoginSubmit,
     handleWorkerRegisterSubmit,
@@ -1717,6 +1732,10 @@ function App() {
           handleLogout={handleLogout}
           handleWorkerHireDecision={handleWorkerHireDecision}
           handleWorkerWithdraw={handleWorkerWithdraw}
+      handleConfirmWorkFinished={handleConfirmWorkFinished}
+      handleProposeCounterOffer={handleProposeCounterOffer}
+      handleDecideCounterOffer={handleDecideCounterOffer}
+      handleRepostJob={handleRepostJob}
           openWorkerApplications={openWorkerApplications}
           origin={workerJobDetailOrigin}
           openWorkerDashboard={openWorkerDashboard}
@@ -1857,6 +1876,10 @@ function App() {
       handleApplyToJob={handleApplyToJob}
       handleCancelJob={handleCancelJob}
       handleWorkerWithdraw={handleWorkerWithdraw}
+      handleConfirmWorkFinished={handleConfirmWorkFinished}
+      handleProposeCounterOffer={handleProposeCounterOffer}
+      handleDecideCounterOffer={handleDecideCounterOffer}
+      handleRepostJob={handleRepostJob}
       handleConfirmJobCompleted={handleConfirmJobCompleted}
       handleHireWorker={handleHireWorker}
       handleHouseholdChange={handleHouseholdChange}

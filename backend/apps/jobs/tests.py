@@ -3070,7 +3070,7 @@ class SecondScanFixTests(TestCase):
     def test_the_same_complaint_is_not_filed_twice_while_open(self):
         from apps.complaints.models import Complaint
 
-        JobApplication.objects.create(job=self.job, worker=self.worker)
+        JobApplication.objects.create(job=self.job, worker=self.worker, status=JobApplication.STATUS_HIRED)
         self.client.force_authenticate(user=self.worker)
         payload = {"job": self.job.id, "complaint_type": "payment_issue", "description": "Nobody was home."}
         first = self.client.post(reverse("complaint-create"), payload, format="json")

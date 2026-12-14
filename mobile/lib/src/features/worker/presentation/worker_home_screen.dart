@@ -23,7 +23,12 @@ import '../../../shared/widgets/async_state.dart';
 import '../../../shared/widgets/authenticated_image.dart';
 import '../../../shared/widgets/authenticated_shell.dart';
 import '../../../shared/widgets/change_password_dialog.dart';
+import '../../../shared/widgets/completion_proofs.dart';
+import '../../../shared/widgets/confirm_finished_dialog.dart';
+import '../../../shared/widgets/counter_offer_dialog.dart';
+import '../../../shared/widgets/counter_offer_note.dart';
 import '../../../shared/widgets/get_verified_view.dart';
+import '../../../shared/widgets/job_history_download_bar.dart';
 import '../../../shared/widgets/job_image_gallery.dart';
 import '../../../shared/widgets/job_schedule_box.dart';
 import '../../../shared/widgets/location_route_map.dart';
@@ -703,11 +708,24 @@ class _WorkerStatValue extends StatelessWidget {
       TextSpan(
         text: value,
         children: [
-          if (trailing != null)
-            TextSpan(
-              text: trailing,
-              style: const TextStyle(color: Color(0xFFE0A82E)),
+          // The website's `.worker-rating-star`: a small gold star (0.55em,
+          // #C99A2E) centred on the number, hidden from screen readers.
+          if (trailing != null) ...[
+            const TextSpan(text: ' '),
+            WidgetSpan(
+              alignment: PlaceholderAlignment.middle,
+              child: ExcludeSemantics(
+                child: Text(
+                  trailing!.trim(),
+                  style: const TextStyle(
+                    fontSize: 13.2,
+                    height: 1,
+                    color: Color(0xFFC99A2E),
+                  ),
+                ),
+              ),
             ),
+          ],
         ],
       ),
       style: TextStyle(
@@ -2943,7 +2961,9 @@ class _WorkerJobDetailState extends State<_WorkerJobDetail> {
                       : 'Withdraw Application',
                 ),
               ),
-            if (job.application != null)
+            // Only once a complaint would be accepted: hired on the job, and
+            // the job has started (the backend's complaint_respondent_ids).
+            if (job.complaintRespondentIds.isNotEmpty)
               OutlinedButton.icon(
                 onPressed: _busy
                     ? null
@@ -3204,6 +3224,11 @@ class _WorkerJobDetailsCard extends StatelessWidget {
           ),
           if (job.jobStartDate.isNotEmpty || job.jobEndDate.isNotEmpty)
             _WorkerDetailRow(label: 'Job Period', value: _jobPeriodLabel(job)),
+          if (jobHoursText(job.startTime, job.endTime).isNotEmpty)
+            _WorkerDetailRow(
+              label: 'Hours',
+              value: jobHoursText(job.startTime, job.endTime),
+            ),
           if (job.estimatedWorkingDays != null)
             _WorkerDetailRow(
               label: 'Working Days',
@@ -3246,6 +3271,27 @@ class _WorkerJobDetailsCard extends StatelessWidget {
               letterSpacing: 0,
             ),
           ),
+          if (job.requirements.trim().isNotEmpty) ...[
+            const SizedBox(height: 14),
+            const Text(
+              'Qualifications / Requirements',
+              style: TextStyle(
+                color: GawaGoColors.textMuted,
+                fontSize: 14,
+                letterSpacing: 0,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              job.requirements.trim(),
+              style: const TextStyle(
+                color: GawaGoColors.ink,
+                fontSize: 15.5,
+                height: 1.45,
+                letterSpacing: 0,
+              ),
+            ),
+          ],
           const SizedBox(height: 20),
           SizedBox(
             height: 50,
@@ -3597,6 +3643,31 @@ class _WorkerApplicationsState extends State<_WorkerApplications> {
                               application: item,
                               last: index == visible.length - 1,
                               onOpenJob: () => widget.onOpenJob(item.jobId),
+                              onCounterOffer: item.canCounterOffer
+                                  ? () async {
+                                      final sent = await showCounterOfferDialog(
+                                        context,
+                                        jobTitle: item.jobTitle,
+                                        rateTypeLabel: item.rateTypeLabel,
+                                        serviceRate: item.serviceRate,
+                                        jobStartDate: item.jobStartDate,
+                                        jobEndDate: item.jobEndDate,
+                                        onSend:
+                                            ({
+                                              rate = '',
+                                              startDate = '',
+                                              message = '',
+                                            }) => widget.repository
+                                                .proposeCounterOffer(
+                                                  item.id,
+                                                  rate: rate,
+                                                  startDate: startDate,
+                                                  message: message,
+                                                ),
+                                      );
+                                      if (sent && mounted) _reload();
+                                    }
+                                  : null,
                               onStepAway: item.canWithdraw || item.canBackOut
                                   ? () async {
                                       final done = await _stepAwayFromJob(
@@ -3657,6 +3728,7 @@ class _WorkerApplicationRow extends StatelessWidget {
     required this.last,
     required this.onOpenJob,
     this.onStepAway,
+    this.onCounterOffer,
   });
 
   final WorkerApplication application;
@@ -3665,6 +3737,9 @@ class _WorkerApplicationRow extends StatelessWidget {
 
   /// Withdraw (pending) or back out (hired, before the start); null if neither.
   final VoidCallback? onStepAway;
+
+  /// Proposes a different rate / start date; null when not allowed.
+  final VoidCallback? onCounterOffer;
 
   static bool _same(String a, String b) =>
       a.trim().toLowerCase() == b.trim().toLowerCase();
@@ -3725,6 +3800,8 @@ class _WorkerApplicationRow extends StatelessWidget {
               startDate: application.jobStartDate,
               endDate: application.jobEndDate,
               workingDays: application.jobEstimatedWorkingDays,
+              startTime: application.jobStartTime,
+              endTime: application.jobEndTime,
               finished:
                   application.statusStage == 'completed' ||
                   application.jobStatus.toLowerCase() == 'completed',
@@ -3757,6 +3834,19 @@ class _WorkerApplicationRow extends StatelessWidget {
                   _workerApplicationDisplayStatus(application),
                   style: _applicationValueStyle,
                 ),
+                if (application.counterOffer != null)
+                  CounterOfferNote(
+                    offer: application.counterOffer!,
+                    rateTypeLabel: application.rateTypeLabel,
+                  ),
+                if (onCounterOffer != null)
+                  _ApplicationLink(
+                    label: application.counterOffer?.isPending == true
+                        ? 'Change offer'
+                        : 'Propose different terms',
+                    onTap: onCounterOffer!,
+                    // Underlined on the website (a btn-link); Withdraw isn't.
+                  ),
                 if (onStepAway != null)
                   _ApplicationLink(
                     label: application.canBackOut ? 'Back out' : 'Withdraw',
@@ -3879,7 +3969,8 @@ class _ApplicationLink extends StatelessWidget {
       style: TextButton.styleFrom(
         foregroundColor: GawaGoColors.leafDeep,
         padding: EdgeInsets.zero,
-        minimumSize: const Size(0, 32),
+        // The website stacks these 25 px apart (23 px links, 2 px gap).
+        minimumSize: const Size(0, 25),
         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
         visualDensity: VisualDensity.standard,
         alignment: Alignment.centerLeft,
@@ -3971,6 +4062,31 @@ class _WorkerMyJobsState extends State<_WorkerMyJobs> {
     );
   }
 
+  /// The worker says the work is finished, with optional proof; the
+  /// household still marks the job done.
+  Future<void> _confirmFinished(WorkerApplication job) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final sent = await showConfirmFinishedDialog(
+      context,
+      jobTitle: job.jobTitle.isNotEmpty ? job.jobTitle : job.jobType,
+      onSend: ({required note, required photoPaths, videoPath}) =>
+          widget.repository.confirmWorkFinished(
+            job.id,
+            note: note,
+            photoPaths: photoPaths,
+            videoPath: videoPath,
+          ),
+    );
+    if (!sent || !mounted) return;
+    messenger.showSnackBar(
+      const SnackBar(
+        content: Text('The household was told the work is finished.'),
+      ),
+    );
+    _reload();
+    widget.onChanged();
+  }
+
   Future<void> _backOut(WorkerApplication job) async {
     final done = await _stepAwayFromJob(context, widget.repository, job);
     if (done && mounted) {
@@ -4049,8 +4165,10 @@ class _WorkerMyJobsState extends State<_WorkerMyJobs> {
                 'finished.',
                 style: _myJobsText(16, color: GawaGoColors.inkMuted),
               ),
+              const SizedBox(height: 12),
+              const JobHistoryDownloadBar(isHousehold: false),
               // The header's 16 px padding and the label's 32 px margin.
-              const SizedBox(height: 48),
+              const SizedBox(height: 36),
               // "Current", not "In progress": a job past its last day is
               // still here, waiting to be marked done.
               _MyJobsSectionLabel('Current jobs · ${inProgress.length}'),
@@ -4070,6 +4188,9 @@ class _WorkerMyJobsState extends State<_WorkerMyJobs> {
                     onOpen: () => _openDetail(inProgress[i].jobId),
                     onBackOut: inProgress[i].canBackOut
                         ? () => _backOut(inProgress[i])
+                        : null,
+                    onConfirmFinished: inProgress[i].canConfirmCompletion
+                        ? () => _confirmFinished(inProgress[i])
                         : null,
                   ),
                 ],
@@ -4241,6 +4362,7 @@ class _WorkerMyJobCard extends StatelessWidget {
     this.finished = false,
     this.review,
     this.onBackOut,
+    this.onConfirmFinished,
     this.onRate,
   });
 
@@ -4255,6 +4377,9 @@ class _WorkerMyJobCard extends StatelessWidget {
 
   /// Set until the job's first day: the worker can still give it up.
   final VoidCallback? onBackOut;
+
+  /// Says the work is finished (and adds proof); null when not allowed.
+  final VoidCallback? onConfirmFinished;
 
   /// Rates the household of a finished job; null once rated.
   final VoidCallback? onRate;
@@ -4333,7 +4458,29 @@ class _WorkerMyJobCard extends StatelessWidget {
             startDate: job.jobStartDate,
             endDate: job.jobEndDate,
             workingDays: job.jobEstimatedWorkingDays,
+            startTime: job.jobStartTime,
+            endTime: job.jobEndTime,
             finished: finished,
+          ),
+        ),
+      if (!finished && onConfirmFinished != null)
+        FilledButton(
+          onPressed: onConfirmFinished,
+          style: FilledButton.styleFrom(
+            backgroundColor: GawaGoColors.primary,
+            foregroundColor: GawaGoColors.onPrimary,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            minimumSize: const Size(0, 34.4),
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(10),
+            ),
+            textStyle: _myJobsText(13.6, weight: FontWeight.w700),
+          ),
+          child: Text(
+            job.workerConfirmedAt.isEmpty
+                ? 'Confirm work finished'
+                : 'Add proof',
           ),
         ),
       OutlinedButton(
@@ -4374,6 +4521,17 @@ class _WorkerMyJobCard extends StatelessWidget {
           finished ? 'You rated this household.' : _note,
           textAlign: TextAlign.center,
           style: _myJobsText(13.12, color: const Color(0xFF4E5A3E)),
+        ),
+      // Under the buttons and the household's note, as the web lays the
+      // card out on a phone.
+      if (!finished && job.workerConfirmedAt.isNotEmpty)
+        CompletionProofs(
+          workerName: 'You',
+          self: true,
+          confirmedAt: job.workerConfirmedAt,
+          note: job.completionNote,
+          proofs: job.completionProofs,
+          color: const Color(0xFF4E5A3E),
         ),
       if (!finished && onBackOut != null)
         TextButton(

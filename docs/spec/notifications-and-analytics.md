@@ -24,6 +24,7 @@ Part of the GawaGo spec; [AGENTS.md](../../AGENTS.md) has the rules most changes
 ## IV. Employment Analytics and Monitoring
 
 ### A. Dashboard and Reports
+- The admin dashboard shows "Jobs Posted vs. Workers Hired (Monthly)" for the last six months: jobs posted, workers hired, jobs completed and jobs cancelled per month (`enhancedAnalytics.monthlyHiring`, panel feedback 2026-12-07).
 - Employment activity dashboard with real-time counts of:
   - Total job postings
   - Active applications

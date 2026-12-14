@@ -9,7 +9,6 @@ import '../../../shared/widgets/authenticated_shell.dart';
 import '../../../shared/widgets/change_password_dialog.dart';
 import '../../../shared/widgets/async_state.dart';
 import '../../../shared/widgets/report_view.dart';
-import '../../../shared/widgets/responsive_metric_grid.dart';
 import '../../../shared/widgets/status_card.dart';
 import '../../complaints/data/complaint_repository.dart';
 import '../../complaints/presentation/admin_complaints_queue.dart';
@@ -43,6 +42,31 @@ class _AdminHomeScreenState extends State<AdminHomeScreen> {
   late _AdminPage _page = widget.isSuperAdmin
       ? _AdminPage.dashboard
       : _AdminPage.verifications;
+
+  /// Complaints nobody has opened yet, shown beside Complaints in the menu.
+  int _newComplaints = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadNewComplaints();
+  }
+
+  Future<void> _loadNewComplaints() async {
+    if (!widget.isSuperAdmin) return;
+    try {
+      final metrics = await _repository.getDashboardMetrics();
+      if (mounted) setState(() => _newComplaints = metrics.newComplaints);
+    } catch (_) {
+      // The badge is a convenience; the queue itself still works.
+    }
+  }
+
+  void _openPage(_AdminPage page) {
+    setState(() => _page = page);
+    // Opening or leaving the queue changes what is new.
+    _loadNewComplaints();
+  }
 
   Future<void> _logout() async {
     await GawaGoApi.logout();
@@ -79,7 +103,8 @@ class _AdminHomeScreenState extends State<AdminHomeScreen> {
           icon: Icons.flag_outlined,
           label: 'Complaints',
           selected: _page == _AdminPage.complaints,
-          onTap: () => setState(() => _page = _AdminPage.complaints),
+          count: _newComplaints,
+          onTap: () => _openPage(_AdminPage.complaints),
         ),
       if (widget.isSuperAdmin)
         GawaGoDrawerDestination(
@@ -157,111 +182,81 @@ class _AdminDashboardState extends State<_AdminDashboard> {
         return RefreshIndicator(
           onRefresh: () async => _reload(),
           child: ListView(
-            padding: const EdgeInsets.fromLTRB(16, 20, 16, 28),
+            padding: const EdgeInsets.fromLTRB(12, 16, 12, 28),
             children: [
-              const Text(
-                'Platform Overview',
-                style: TextStyle(
-                  color: GawaGoColors.ink,
-                  fontSize: 24,
-                  fontWeight: FontWeight.w900,
-                ),
-              ),
-              const SizedBox(height: 6),
-              const Text(
-                'Live operational counts from the GawaGo platform.',
-                style: TextStyle(color: GawaGoColors.textMuted),
-              ),
+              // The website's overview (SuperAdminDashboardView.jsx): a
+              // heading card, then accounts, employment activity and trust,
+              // each a panel of labelled counts.
+              const _OverviewHero(),
               const SizedBox(height: 16),
-              ResponsiveMetricGrid(
-                children: [
-                  _MetricCard(
-                    label: 'Total Job Postings',
-                    value: '${metrics.totalJobPostings}',
-                    icon: Icons.post_add_outlined,
-                  ),
-                  _MetricCard(
-                    label: 'Open Jobs',
-                    value: '${metrics.openJobs}',
-                    icon: Icons.work_outline,
-                  ),
-                  _MetricCard(
-                    label: 'Active Applications',
-                    value: '${metrics.activeApplications}',
-                    icon: Icons.description_outlined,
-                  ),
-                  _MetricCard(
-                    label: 'Completed Services',
-                    value: '${metrics.completedJobs}',
-                    icon: Icons.task_alt_outlined,
-                  ),
-                  _MetricCard(
-                    label: 'Cancelled Requests',
-                    value: '${metrics.cancelledJobs}',
-                    icon: Icons.cancel_outlined,
-                  ),
-                  _MetricCard(
-                    label: 'Verified Users',
-                    value: '${metrics.verifiedUsers}',
-                    icon: Icons.verified_outlined,
-                  ),
-                  _MetricCard(
-                    label: 'Registered Accounts',
-                    value: '${metrics.totalAccounts}',
-                    icon: Icons.people_outline,
-                  ),
-                  _MetricCard(
-                    label: 'Ongoing Matches',
-                    value: '${metrics.ongoingMatches}',
-                    icon: Icons.handshake_outlined,
-                  ),
-                  _MetricCard(
-                    label: 'Pending Verifications',
-                    value: '${metrics.pendingVerifications}',
-                    icon: Icons.pending_actions_outlined,
-                  ),
-                  _MetricCard(
-                    label: 'Average Worker Rating',
-                    value: metrics.averageRating == null
-                        ? 'No ratings yet'
-                        : metrics.averageRating!.toStringAsFixed(2),
-                    icon: Icons.star_outline,
-                    fullWidth: true,
-                  ),
+              _OverviewPanel(
+                title: 'Account Overview',
+                note: 'Registered users by role',
+                columns: 3,
+                tiles: [
+                  _OverviewTile('Total Users', '${metrics.totalUsers}'),
+                  _OverviewTile('Workers', '${metrics.totalWorkers}'),
+                  _OverviewTile('Households', '${metrics.households}'),
                 ],
               ),
-              const SizedBox(height: 22),
-              const Text(
-                'Hiring Performance',
-                style: TextStyle(
-                  color: GawaGoColors.ink,
-                  fontSize: 18,
-                  fontWeight: FontWeight.w900,
-                ),
-              ),
-              const SizedBox(height: 10),
-              ResponsiveMetricGrid(
-                children: [
-                  _MetricCard(
-                    label: 'Hiring Success Rate',
-                    value: '${metrics.hiringSuccessRate.toStringAsFixed(1)}%',
-                    icon: Icons.trending_up,
+              const SizedBox(height: 16),
+              _OverviewPanel(
+                title: 'Employment Activity',
+                note: 'Posting, application, and service status',
+                tiles: [
+                  _OverviewTile(
+                    'Total Postings',
+                    '${metrics.totalJobPostings}',
                   ),
-                  _MetricCard(
-                    label: 'Job Match Rate',
-                    value: '${metrics.jobMatchRate.toStringAsFixed(1)}%',
-                    icon: Icons.link,
+                  _OverviewTile('Active Jobs', '${metrics.openJobs}'),
+                  _OverviewTile(
+                    'Active Applications',
+                    '${metrics.activeApplications}',
                   ),
-                  _MetricCard(
-                    label: 'Hired Workers',
-                    value: '${metrics.hiredWorkers}',
-                    icon: Icons.badge_outlined,
+                  _OverviewTile('Ongoing Matches', '${metrics.ongoingMatches}'),
+                  _OverviewTile(
+                    'Completed Services',
+                    '${metrics.completedJobs}',
+                  ),
+                  _OverviewTile(
+                    'Cancelled Requests',
+                    '${metrics.cancelledJobs}',
                   ),
                 ],
               ),
               const SizedBox(height: 16),
+              _OverviewPanel(
+                title: 'Trust and Verification',
+                note: 'Worker verification and reputation',
+                tiles: [
+                  _OverviewTile('Verified Users', '${metrics.verifiedUsers}'),
+                  _OverviewTile(
+                    'Pending',
+                    '${metrics.pendingVerifications}',
+                    tone: metrics.pendingVerifications > 0
+                        ? _TileTone.warning
+                        : _TileTone.neutral,
+                  ),
+                  _OverviewTile(
+                    'Rejected',
+                    '${metrics.rejectedVerifications}',
+                    tone: metrics.rejectedVerifications > 0
+                        ? _TileTone.danger
+                        : _TileTone.neutral,
+                  ),
+                  _OverviewTile(
+                    'Average Rating',
+                    metrics.averageWorkerRatingLabel,
+                  ),
+                ],
+              ),
+              const SizedBox(height: 16),
+              _HiringPerformanceCard(metrics: metrics),
+              const SizedBox(height: 16),
+              // The website's four charts, in its order and with its titles,
+              // shown as tables on a phone.
               _AnalyticsList(
-                title: 'Applications per Month',
+                title: 'Application Trends (Last 6 Months)',
                 description:
                     'How many job applications workers sent each month over '
                     'the last six months.',
@@ -271,8 +266,21 @@ class _AdminDashboardState extends State<_AdminDashboard> {
                 maxItems: 6,
               ),
               const SizedBox(height: 16),
+              _MonthlyHiringCard(rows: metrics.monthlyHiring),
+              const SizedBox(height: 16),
               _AnalyticsList(
-                title: 'Job Postings per Month',
+                title: 'Service Type Distribution',
+                description:
+                    'How many jobs households posted for each type of service.',
+                emptyMessage: 'No job postings yet.',
+                items: metrics.serviceDistribution,
+                icon: Icons.category_outlined,
+                // All of them, as the website's chart does.
+                maxItems: metrics.serviceDistribution.length,
+              ),
+              const SizedBox(height: 16),
+              _AnalyticsList(
+                title: 'Monthly Job Postings',
                 description:
                     'How many jobs households posted each month over the '
                     'last six months.',
@@ -280,16 +288,6 @@ class _AdminDashboardState extends State<_AdminDashboard> {
                 items: metrics.monthlyJobPostings,
                 icon: Icons.calendar_month_outlined,
                 maxItems: 6,
-              ),
-              const SizedBox(height: 16),
-              _AnalyticsList(
-                title: 'Jobs by Service Type',
-                description:
-                    'How many jobs households posted for each type of service.',
-                emptyMessage: 'No job postings yet.',
-                items: metrics.serviceDistribution,
-                icon: Icons.category_outlined,
-                maxItems: 8,
               ),
               const SizedBox(height: 16),
               _AnalyticsList(
@@ -346,62 +344,457 @@ class _AdminDashboardState extends State<_AdminDashboard> {
   }
 }
 
-class _MetricCard extends StatelessWidget {
-  const _MetricCard({
-    required this.label,
-    required this.value,
-    required this.icon,
-    this.fullWidth = false,
-  });
+/// The website's percentages print as JavaScript numbers do: "60", "69.2".
+String _plainPercent(double value) => value == value.roundToDouble()
+    ? value.toInt().toString()
+    : value.toString();
 
-  final String label;
-  final String value;
-  final IconData icon;
-  final bool fullWidth;
+/// "EMPLOYMENT ACTIVITY / Operational snapshot": the dashboard's heading card.
+class _OverviewHero extends StatelessWidget {
+  const _OverviewHero();
 
   @override
   Widget build(BuildContext context) {
-    final card = Card(
-      child: Padding(
-        padding: const EdgeInsets.all(14),
-        child: Row(
-          children: [
-            CircleAvatar(
-              backgroundColor: GawaGoColors.primary.withValues(alpha: 0.15),
-              foregroundColor: GawaGoColors.primary,
-              child: Icon(icon),
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 18.4, vertical: 16),
+      decoration: BoxDecoration(
+        color: GawaGoColors.surface,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: GawaGoColors.line),
+        boxShadow: const [
+          BoxShadow(
+            color: GawaGoColors.line,
+            blurRadius: 20,
+            offset: Offset(0, 8),
+          ),
+        ],
+      ),
+      child: const Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'EMPLOYMENT ACTIVITY',
+            style: TextStyle(
+              color: GawaGoColors.leafDeep,
+              fontSize: 11.52,
+              height: 1.5,
+              fontWeight: FontWeight.w900,
+              letterSpacing: 0.92,
             ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+          ),
+          SizedBox(height: 5),
+          Text(
+            'Operational snapshot',
+            style: TextStyle(
+              fontFamily: GawaGoColors.fontHeading,
+              color: GawaGoColors.ink,
+              fontSize: 21.6,
+              height: 1.2,
+              fontWeight: FontWeight.w900,
+              letterSpacing: -0.216,
+            ),
+          ),
+          SizedBox(height: 16),
+          Text(
+            'Live counts across accounts, employment activity, verification '
+            'status, and worker reputation.',
+            style: TextStyle(
+              color: GawaGoColors.inkMuted,
+              fontSize: 14.72,
+              height: 1.55,
+              letterSpacing: 0,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+enum _TileTone { neutral, warning, danger }
+
+/// One labelled count in an overview panel (`.analytics-overview-metric`).
+class _OverviewTile {
+  const _OverviewTile(this.label, this.value, {this.tone = _TileTone.neutral});
+
+  final String label;
+  final String value;
+  final _TileTone tone;
+}
+
+/// A titled panel of counts, two or three to a row, as the website lays the
+/// overview out at phone width.
+class _OverviewPanel extends StatelessWidget {
+  const _OverviewPanel({
+    required this.title,
+    required this.note,
+    required this.tiles,
+    this.columns = 2,
+  });
+
+  final String title;
+  final String note;
+  final List<_OverviewTile> tiles;
+  final int columns;
+
+  Widget _tile(_OverviewTile tile) {
+    final (Color background, Color border, Color value) = switch (tile.tone) {
+      _TileTone.warning => (
+        const Color(0x1FD6AA48),
+        const Color(0x66C49234),
+        const Color(0xFF7A5412),
+      ),
+      _TileTone.danger => (
+        const Color(0x12B5573E),
+        const Color(0x4DB5573E),
+        const Color(0xFFB5573E),
+      ),
+      _TileTone.neutral => (
+        const Color(0x80F1E7CC),
+        GawaGoColors.line,
+        GawaGoColors.ink,
+      ),
+    };
+    return Container(
+      padding: const EdgeInsets.all(11.2),
+      decoration: BoxDecoration(
+        color: background,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Text(
+            tile.label.toUpperCase(),
+            style: const TextStyle(
+              color: GawaGoColors.inkMuted,
+              fontSize: 11.52,
+              height: 1.5,
+              fontWeight: FontWeight.w900,
+              letterSpacing: 0.576,
+            ),
+          ),
+          const SizedBox(height: 6.4),
+          Text(
+            tile.value,
+            style: TextStyle(
+              fontFamily: GawaGoColors.fontHeading,
+              color: value,
+              fontSize: 23.2,
+              height: 1.1,
+              fontWeight: FontWeight.w900,
+              letterSpacing: 0,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final rows = <List<_OverviewTile>>[
+      for (var i = 0; i < tiles.length; i += columns)
+        tiles.sublist(i, (i + columns).clamp(0, tiles.length)),
+    ];
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: GawaGoColors.surface,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: GawaGoColors.line),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            title,
+            style: const TextStyle(
+              fontFamily: GawaGoColors.fontHeading,
+              color: GawaGoColors.ink,
+              fontSize: 16,
+              height: 1.2,
+              fontWeight: FontWeight.w900,
+              letterSpacing: -0.16,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            note,
+            style: const TextStyle(
+              color: GawaGoColors.inkMuted,
+              fontSize: 13.12,
+              height: 1.45,
+              letterSpacing: 0,
+            ),
+          ),
+          const SizedBox(height: 16),
+          for (var r = 0; r < rows.length; r++) ...[
+            if (r > 0) const SizedBox(height: 8),
+            // A row's tiles share one height, as the website's grid does.
+            IntrinsicHeight(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Text(
-                    value,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      color: GawaGoColors.ink,
-                      fontSize: 20,
-                      fontWeight: FontWeight.w900,
+                  for (var c = 0; c < columns; c++) ...[
+                    if (c > 0) const SizedBox(width: 8),
+                    Expanded(
+                      child: c < rows[r].length
+                          ? _tile(rows[r][c])
+                          : const SizedBox.shrink(),
                     ),
-                  ),
-                  const SizedBox(height: 3),
-                  Text(
-                    label,
-                    style: const TextStyle(
-                      color: GawaGoColors.textMuted,
-                      fontSize: 12,
-                    ),
-                  ),
+                  ],
                 ],
               ),
             ),
           ],
+        ],
+      ),
+    );
+  }
+}
+
+/// "Hiring Performance": the website's three cards, each with the line
+/// under its number ("Applications → Hires", "60% of total workers").
+class _HiringPerformanceCard extends StatelessWidget {
+  const _HiringPerformanceCard({required this.metrics});
+
+  final AdminDashboardMetrics metrics;
+
+  Widget _card(String title, String value, String note) {
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: GawaGoColors.surface,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: GawaGoColors.line),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            title,
+            style: const TextStyle(
+              fontFamily: GawaGoColors.fontHeading,
+              color: GawaGoColors.ink,
+              fontSize: 16,
+              height: 1.2,
+              fontWeight: FontWeight.w500,
+              letterSpacing: -0.16,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            value,
+            style: const TextStyle(
+              fontFamily: GawaGoColors.fontHeading,
+              color: GawaGoColors.ink,
+              fontSize: 24.9,
+              height: 1.2,
+              fontWeight: FontWeight.w500,
+              letterSpacing: -0.25,
+            ),
+          ),
+          const SizedBox(height: 3),
+          Text(
+            note,
+            style: const TextStyle(
+              color: GawaGoColors.ink,
+              fontSize: 14,
+              height: 1.5,
+              letterSpacing: 0,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cards = [
+      _card(
+        'Hiring Success Rate',
+        '${_plainPercent(metrics.hiringSuccessRate)}%',
+        'Applications → Hires',
+      ),
+      _card(
+        'Job Match Rate',
+        '${_plainPercent(metrics.jobMatchRate)}%',
+        'Jobs Successfully Matched',
+      ),
+      _card(
+        'Hired Workers',
+        '${metrics.hiredWorkers}',
+        '${_plainPercent(metrics.hirePercentage)}% of total workers',
+      ),
+    ];
+    return Container(
+      decoration: BoxDecoration(
+        color: GawaGoColors.surface,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: GawaGoColors.line),
+        boxShadow: const [
+          BoxShadow(
+            color: GawaGoColors.line,
+            blurRadius: 20,
+            offset: Offset(0, 8),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12.8),
+            decoration: const BoxDecoration(
+              border: Border(bottom: BorderSide(color: GawaGoColors.line)),
+            ),
+            child: const Text(
+              'Hiring Performance',
+              style: TextStyle(
+                color: GawaGoColors.ink,
+                fontSize: 16,
+                height: 1.5,
+                fontWeight: FontWeight.w700,
+                letterSpacing: 0.32,
+              ),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              children: [
+                IntrinsicHeight(
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(child: cards[0]),
+                      const SizedBox(width: 16),
+                      Expanded(child: cards[1]),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 16),
+                Row(
+                  children: [
+                    Expanded(child: cards[2]),
+                    const SizedBox(width: 16),
+                    const Expanded(child: SizedBox.shrink()),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Jobs posted against workers hired, month by month -- the web's "Jobs
+/// Posted vs. Workers Hired (Monthly)" chart, as rows.
+class _MonthlyHiringCard extends StatelessWidget {
+  const _MonthlyHiringCard({required this.rows});
+
+  final List<AdminMonthlyHiring> rows;
+
+  @override
+  Widget build(BuildContext context) {
+    const head = TextStyle(
+      color: GawaGoColors.textMuted,
+      fontSize: 11.5,
+      fontWeight: FontWeight.w800,
+    );
+    const cell = TextStyle(
+      color: GawaGoColors.ink,
+      fontWeight: FontWeight.w800,
+    );
+    Widget numbers(String a, String b, String c, String d, TextStyle style) =>
+        Row(
+          children: [
+            for (final value in [a, b, c, d])
+              SizedBox(
+                width: 52,
+                child: Text(value, textAlign: TextAlign.end, style: style),
+              ),
+          ],
+        );
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Row(
+              children: [
+                Icon(Icons.bar_chart, color: GawaGoColors.primary),
+                SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Jobs Posted vs. Workers Hired (Monthly)',
+                    style: TextStyle(
+                      color: GawaGoColors.ink,
+                      fontWeight: FontWeight.w900,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            const Text(
+              'For each of the last six months: jobs posted, workers hired, '
+              'jobs completed and jobs cancelled. Hires and cancellations '
+              'count in the month they happened.',
+              style: TextStyle(
+                color: GawaGoColors.textMuted,
+                fontSize: 12.5,
+                height: 1.35,
+              ),
+            ),
+            const SizedBox(height: 12),
+            if (rows.isEmpty)
+              const Text(
+                'No hiring data is available yet.',
+                style: TextStyle(color: GawaGoColors.textMuted),
+              )
+            else ...[
+              Row(
+                children: [
+                  const Expanded(child: Text('', style: head)),
+                  numbers('Posted', 'Hired', 'Done', 'Cancel', head),
+                ],
+              ),
+              const SizedBox(height: 6),
+              for (final row in rows)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 9),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          row.month,
+                          style: const TextStyle(color: GawaGoColors.text),
+                        ),
+                      ),
+                      numbers(
+                        '${row.posted}',
+                        '${row.hired}',
+                        '${row.completed}',
+                        '${row.cancelled}',
+                        cell,
+                      ),
+                    ],
+                  ),
+                ),
+            ],
+          ],
         ),
       ),
     );
-    return fullWidth ? SizedBox(width: double.infinity, child: card) : card;
   }
 }
 
@@ -517,7 +910,9 @@ class _VerificationQueue extends StatefulWidget {
 class _VerificationQueueState extends State<_VerificationQueue> {
   late Future<List<AdminVerificationRequest>> _future = widget.repository
       .getVerificationRequests();
-  String _filter = 'pending';
+  // Every request, as the website lists them, narrowed only by the role
+  // tabs; the website has no status filter, so the app dropped its own
+  // (2026-12-13 sweep). Each row's status pill still says where it stands.
   String _roleFilter = 'all';
 
   static const _roleTabs = {
@@ -542,24 +937,16 @@ class _VerificationQueueState extends State<_VerificationQueue> {
         .toList();
   }
 
-  List<AdminVerificationRequest> _byStatus(
-    List<AdminVerificationRequest> items,
-    String status,
-  ) {
-    if (status == 'all') return items;
-    return items
-        .where((item) => item.status.trim().toLowerCase() == status)
-        .toList();
-  }
-
   List<AdminVerificationRequest> _visible(
     List<AdminVerificationRequest> items,
-  ) => _byStatus(_byRole(items, _roleFilter), _filter);
+  ) => _byRole(items, _roleFilter);
 
   Future<void> _review(AdminVerificationRequest request) async {
     final result = await showModalBottomSheet<_VerificationDecision>(
       context: context,
       isScrollControlled: true,
+      // A tall request fills the screen; keep it below the status bar.
+      useSafeArea: true,
       backgroundColor: GawaGoColors.surface,
       builder: (_) => _VerificationReviewSheet(
         request: request,
@@ -603,106 +990,512 @@ class _VerificationQueueState extends State<_VerificationQueue> {
           return AppErrorState(error: snapshot.error, onRetry: _reload);
         }
         if (!snapshot.hasData) return const AppLoadingState();
-        final visible = _visible(snapshot.data!);
+        final all = snapshot.data!;
+        final visible = _visible(all);
         return RefreshIndicator(
           onRefresh: () async => _reload(),
           child: ListView(
-            padding: const EdgeInsets.fromLTRB(16, 20, 16, 28),
+            padding: const EdgeInsets.fromLTRB(12, 16, 12, 28),
             children: [
-              const Text(
-                'Verification Queue',
-                style: TextStyle(
-                  color: GawaGoColors.ink,
-                  fontSize: 24,
-                  fontWeight: FontWeight.w900,
+              // The website's card: its head, the role tabs, then each
+              // request stacked as label and value.
+              Container(
+                clipBehavior: Clip.antiAlias,
+                decoration: BoxDecoration(
+                  color: GawaGoColors.surface,
+                  borderRadius: BorderRadius.circular(18),
+                  border: Border.all(color: GawaGoColors.line),
+                  boxShadow: const [
+                    BoxShadow(
+                      color: Color(0x141F2A19),
+                      blurRadius: 20,
+                      offset: Offset(0, 8),
+                    ),
+                  ],
                 ),
-              ),
-              const SizedBox(height: 6),
-              const Text(
-                'Review submitted identity documents and update account verification.',
-                style: TextStyle(color: GawaGoColors.textMuted),
-              ),
-              const SizedBox(height: 14),
-              SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: Row(
-                  children: _roleTabs.entries
-                      .map(
-                        (tab) => Padding(
-                          padding: const EdgeInsets.only(right: 8),
-                          child: ChoiceChip(
-                            // Counted within the status shown below, so the
-                            // number matches the list: "All 10" sat over two
-                            // pending requests (mobile admin audit, 2026-11-22).
-                            label: Text(
-                              '${tab.value} ${_byRole(_byStatus(snapshot.data!, _filter), tab.key).length}',
-                            ),
-                            selected: _roleFilter == tab.key,
-                            onSelected: (_) =>
-                                setState(() => _roleFilter = tab.key),
+                child: Material(
+                  type: MaterialType.transparency,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 12.8,
+                        ),
+                        decoration: const BoxDecoration(
+                          border: Border(
+                            bottom: BorderSide(color: GawaGoColors.line),
                           ),
                         ),
-                      )
-                      .toList(),
-                ),
-              ),
-              const SizedBox(height: 8),
-              SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: Row(
-                  children: ['pending', 'approved', 'rejected', 'all']
-                      .map(
-                        (filter) => Padding(
-                          padding: const EdgeInsets.only(right: 8),
-                          child: ChoiceChip(
-                            label: Text(
-                              '${formatStatus(filter)} ${_byStatus(_byRole(snapshot.data!, _roleFilter), filter).length}',
+                        child: Wrap(
+                          alignment: WrapAlignment.spaceBetween,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          spacing: 16,
+                          runSpacing: 4,
+                          children: [
+                            Semantics(
+                              header: true,
+                              child: const Text(
+                                'Verification Queue',
+                                style: TextStyle(
+                                  color: GawaGoColors.ink,
+                                  fontSize: 16,
+                                  height: 1.5,
+                                  letterSpacing: 0.32,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
                             ),
-                            selected: _filter == filter,
-                            onSelected: (_) => setState(() => _filter = filter),
+                            Text(
+                              '${all.length} total requests',
+                              style: const TextStyle(
+                                color: GawaGoColors.ink,
+                                fontSize: 14,
+                                height: 1.5,
+                                letterSpacing: 0.32,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 16, 16, 17.6),
+                        child: Align(
+                          alignment: Alignment.centerLeft,
+                          child: _RoleTabs(
+                            counts: {
+                              for (final role in _roleTabs.keys)
+                                role: _byRole(all, role).length,
+                            },
+                            labels: _roleTabs,
+                            selected: _roleFilter,
+                            onSelected: (role) =>
+                                setState(() => _roleFilter = role),
                           ),
                         ),
-                      )
-                      .toList(),
+                      ),
+                      if (visible.isEmpty)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 16,
+                            vertical: 24,
+                          ),
+                          child: Text(
+                            all.isEmpty
+                                ? 'No verification requests yet.'
+                                : 'No ${_roleFilter == 'household' ? 'household' : 'worker'} verification requests.',
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
+                              color: GawaGoColors.inkMuted,
+                            ),
+                          ),
+                        )
+                      else
+                        for (final request in visible)
+                          _VerificationRow(
+                            request: request,
+                            onTap: () => _review(request),
+                          ),
+                    ],
+                  ),
                 ),
               ),
-              const SizedBox(height: 18),
-              if (visible.isEmpty)
-                const Card(
-                  child: Padding(
-                    padding: EdgeInsets.all(20),
-                    child: Text('No verification requests in this view.'),
-                  ),
-                )
-              else
-                ...visible.map(
-                  (request) => StatusCard(
-                    icon: Icons.badge_outlined,
-                    title: request.name.isEmpty
-                        ? request.username
-                        : request.name,
-                    subtitle: [
-                      '@${request.username}',
-                      if (request.accountRole.isNotEmpty)
-                        formatStatus(request.accountRole),
-                      if (request.location.isNotEmpty) request.location,
-                      'Submitted ${_displayDate(request.submittedAt)}',
-                      if (request.bannedIdMatch.isNotEmpty)
-                        'ID number matches banned account @${request.bannedIdMatch}',
-                      if (request.bannedIdMatch.isEmpty &&
-                          request.bannedNameMatch.isNotEmpty)
-                        'Same name as banned account @${request.bannedNameMatch}',
-                    ].join('\n'),
-                    status: request.status,
-                    emphasized:
-                        request.status.trim().toLowerCase() == 'pending',
-                    onTap: () => _review(request),
-                  ),
-                ),
             ],
           ),
         );
       },
+    );
+  }
+}
+
+/// The website's segmented role tabs (All, Households, Workers), each with
+/// its count.
+class _RoleTabs extends StatelessWidget {
+  const _RoleTabs({
+    required this.counts,
+    required this.labels,
+    required this.selected,
+    required this.onSelected,
+  });
+
+  final Map<String, int> counts;
+  final Map<String, String> labels;
+  final String selected;
+  final ValueChanged<String> onSelected;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(5),
+      decoration: BoxDecoration(
+        color: GawaGoColors.surface,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: GawaGoColors.line),
+      ),
+      child: Wrap(
+        spacing: 4,
+        runSpacing: 4,
+        children: [
+          for (final entry in labels.entries)
+            _RoleTab(
+              key: ValueKey('verification-role-${entry.key}'),
+              label: entry.value,
+              count: counts[entry.key] ?? 0,
+              selected: selected == entry.key,
+              onTap: () => onSelected(entry.key),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _RoleTab extends StatelessWidget {
+  const _RoleTab({
+    super.key,
+    required this.label,
+    required this.count,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final int count;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final radius = BorderRadius.circular(11);
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: '$label, $count',
+      excludeSemantics: true,
+      child: Material(
+        color: selected ? GawaGoColors.ink : Colors.transparent,
+        borderRadius: radius,
+        elevation: selected ? 1 : 0,
+        shadowColor: const Color(0x0F000000),
+        child: InkWell(
+          borderRadius: radius,
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8.8),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  label,
+                  style: TextStyle(
+                    color: selected
+                        ? GawaGoColors.cream
+                        : GawaGoColors.inkMuted,
+                    fontSize: 13.92,
+                    height: 1.5,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(width: 7.2),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 0.8,
+                  ),
+                  decoration: BoxDecoration(
+                    color: selected
+                        ? const Color(0x33F5F1E6)
+                        : GawaGoColors.line,
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                    '$count',
+                    style: TextStyle(
+                      color: selected
+                          ? GawaGoColors.cream
+                          : GawaGoColors.inkMuted,
+                      fontSize: 11.52,
+                      height: 1.5,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// One request as the website stacks its table row on a phone: ACCOUNT,
+/// SUBMITTED, SUBMITTED FILES, REVIEW NOTE and STATUS. Tapping it opens the
+/// review, as clicking the row does on the website.
+class _VerificationRow extends StatelessWidget {
+  const _VerificationRow({required this.request, required this.onTap});
+
+  final AdminVerificationRequest request;
+  final VoidCallback onTap;
+
+  // letterSpacing 0: the theme's body style would add Material's 0.25,
+  // which pushes "… at 9:01 PM" onto a second line the website never has.
+  static const _valueStyle = TextStyle(
+    color: GawaGoColors.ink,
+    fontSize: 16,
+    height: 1.5,
+    letterSpacing: 0,
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    final household = request.accountRole.trim().toLowerCase() == 'household';
+    final submitted = DateTime.tryParse(request.submittedAt);
+    final files = [
+      request.primaryDocument.isNotEmpty
+          ? request.primaryDocument
+          : 'Primary ID',
+      request.secondaryDocument.isNotEmpty
+          ? request.secondaryDocument
+          : 'Supporting Doc',
+    ].join(', ');
+    final note = request.reviewNote.isNotEmpty
+        ? request.reviewNote
+        : request.notes.isNotEmpty
+        ? request.notes
+        : 'No notes yet';
+    return InkWell(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        decoration: const BoxDecoration(
+          border: Border(bottom: BorderSide(color: GawaGoColors.line)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            // The website's account cell is a three-line grid: the name
+            // beside the label, the username under the name, then the
+            // role pill in the label column with any ban flag beside it.
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  _GridLine(
+                    left: const _StackedLabel('Account'),
+                    right: Text(
+                      request.name.isEmpty ? request.username : request.name,
+                      style: const TextStyle(
+                        color: GawaGoColors.ink,
+                        fontSize: 16,
+                        height: 1.5,
+                        letterSpacing: 0,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  _GridLine(
+                    right: ConstrainedBox(
+                      constraints: const BoxConstraints(minHeight: 24),
+                      child: Text(
+                        '@${request.username}',
+                        style: const TextStyle(
+                          color: GawaGoColors.inkMuted,
+                          fontSize: 14,
+                          height: 1.5,
+                          letterSpacing: 0,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  _GridLine(
+                    left: Padding(
+                      padding: const EdgeInsets.only(left: 8),
+                      child: _RolePill(household: household),
+                    ),
+                    right:
+                        request.bannedIdMatch.isNotEmpty ||
+                            request.bannedNameMatch.isNotEmpty
+                        ? Padding(
+                            padding: const EdgeInsets.only(top: 4),
+                            child: _BanFlag(request: request, compact: true),
+                          )
+                        : null,
+                  ),
+                ],
+              ),
+            ),
+            _StackedRow(
+              label: 'Submitted',
+              child: Text(
+                submitted == null ? 'Recently' : formatLongDateTime(submitted),
+                style: _valueStyle,
+              ),
+            ),
+            _StackedRow(
+              label: 'Submitted Files',
+              child: Text(files, style: _valueStyle),
+            ),
+            _StackedRow(
+              label: 'Review Note',
+              child: Text(note, style: _valueStyle),
+            ),
+            _StackedRow(
+              label: 'Status',
+              // Sized to its word, as the website's badge is.
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: _VerificationStatusPill(status: request.status),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// One cell of the website's stacked table: the column name in a 112-wide
+/// label column, 10 apart from the value.
+class _StackedRow extends StatelessWidget {
+  const _StackedRow({required this.label, required this.child});
+
+  final String label;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: _GridLine(left: _StackedLabel(label), right: child),
+    );
+  }
+}
+
+/// One line of a stacked cell's grid (label column, value column).
+class _GridLine extends StatelessWidget {
+  const _GridLine({this.left, this.right});
+
+  final Widget? left;
+  final Widget? right;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SizedBox(
+          width: 112,
+          // Align loosens the width so a pill keeps its own size.
+          child: left == null
+              ? null
+              : Align(alignment: Alignment.topLeft, child: left),
+        ),
+        const SizedBox(width: 10),
+        Expanded(child: right ?? const SizedBox.shrink()),
+      ],
+    );
+  }
+}
+
+class _StackedLabel extends StatelessWidget {
+  const _StackedLabel(this.label);
+
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 2),
+      child: Text(
+        label.toUpperCase(),
+        style: const TextStyle(
+          color: Color(0xFF6B6F5C),
+          fontSize: 11,
+          height: 1.5,
+          letterSpacing: 0.66,
+          fontWeight: FontWeight.w800,
+        ),
+      ),
+    );
+  }
+}
+
+class _RolePill extends StatelessWidget {
+  const _RolePill({required this.household});
+
+  final bool household;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 0.8),
+      decoration: BoxDecoration(
+        color: household ? const Color(0xFFF3E6C8) : const Color(0x249EBF5E),
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Text(
+        household ? 'Household' : 'Worker',
+        style: TextStyle(
+          color: household ? const Color(0xFF7A5A17) : GawaGoColors.leafText,
+          fontSize: 11.2,
+          height: 1.5,
+          letterSpacing: 0.224,
+          fontWeight: FontWeight.w800,
+        ),
+      ),
+    );
+  }
+}
+
+/// The website's Pending / Approved / Rejected badge.
+class _VerificationStatusPill extends StatelessWidget {
+  const _VerificationStatusPill({required this.status});
+
+  final String status;
+
+  @override
+  Widget build(BuildContext context) {
+    final key = status.trim().toLowerCase();
+    final (background, ink, border) = switch (key) {
+      'approved' => (
+        const Color(0x249EBF5E),
+        GawaGoColors.leafText,
+        GawaGoColors.leafLine,
+      ),
+      'rejected' => (
+        const Color(0x1AB5573E),
+        GawaGoColors.danger,
+        const Color(0x66B5573E),
+      ),
+      _ => (
+        const Color(0x29D6AA48),
+        const Color(0xFF7A5412),
+        const Color(0x73C49234),
+      ),
+    };
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12.8, vertical: 6.72),
+      decoration: BoxDecoration(
+        color: background,
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: border),
+      ),
+      child: Text(
+        formatStatus(key.isEmpty ? 'pending' : key),
+        style: TextStyle(
+          color: ink,
+          fontSize: 12,
+          height: 1,
+          letterSpacing: 0.12,
+          fontWeight: FontWeight.w700,
+        ),
+      ),
     );
   }
 }
@@ -1004,12 +1797,6 @@ class _Fact extends StatelessWidget {
   }
 }
 
-/// "Nov 22, 2026" in local time, as the rest of the app writes dates. It
-/// was "11/22/2026" from the UTC date, a day early for late-night
-/// submissions (mobile admin audit, 2026-11-22).
-String _displayDate(String value) =>
-    formatJobDate(value, fallback: 'Unknown date');
-
 /// A notice that a decision has to be made on the website.
 class _WebOnlyNote extends StatelessWidget {
   const _WebOnlyNote({super.key, required this.text});
@@ -1042,9 +1829,13 @@ class _WebOnlyNote extends StatelessWidget {
 /// blocked account (AGENTS.md II.D), the same wording as the web's
 /// VerificationBanFlag.
 class _BanFlag extends StatelessWidget {
-  const _BanFlag({required this.request});
+  const _BanFlag({required this.request, this.compact = false});
 
   final AdminVerificationRequest request;
+
+  /// The list's short form: the bold line only, as the website's compact
+  /// flag.
+  final bool compact;
 
   @override
   Widget build(BuildContext context) {
@@ -1069,12 +1860,13 @@ class _BanFlag extends StatelessWidget {
                   : 'Same full name as banned account @${request.bannedNameMatch}. ',
               style: const TextStyle(fontWeight: FontWeight.w700),
             ),
-            TextSpan(
-              text: idMatch
-                  ? 'The request was rejected automatically and the applicant '
-                        "was only told the ID couldn't be verified."
-                  : 'Compare the ID photos before you approve.',
-            ),
+            if (!compact)
+              TextSpan(
+                text: idMatch
+                    ? 'The request was rejected automatically and the '
+                          "applicant was only told the ID couldn't be verified."
+                    : 'Compare the ID photos before you approve.',
+              ),
           ],
         ),
         style: TextStyle(

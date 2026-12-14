@@ -20,9 +20,12 @@ from apps.jobs.privacy import (
 )
 from apps.matching.recommendations import score_pair_with_distance
 from apps.matching.services import get_cached_road_route, get_road_route_for_match, smart_match_sort_key
+from apps.complaints.eligibility import HIRED_STATUSES as COMPLAINT_HIRED_STATUSES, job_has_started
+from apps.jobs.counter_offers import can_counter_offer
 from apps.jobs.services import (
     UNDERWAY_JOB_STATUSES,
     can_back_out_of_hire,
+    can_confirm_work_finished,
     can_withdraw_application,
     full_time_started,
     hired_jobs_under_way,
@@ -131,6 +134,21 @@ def _validate_job_dates(attrs, instance=None):
             )
 
 
+MAX_REQUIREMENTS_LENGTH = 1000
+
+
+def _validate_job_times(attrs, instance=None):
+    """A job's hours: both a start and an end time, or neither, and the end
+    after the start (panel feedback, 2026-12-07)."""
+    start = attrs.get("start_time", getattr(instance, "start_time", None))
+    end = attrs.get("end_time", getattr(instance, "end_time", None))
+    if bool(start) != bool(end):
+        field = "end_time" if start else "start_time"
+        raise serializers.ValidationError({field: "Set both the start time and the end time, or neither."})
+    if start and end and end <= start:
+        raise serializers.ValidationError({"end_time": "End time must be after the start time."})
+
+
 class JobApplicationSerializer(serializers.ModelSerializer):
     job_id = serializers.IntegerField(source="job.id", read_only=True)
     job_title = serializers.CharField(source="job.title", read_only=True)
@@ -141,6 +159,9 @@ class JobApplicationSerializer(serializers.ModelSerializer):
     job_start_date = serializers.DateField(source="job.job_start_date", read_only=True)
     job_end_date = serializers.DateField(source="job.job_end_date", read_only=True)
     job_estimated_working_days = serializers.IntegerField(source="job.estimated_working_days", read_only=True)
+    job_start_time = serializers.TimeField(source="job.start_time", read_only=True, format="%H:%M")
+    job_end_time = serializers.TimeField(source="job.end_time", read_only=True, format="%H:%M")
+    job_requirements = serializers.CharField(source="job.requirements", read_only=True)
     # When the household marked the job done: My Jobs reads "Completed <date>"
     # on a finished job, as the web does from the job list.
     job_completed_at = serializers.DateTimeField(source="job.completed_at", read_only=True)
@@ -183,6 +204,88 @@ class JobApplicationSerializer(serializers.ModelSerializer):
     status_label = serializers.SerializerMethodField()
     invited = serializers.SerializerMethodField()
     hold_free_from = serializers.SerializerMethodField()
+    # The worker's "work finished" confirmation and proof (panel feedback,
+    # 2026-12-07). The household's confirmation is marking the job done.
+    worker_confirmed_at = serializers.DateTimeField(read_only=True)
+    completion_note = serializers.CharField(read_only=True)
+    completion_proofs = serializers.SerializerMethodField()
+    can_confirm_completion = serializers.SerializerMethodField()
+    household_confirmed_at = serializers.DateTimeField(source="job.completed_at", read_only=True)
+    # Counter offers (panel feedback, 2026-12-07).
+    agreed_rate = serializers.DecimalField(max_digits=10, decimal_places=2, read_only=True)
+    agreed_start_date = serializers.DateField(read_only=True)
+    counter_offer = serializers.SerializerMethodField()
+    can_counter_offer = serializers.SerializerMethodField()
+    can_decide_counter_offer = serializers.SerializerMethodField()
+
+    def _counter_offer_visible(self, obj):
+        request = self.context.get("request")
+        user = getattr(request, "user", None)
+        return bool(
+            user
+            and user.is_authenticated
+            and (user.is_staff or obj.worker_id == user.id or obj.job.household_id == user.id)
+        )
+
+    def _latest_counter_offer(self, obj):
+        # The pending offer while one is open, else the last answered one, so
+        # the worker can read "declined" as well as the household reading
+        # "pending". Uses the prefetched list when there is one.
+        offers = list(obj.counter_offers.all())
+        pending = next((offer for offer in offers if offer.status == "pending"), None)
+        return pending or (offers[0] if offers else None)
+
+    def get_counter_offer(self, obj):
+        if not self._counter_offer_visible(obj):
+            return None
+        offer = self._latest_counter_offer(obj)
+        if offer is None:
+            return None
+        return {
+            "id": offer.id,
+            "proposed_rate": str(offer.proposed_rate) if offer.proposed_rate is not None else None,
+            "proposed_start_date": offer.proposed_start_date.isoformat() if offer.proposed_start_date else None,
+            "message": offer.message,
+            "status": offer.status,
+            "created_at": offer.created_at.isoformat(),
+        }
+
+    def get_can_counter_offer(self, obj):
+        return self._viewer_is_worker(obj) and can_counter_offer(obj)
+
+    def get_can_decide_counter_offer(self, obj):
+        request = self.context.get("request")
+        user = getattr(request, "user", None)
+        if not user or not user.is_authenticated or obj.job.household_id != user.id:
+            return False
+        offer = self._latest_counter_offer(obj)
+        return bool(offer and offer.status == "pending" and obj.status in ("pending", "hire_requested"))
+
+    def get_completion_proofs(self, obj):
+        """Proof files as [{id, kind, url}], only for the people allowed to
+        open them (the household, the worker, staff)."""
+        request = self.context.get("request")
+        user = getattr(request, "user", None)
+        if not user or not user.is_authenticated:
+            return []
+        if not (user.is_staff or obj.worker_id == user.id or obj.job.household_id == user.id):
+            return []
+        from django.urls import reverse
+
+        proofs = []
+        for proof in obj.completion_proofs.all():
+            url = reverse("job-completion-proof", args=[proof.id])
+            proofs.append(
+                {
+                    "id": proof.id,
+                    "kind": proof.kind,
+                    "url": request.build_absolute_uri(url) if request else url,
+                }
+            )
+        return proofs
+
+    def get_can_confirm_completion(self, obj):
+        return self._viewer_is_worker(obj) and can_confirm_work_finished(obj)
 
     def get_hold_free_from(self, obj):
         """For a hired worker on a full-time job past its last day: the day
@@ -257,6 +360,9 @@ class JobApplicationSerializer(serializers.ModelSerializer):
             "job_start_date",
             "job_end_date",
             "job_estimated_working_days",
+            "job_start_time",
+            "job_end_time",
+            "job_requirements",
             "job_completed_at",
             "job_description",
             "household_username",
@@ -294,6 +400,16 @@ class JobApplicationSerializer(serializers.ModelSerializer):
             "can_back_out",
             "can_review",
             "household_can_review",
+            "worker_confirmed_at",
+            "completion_note",
+            "completion_proofs",
+            "can_confirm_completion",
+            "household_confirmed_at",
+            "agreed_rate",
+            "agreed_start_date",
+            "counter_offer",
+            "can_counter_offer",
+            "can_decide_counter_offer",
             "status",
             "applied_at",
             "updated_at",
@@ -512,6 +628,7 @@ class JobPostingSerializer(serializers.ModelSerializer):
     can_cancel = serializers.SerializerMethodField()
     cancel_needs_reason = serializers.SerializerMethodField()
     can_review = serializers.SerializerMethodField()
+    complaint_respondent_ids = serializers.SerializerMethodField()
     images = JobImageSerializer(many=True, read_only=True)
     location_label = serializers.SerializerMethodField()
     latitude = serializers.SerializerMethodField()
@@ -589,6 +706,14 @@ class JobPostingSerializer(serializers.ModelSerializer):
         # web and "0.48 km away" on mobile for the same job.
         return distance_label(self.get_route_distance_km(obj))
 
+    start_time = serializers.TimeField(
+        format="%H:%M", input_formats=["%H:%M", "%H:%M:%S"], required=False, allow_null=True
+    )
+    end_time = serializers.TimeField(
+        format="%H:%M", input_formats=["%H:%M", "%H:%M:%S"], required=False, allow_null=True
+    )
+    requirements = serializers.CharField(required=False, allow_blank=True, max_length=MAX_REQUIREMENTS_LENGTH)
+
     class Meta:
         model = JobPosting
         fields = [
@@ -630,9 +755,13 @@ class JobPostingSerializer(serializers.ModelSerializer):
             "can_cancel",
             "cancel_needs_reason",
             "can_review",
+            "complaint_respondent_ids",
             "job_start_date",
             "job_end_date",
             "estimated_working_days",
+            "start_time",
+            "end_time",
+            "requirements",
             "max_distance_km",
             "geographic_boundary",
             "created_at",
@@ -725,6 +854,7 @@ class JobPostingSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError({"job_start_date": "Choose the day the job starts."})
         _reject_past_dates(attrs)
         _validate_job_dates(attrs, instance)
+        _validate_job_times(attrs, instance)
         # Posting writes the schedule as "<type> starting <date>"; an edit
         # that moves the start date would otherwise leave the old date there.
         new_start = attrs.get("job_start_date")
@@ -732,7 +862,7 @@ class JobPostingSerializer(serializers.ModelSerializer):
             old_suffix = f"starting {instance.job_start_date.isoformat()}"
             if (instance.schedule or "").endswith(old_suffix):
                 attrs["schedule"] = instance.schedule[: -len(old_suffix)] + f"starting {new_start.isoformat()}"
-        for field in ("title", "job_type", "required_skill", "schedule", "description"):
+        for field in ("title", "job_type", "required_skill", "schedule", "description", "requirements"):
             if field in attrs:
                 attrs[field] = sanitize_text(attrs[field])
         return attrs
@@ -1039,6 +1169,46 @@ class JobPostingSerializer(serializers.ModelSerializer):
             return False
         return any(application.status == JobApplication.STATUS_HIRED for application in obj.applications.all())
 
+    def get_complaint_respondent_ids(self, obj):
+        """Who the viewer could name in a complaint about this job right now,
+        by the rule the complaint endpoint enforces (apps/complaints/
+        eligibility.py): for the household, the workers hired on it; for a
+        worker hired on it, the household. Empty before the job's first day
+        and for everyone else, so "File a Complaint" only shows where a
+        complaint would be accepted (panel feedback, 2026-12-07)."""
+        request = self.context.get("request")
+        user = getattr(request, "user", None)
+        if not user or not user.is_authenticated or user.is_staff or not job_has_started(obj):
+            return []
+        applications = list(obj.applications.all())
+        if obj.household_id == user.id:
+            hired_now = [a.worker_id for a in applications if a.status in COMPLAINT_HIRED_STATUSES]
+            others = {a.worker_id for a in applications if a.status not in COMPLAINT_HIRED_STATUSES}
+            # A worker who was hired and then backed out, or whose job was
+            # cancelled, can still be named: the hire is in the status history.
+            hired_before = set(
+                JobStatusEvent.objects.filter(
+                    job=obj,
+                    entity=JobStatusEvent.ENTITY_APPLICATION,
+                    to_status=JobApplication.STATUS_HIRED,
+                    application__worker_id__in=others,
+                ).values_list("application__worker_id", flat=True)
+            ) if others else set()
+            ids = []
+            for application in applications:
+                worker_id = application.worker_id
+                if worker_id not in ids and (worker_id in hired_now or worker_id in hired_before):
+                    ids.append(worker_id)
+            return ids
+        own = next((a for a in applications if a.worker_id == user.id), None)
+        if own is None:
+            return []
+        if own.status in COMPLAINT_HIRED_STATUSES or JobStatusEvent.objects.filter(
+            application=own, entity=JobStatusEvent.ENTITY_APPLICATION, to_status=JobApplication.STATUS_HIRED
+        ).exists():
+            return [obj.household_id]
+        return []
+
     def get_can_review(self, obj):
         request = self.context.get("request")
         user = getattr(request, "user", None)
@@ -1126,6 +1296,13 @@ class JobCreateSerializer(serializers.Serializer):
     estimated_working_days = serializers.IntegerField(
         required=False, allow_null=True, min_value=1, max_value=MAX_ESTIMATED_WORKING_DAYS
     )
+    start_time = serializers.TimeField(
+        required=False, allow_null=True, input_formats=["%H:%M", "%H:%M:%S"]
+    )
+    end_time = serializers.TimeField(required=False, allow_null=True, input_formats=["%H:%M", "%H:%M:%S"])
+    requirements = serializers.CharField(
+        required=False, allow_blank=True, default="", max_length=MAX_REQUIREMENTS_LENGTH
+    )
     max_distance_km = serializers.FloatField(
         required=False, default=1.0, min_value=0.1, max_value=UNLIMITED_DISTANCE_KM
     )
@@ -1150,13 +1327,14 @@ class JobCreateSerializer(serializers.Serializer):
         _reject_past_dates(attrs)
         validate_tayabas_coordinates(attrs)
         _validate_job_dates(attrs)
+        _validate_job_times(attrs)
         # Derive the kilometres from the chosen radius so the stored pair can
         # never disagree -- a job used to be able to say "10km" while matching
         # actually used 1 km.
         boundary = (self.initial_data or {}).get("geographic_boundary")
         if boundary in BOUNDARY_TO_KM:
             attrs["max_distance_km"] = BOUNDARY_TO_KM[boundary]
-        for field in ("title", "job_type", "required_skill", "schedule", "description"):
+        for field in ("title", "job_type", "required_skill", "schedule", "description", "requirements"):
             if field in attrs:
                 attrs[field] = sanitize_text(attrs[field])
         return attrs

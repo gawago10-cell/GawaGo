@@ -276,3 +276,61 @@ class PlatformReportTests(TestCase):
         response = self.client.get(reverse("platform-report"))
 
         self.assertEqual(response.status_code, 403)
+
+
+class JobHistoryDownloadTests(TestCase):
+    """Panel feedback, 2026-12-07: a worker's job history and an employer's
+    record, as CSV and PDF."""
+
+    def setUp(self):
+        self.household = User.objects.create_user(username="hist-household", password="password", first_name="Ana")
+        UserProfile.objects.create(user=self.household, role=UserProfile.ROLE_HOUSEHOLD)
+        self.worker = User.objects.create_user(username="hist-worker", password="password", first_name="Ben")
+        UserProfile.objects.create(user=self.worker, role=UserProfile.ROLE_WORKER)
+        today = timezone.localdate()
+        job = JobPosting.objects.create(
+            household=self.household,
+            title="=HYPERLINK(evil)",
+            job_type="Cooking",
+            required_skill="Cooking",
+            schedule_type="One-Time",
+            location_label="Calumpang, Tayabas City",
+            latitude=Decimal("13.98"),
+            longitude=Decimal("121.56"),
+            service_rate=Decimal("500.00"),
+            job_start_date=today - timedelta(days=3),
+            job_end_date=today - timedelta(days=3),
+            status=JobPosting.STATUS_COMPLETED,
+        )
+        JobApplication.objects.create(job=job, worker=self.worker, status=JobApplication.STATUS_COMPLETED)
+
+    def get(self, user, **params):
+        authenticate(self.client, user)
+        return self.client.get(reverse("my-history"), params)
+
+    def test_the_worker_downloads_their_history_as_csv(self):
+        response = self.get(self.worker, export="csv")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("text/csv", response["Content-Type"])
+        text = response.content.decode()
+        self.assertIn("Household", text)
+        self.assertIn("Ana", text)
+        self.assertIn("'=HYPERLINK(evil)", text)  # formula guard
+
+    def test_the_household_downloads_its_employer_record(self):
+        record = self.get(self.household).json()
+        self.assertEqual(record["title"], "Employer record")
+        self.assertEqual(record["rows"][0][1], "Ben")
+
+    def test_a_pdf_is_a_real_pdf(self):
+        response = self.get(self.worker, export="pdf")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response["Content-Type"], "application/pdf")
+        self.assertTrue(response.content.startswith(b"%PDF"))
+
+    def test_the_date_filter_and_admins(self):
+        future = (timezone.localdate() + timedelta(days=10)).isoformat()
+        self.assertEqual(self.get(self.worker, start=future).json()["rows"], [])
+        self.assertEqual(self.get(self.worker, start="2026-13-45").status_code, 400)
+        admin = User.objects.create_user(username="hist-admin", password="password", is_staff=True)
+        self.assertEqual(self.get(admin).status_code, 403)

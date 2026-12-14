@@ -3,20 +3,33 @@ import 'package:flutter/material.dart';
 import '../../core/theme/gawago_colors.dart';
 
 /// Headings use Space Grotesk; everything else inherits Plus Jakarta Sans.
+///
+/// Every style's letter spacing is 0, the website's "normal". Material's
+/// defaults (0.25 on body text, 0.5 on fields and small labels) leaked into
+/// any text that didn't set its own and wrapped lines a word earlier than
+/// the website does ("Estimated / Spend", a date losing its "PM").
 TextTheme gawagoTextTheme(TextTheme base) {
+  TextStyle? flat(TextStyle? style) => style?.copyWith(letterSpacing: 0);
   TextStyle? heading(TextStyle? style) =>
-      style?.copyWith(fontFamily: GawaGoColors.fontHeading);
-  return base
-      .apply(fontFamily: GawaGoColors.fontBody)
-      .copyWith(
-        displayLarge: heading(base.displayLarge),
-        displayMedium: heading(base.displayMedium),
-        displaySmall: heading(base.displaySmall),
-        headlineLarge: heading(base.headlineLarge),
-        headlineMedium: heading(base.headlineMedium),
-        headlineSmall: heading(base.headlineSmall),
-        titleLarge: heading(base.titleLarge),
-      );
+      flat(style)?.copyWith(fontFamily: GawaGoColors.fontHeading);
+  final body = base.apply(fontFamily: GawaGoColors.fontBody);
+  return body.copyWith(
+    displayLarge: heading(body.displayLarge),
+    displayMedium: heading(body.displayMedium),
+    displaySmall: heading(body.displaySmall),
+    headlineLarge: heading(body.headlineLarge),
+    headlineMedium: heading(body.headlineMedium),
+    headlineSmall: heading(body.headlineSmall),
+    titleLarge: heading(body.titleLarge),
+    titleMedium: flat(body.titleMedium),
+    titleSmall: flat(body.titleSmall),
+    bodyLarge: flat(body.bodyLarge),
+    bodyMedium: flat(body.bodyMedium),
+    bodySmall: flat(body.bodySmall),
+    labelLarge: flat(body.labelLarge),
+    labelMedium: flat(body.labelMedium),
+    labelSmall: flat(body.labelSmall),
+  );
 }
 
 const gawagoCardShadow = [
@@ -144,7 +157,9 @@ ThemeData authenticatedTheme() {
       backgroundColor: GawaGoColors.leafTint,
       selectedColor: GawaGoColors.primary,
       side: const BorderSide(color: GawaGoColors.leafLine),
+      // This replaces the chip's default label style, family included.
       labelStyle: const TextStyle(
+        fontFamily: GawaGoColors.fontBody,
         color: GawaGoColors.leafDeep,
         fontWeight: FontWeight.w700,
       ),
@@ -338,6 +353,7 @@ class _AuthenticatedScaffoldState extends State<AuthenticatedScaffold> {
       icon: destination.icon,
       label: destination.label,
       selected: destination.selected,
+      count: destination.count,
       onTap: () {
         _setMenuOpen(false);
         destination.onTap();
@@ -354,6 +370,22 @@ class _AuthenticatedScaffoldState extends State<AuthenticatedScaffold> {
         .map(_closeAfterTap)
         .toList();
 
+    // The phone's back button closes an open menu first; it used to leave
+    // the app with the menu still showing.
+    return PopScope(
+      canPop: !_menuOpen,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _setMenuOpen(false);
+      },
+      child: _buildScaffold(context, mainDestinations, accountDestinations),
+    );
+  }
+
+  Widget _buildScaffold(
+    BuildContext context,
+    List<GawaGoDrawerDestination> mainDestinations,
+    List<GawaGoDrawerDestination> accountDestinations,
+  ) {
     return Scaffold(
       body: Stack(
         children: [
@@ -587,12 +619,17 @@ class GawaGoDrawerDestination {
     required this.label,
     required this.selected,
     required this.onTap,
+    this.count = 0,
   });
 
   final IconData icon;
   final String label;
   final bool selected;
   final VoidCallback onTap;
+
+  /// Something waiting behind this item (a badge when above zero), like the
+  /// web sidebar's count.
+  final int count;
 }
 
 class GawaGoDashboardDrawer extends StatelessWidget {
@@ -847,6 +884,27 @@ class _DrawerItem extends StatelessWidget {
                     ),
                   ),
                 ),
+                if (destination.count > 0)
+                  Container(
+                    key: const Key('drawer-count-badge'),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 2,
+                    ),
+                    decoration: BoxDecoration(
+                      color: GawaGoColors.danger,
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      '${destination.count}',
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 0,
+                      ),
+                    ),
+                  ),
               ],
             ),
           ),

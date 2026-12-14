@@ -9,6 +9,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.common.permissions import IsPlatformAdmin
+from apps.reports.history import build_history, history_to_csv_rows, history_to_pdf
 from apps.reports.services import (
     build_platform_report,
     build_report_for_user,
@@ -92,6 +93,40 @@ class PlatformReportView(_ReportView):
 
     def build(self, request, period):
         return build_platform_report(period)
+
+
+class MyHistoryView(APIView):
+    """GET /api/reports/me/history/?export=csv|pdf&start=&end=
+
+    The signed-in worker's job history or household's employer record
+    (panel feedback, 2026-12-07). Without ``export`` it returns the rows as
+    JSON. ``start``/``end`` bound the jobs by their start date."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        if request.user.is_staff:
+            raise PermissionDenied("Administrators have no job history of their own.")
+        try:
+            start = _parse_bound(request.query_params.get("start"), "start")
+            end = _parse_bound(request.query_params.get("end"), "end")
+        except ValidationError as invalid:
+            return Response(invalid.detail, status=status.HTTP_400_BAD_REQUEST)
+        if start and end and end < start:
+            return Response({"end": "The end date can't be before the start date."}, status=status.HTTP_400_BAD_REQUEST)
+        record = build_history(request.user, start, end)
+        export = request.query_params.get("export")
+        stem = f"gawago-{record['scope']}-{'record' if record['scope'] == 'household' else 'history'}"
+        if export == "csv":
+            response = HttpResponse(content_type="text/csv")
+            response["Content-Disposition"] = f'attachment; filename="{stem}.csv"'
+            csv.writer(response).writerows(history_to_csv_rows(record))
+            return response
+        if export == "pdf":
+            response = HttpResponse(history_to_pdf(record), content_type="application/pdf")
+            response["Content-Disposition"] = f'attachment; filename="{stem}.pdf"'
+            return response
+        return Response(record)
 
 
 def _csv_response(report):

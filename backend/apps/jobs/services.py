@@ -8,7 +8,7 @@ from django.db.models.functions import Coalesce
 from django.utils import timezone
 
 from apps.accounts.models import UserProfile
-from apps.jobs.models import JobApplication, JobPosting, JobStatusEvent
+from apps.jobs.models import CompletionProof, JobApplication, JobPosting, JobStatusEvent
 from apps.notifications.models import Notification
 from apps.notifications.services import create_notification, send_notification_email
 from apps.reviews.models import Review
@@ -133,6 +133,8 @@ JOB_TERM_LABELS = {
     "job_end_date": "end date",
     "estimated_working_days": "working days",
     "schedule_type": "schedule type",
+    "start_time": "start time",
+    "end_time": "end time",
 }
 
 
@@ -146,6 +148,8 @@ def _term_text(job, field):
         return job.get_rate_type_display()
     if field in ("job_start_date", "job_end_date"):
         return f"{value:%a}, {value:%b} {value.day}, {value.year}"
+    if field in ("start_time", "end_time"):
+        return f"{value.hour % 12 or 12}:{value.minute:02d} {'AM' if value.hour < 12 else 'PM'}"
     return str(value)
 
 
@@ -740,6 +744,93 @@ def complete_job(job: JobPosting, actor=None, previous_status=None) -> JobPostin
     for application in completed_applications:
         create_household_review_reminder(job, application)
     return job
+
+
+# --- The worker's confirmation that the work is finished (panel feedback,
+# 2026-12-07: "two confirmations of job completion", "photo/video proof") ----
+
+MAX_COMPLETION_PHOTOS = 5
+MAX_COMPLETION_VIDEOS = 1
+COMPLETION_NOTE_MAX_LENGTH = 500
+
+
+class CompletionConfirmationError(Exception):
+    """Carries the sentence the worker is shown."""
+
+
+def can_confirm_work_finished(application) -> bool:
+    """Whether the hired worker may still say the work is finished (adding
+    proof after the first time is allowed until the job is done)."""
+    return bool(
+        application.status == JobApplication.STATUS_HIRED
+        and application.job.status in UNDERWAY_JOB_STATUSES
+        and not job_not_started_message(application.job)
+    )
+
+
+def confirm_work_finished(application, worker, note="", proofs=()):
+    """The worker says the work on this job is finished, with an optional note
+    and proof (``proofs`` is a list of ``(uploaded_file, kind)``).
+
+    This is one of two confirmations. It completes nothing: only the household
+    marks the job done (can_mark_done), and it may do so without this, so a
+    worker who never confirms can't hold a job open. The household is told the
+    first time, so it knows to check the work.
+
+    Sending again before the job is marked done adds proof and updates the
+    note, without telling the household a second time.
+    """
+    if application.worker_id != worker.id:
+        raise PermissionError("Only the worker on this application can confirm the work.")
+    job = application.job
+    if application.status != JobApplication.STATUS_HIRED:
+        raise CompletionConfirmationError("Only a hired worker can confirm that the work is finished.")
+    if job.status not in UNDERWAY_JOB_STATUSES:
+        raise CompletionConfirmationError("This job isn't in progress, so there is nothing to confirm.")
+    not_started = job_not_started_message(job)
+    if not_started:
+        raise CompletionConfirmationError(
+            f"This job starts on {job.job_start_date:%B} {job.job_start_date.day}, {job.job_start_date.year}. "
+            "You can confirm the work once it has started."
+        )
+    note = (note or "").strip()
+    if len(note) > COMPLETION_NOTE_MAX_LENGTH:
+        raise CompletionConfirmationError(f"Keep the note to {COMPLETION_NOTE_MAX_LENGTH} characters or fewer.")
+    existing = list(application.completion_proofs.values_list("kind", flat=True))
+    photos = existing.count(CompletionProof.KIND_PHOTO) + sum(1 for _f, kind in proofs if kind == CompletionProof.KIND_PHOTO)
+    videos = existing.count(CompletionProof.KIND_VIDEO) + sum(1 for _f, kind in proofs if kind == CompletionProof.KIND_VIDEO)
+    if photos > MAX_COMPLETION_PHOTOS:
+        raise CompletionConfirmationError(f"Attach at most {MAX_COMPLETION_PHOTOS} photos.")
+    if videos > MAX_COMPLETION_VIDEOS:
+        raise CompletionConfirmationError("Attach one video at most.")
+
+    first_time = application.worker_confirmed_at is None
+    with transaction.atomic():
+        if first_time:
+            application.worker_confirmed_at = timezone.now()
+        if note or first_time:
+            application.completion_note = note
+        application.save(update_fields=["worker_confirmed_at", "completion_note", "updated_at"])
+        for upload, kind in proofs:
+            CompletionProof.objects.create(application=application, file=upload, kind=kind)
+    if first_time:
+        create_notification(
+            recipient=job.household,
+            notification_type=Notification.TYPE_COMPLETION,
+            title="Worker says the job is finished",
+            message=(
+                f"{get_user_display_name(worker)} says the work on {job.title} is finished"
+                + (" and attached proof" if proofs else "")
+                + ". Check it and mark the job done."
+            ),
+            actor=worker,
+            related_job_id=job.id,
+            related_application_id=application.id,
+            action_type=Notification.ACTION_JOB_DETAIL,
+            action_url=f"/household/jobs/{job.id}",
+            requires_action=True,
+        )
+    return application
 
 
 # --- Stepping away from a job (fourth scan, 2026-11-01) --------------------

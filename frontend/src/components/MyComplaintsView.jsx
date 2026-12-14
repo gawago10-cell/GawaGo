@@ -2,8 +2,9 @@ import React, { useEffect, useMemo, useState } from "react";
 import { getVerificationNavLabel } from "../utils/normalizers";
 import { formatJobDate } from "../utils/formatters";
 
-import { fetchMyComplaints } from "../services/backendDataService";
+import { addComplaintEvidence, fetchMyComplaints } from "../services/backendDataService";
 import AuthImage from "./AuthImage";
+import AuthVideo from "./AuthVideo";
 import ComplaintJobPicker from "./ComplaintJobPicker";
 import ComplaintModal from "./ComplaintModal";
 import { getUserRole, ROLES } from "../utils/roles";
@@ -186,6 +187,35 @@ export default function MyComplaintsView({
   const [filingJob, setFilingJob] = useState(null);
   const [filedNotice, setFiledNotice] = useState(false);
   const [reloadCount, setReloadCount] = useState(0);
+  const [addingProofFor, setAddingProofFor] = useState(null);
+  const [proofError, setProofError] = useState(null);
+
+  // Photos and one video go to the complaint while it is still being reviewed.
+  async function handleAddProof(complaint, event) {
+    const files = Array.from(event.target.files || []);
+    event.target.value = "";
+    if (files.length === 0) return;
+    const photos = files.filter((file) => file.type.startsWith("image/"));
+    const videos = files.filter((file) => file.type.startsWith("video/"));
+    setProofError(null);
+    if (videos.length > 1) {
+      setProofError({ id: complaint.id, message: "Add one video at most." });
+      return;
+    }
+    if (videos[0] && videos[0].size > 10 * 1024 * 1024) {
+      setProofError({ id: complaint.id, message: "The video is over 10 MB. Record a shorter clip." });
+      return;
+    }
+    setAddingProofFor(complaint.id);
+    try {
+      await addComplaintEvidence(complaint.id, { photos, video: videos[0] || null });
+      setReloadCount((count) => count + 1);
+    } catch (error) {
+      setProofError({ id: complaint.id, message: error.message || "Unable to add this proof." });
+    } finally {
+      setAddingProofFor(null);
+    }
+  }
 
   useEffect(() => {
     let cancelled = false;
@@ -393,15 +423,39 @@ export default function MyComplaintsView({
                           <EvidenceIcon />
                           Evidence ({complaint.evidence.length})
                         </span>
-                        {complaint.evidence.map((item) => (
-                          <AuthImage
-                            key={item.id}
-                            className="my-report-thumb"
-                            src={item.imageUrl}
-                            alt={`Evidence for complaint ${complaint.id}`}
-                            unavailableLabel="Photo no longer available"
+                        {complaint.evidence.map((item) =>
+                          item.kind === "video" ? (
+                            <AuthVideo key={item.id} src={item.imageUrl} className="my-report-video" />
+                          ) : (
+                            <AuthImage
+                              key={item.id}
+                              className="my-report-thumb"
+                              src={item.imageUrl}
+                              alt={`Evidence for complaint ${complaint.id}`}
+                              unavailableLabel="Photo no longer available"
+                            />
+                          ),
+                        )}
+                      </div>
+                    )}
+                    {["submitted", "under_review"].includes(complaint.status) && (
+                      <div className="my-report-add-proof">
+                        <label className="btn btn-outline-secondary btn-sm mb-0">
+                          {addingProofFor === complaint.id ? "Adding..." : "Add photo or video"}
+                          <input
+                            type="file"
+                            hidden
+                            multiple
+                            accept="image/*,video/mp4,video/quicktime,video/webm"
+                            disabled={addingProofFor === complaint.id}
+                            onChange={(event) => handleAddProof(complaint, event)}
                           />
-                        ))}
+                        </label>
+                        {proofError?.id === complaint.id && (
+                          <div className="invalid-feedback d-block" role="alert">
+                            {proofError.message}
+                          </div>
+                        )}
                       </div>
                     )}
 

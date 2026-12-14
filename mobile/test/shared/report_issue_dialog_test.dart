@@ -17,6 +17,7 @@ class _RecordingRepository extends ComplaintRepository {
     String otherType = '',
     required String description,
     List<String> evidencePaths = const [],
+    String? videoPath,
   }) async {
     sent.add({
       'job': jobId,

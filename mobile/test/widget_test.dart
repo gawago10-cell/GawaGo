@@ -47,9 +47,13 @@ void main() {
 
     expect(find.text('Register as Household'), findsOneWidget);
     expect(find.text('Create Household Account'), findsOneWidget);
+    // Like the website's register page, the card has no Back of its own:
+    // the phone's back button returns to the choice, as the browser's does.
+    expect(find.text('Back'), findsNothing);
 
-    await tester.tap(find.text('Back'));
+    await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
+    expect(find.text('Create your account'), findsOneWidget);
     await tester.ensureVisible(find.text('Create Account').last);
     await tester.tap(find.text('Create Account').last);
     await tester.pumpAndSettle();
@@ -65,7 +69,8 @@ void main() {
     (tester) async {
       await tester.pumpWidget(const GawaGoApp());
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Find Work'));
+      await tester.ensureVisible(find.text('Find Work'));
+    await tester.tap(find.text('Find Work'));
       await tester.pumpAndSettle();
 
       // Every required label starts with an asterisk.
@@ -107,13 +112,18 @@ void main() {
     await tester.pumpWidget(const GawaGoApp());
     await tester.pumpAndSettle();
 
+    await tester.ensureVisible(find.text('Post a Job'));
     await tester.tap(find.text('Post a Job'));
     await tester.pumpAndSettle();
     expect(find.text('Register as Household'), findsOneWidget);
+    // The register page replaces the hero, as on the website.
+    expect(find.text('Find Work'), findsNothing);
 
-    await tester.pumpWidget(const GawaGoApp());
+    // The phone's back button returns to the landing.
+    await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
 
+    await tester.ensureVisible(find.text('Find Work'));
     await tester.tap(find.text('Find Work'));
     await tester.pumpAndSettle();
     expect(find.text('Register as Worker'), findsOneWidget);

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
@@ -16,6 +17,7 @@ import '../shared/utils/map_tile_guard.dart';
 import '../shared/utils/signup_validation.dart';
 import '../shared/widgets/authenticated_shell.dart' show gawagoTextTheme;
 import '../shared/widgets/intro_splash.dart';
+import '../shared/widgets/landing_about_sections.dart';
 import '../shared/widgets/otp_channel_widgets.dart';
 import '../shared/widgets/otp_code_field.dart';
 import '../shared/widgets/terms_agreement_dialog.dart';
@@ -230,6 +232,13 @@ class _UnsupportedAccountScreenState extends State<UnsupportedAccountScreen> {
 
 enum LandingMode { stats, login, signupChoice, householdSignup, workerSignup }
 
+// The website's landing colours (main.css, --gg-moss-*): the page, the cream
+// text, the green accent and the dark text on it.
+const _mossBg = Color(0xFF1F2A19);
+const _mossText = Color(0xFFF5F1E6);
+const _mossAccent = Color(0xFF9EBF5E);
+const _mossOnAccent = Color(0xFF1B2412);
+
 class LandingPage extends StatefulWidget {
   const LandingPage({super.key});
 
@@ -240,8 +249,52 @@ class LandingPage extends StatefulWidget {
 class _LandingPageState extends State<LandingPage> {
   LandingMode _mode = LandingMode.stats;
 
+  /// The views this one was opened from, so the phone's back button steps
+  /// back through them as the browser's does on the website.
+  final List<LandingMode> _history = [];
+  final ScrollController _scroll = ScrollController();
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
   void _setMode(LandingMode mode) {
-    setState(() => _mode = mode);
+    if (mode == _mode) return;
+    setState(() {
+      if (mode == LandingMode.stats) {
+        _history.clear();
+      } else {
+        _history.add(_mode);
+      }
+      _mode = mode;
+    });
+    _toTop();
+  }
+
+  void _goBack() {
+    setState(
+      () =>
+          _mode = _history.isEmpty ? LandingMode.stats : _history.removeLast(),
+    );
+    _toTop();
+  }
+
+  // A finished sign-up opens the login with the landing behind it: going
+  // back to a blank form for an account that now exists would only confuse.
+  void _loginAfterSignup() {
+    setState(() {
+      _history.clear();
+      _mode = LandingMode.login;
+    });
+    _toTop();
+  }
+
+  // Each view opens at its top, as each page does on the website; an offset
+  // kept from the long landing would leave a short form off the screen.
+  void _toTop() {
+    if (_scroll.hasClients) _scroll.jumpTo(0);
   }
 
   void _openWorkerDashboard() {
@@ -276,81 +329,258 @@ class _LandingPageState extends State<LandingPage> {
 
   @override
   Widget build(BuildContext context) {
-    final size = MediaQuery.sizeOf(context);
-    final compact = size.width < 380;
-    final horizontalPadding = compact ? 18.0 : 22.0;
+    final registering =
+        _mode == LandingMode.householdSignup ||
+        _mode == LandingMode.workerSignup;
+    return PopScope(
+      canPop: _mode == LandingMode.stats,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _goBack();
+      },
+      child: Scaffold(
+        backgroundColor: _mossBg,
+        body: registering ? _buildRegister(context) : _buildLanding(context),
+      ),
+    );
+  }
 
-    return Scaffold(
-      body: DecoratedBox(
-        decoration: const BoxDecoration(
-          gradient: RadialGradient(
-            center: Alignment(0.72, -0.12),
-            radius: 1.08,
-            colors: [Color(0xFF34432A), GawaGoColors.deepGreen],
-            stops: [0.0, 0.72],
-          ),
+  // The website's landing at phone width (HomeView.jsx): the header, then
+  // the hero with its open-jobs card and the light sections under it. Login
+  // and Sign Up put their panel in the hero's place, 20px under the header,
+  // with "← Back" over it.
+  Widget _buildLanding(BuildContext context) {
+    final media = MediaQuery.of(context);
+    final authOpen = _mode != LandingMode.stats;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _TopNav(
+          onLogin: () => _setMode(LandingMode.login),
+          onSignup: () => _setMode(LandingMode.signupChoice),
         ),
-        child: SafeArea(
+        Expanded(
           child: SingleChildScrollView(
-            padding: EdgeInsets.fromLTRB(
-              horizontalPadding,
-              6,
-              horizontalPadding,
-              28,
-            ),
-            child: ConstrainedBox(
-              constraints: BoxConstraints(
-                minHeight:
-                    size.height -
-                    MediaQuery.paddingOf(context).top -
-                    MediaQuery.paddingOf(context).bottom -
-                    34,
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  _TopNav(
-                    onLogin: () => _setMode(LandingMode.login),
-                    onSignup: () => _setMode(LandingMode.signupChoice),
-                  ),
-                  SizedBox(height: compact ? 18 : 22),
-                  const _LocationPill(),
-                  SizedBox(height: compact ? 24 : 30),
-                  _HeroHeadline(compact: compact),
-                  const SizedBox(height: 22),
-                  const _HeroCopy(),
-                  const SizedBox(height: 34),
-                  _HeroActions(
-                    onPostJob: () => _setMode(LandingMode.householdSignup),
-                    onFindWork: () => _setMode(LandingMode.workerSignup),
-                  ),
-                  const SizedBox(height: 34),
-                  AnimatedSwitcher(
-                    duration: const Duration(milliseconds: 220),
-                    switchInCurve: Curves.easeOut,
-                    switchOutCurve: Curves.easeIn,
-                    child: _LandingPanel(
-                      mode: _mode,
-                      onStats: () => _setMode(LandingMode.stats),
-                      onLogin: () => _setMode(LandingMode.login),
-                      onWorkerDashboard: _openWorkerDashboard,
-                      onHouseholdDashboard: _openHouseholdDashboard,
-                      onSignupChoice: () => _setMode(LandingMode.signupChoice),
-                      onHouseholdSignup: () =>
-                          _setMode(LandingMode.householdSignup),
-                      onWorkerSignup: () => _setMode(LandingMode.workerSignup),
+            controller: _scroll,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                CustomPaint(
+                  painter: const _HeroBackdropPainter(),
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(
+                      minHeight: media.size.height - media.padding.top - 64,
+                    ),
+                    child: Padding(
+                      padding: EdgeInsets.fromLTRB(
+                        20,
+                        authOpen ? 20 : 112,
+                        20,
+                        authOpen ? 48 + media.padding.bottom : 128,
+                      ),
+                      child: authOpen ? _authPanel() : _hero(),
                     ),
                   ),
-                ],
+                ),
+                if (!authOpen)
+                  LandingAboutSections(
+                    onPostJob: () => _setMode(LandingMode.householdSignup),
+                    onFindWork: () => _setMode(LandingMode.workerSignup),
+                    bottomInset: media.padding.bottom,
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _hero() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const _LocationPill(),
+        const SizedBox(height: 24),
+        const _HeroHeadline(),
+        const SizedBox(height: 20),
+        const _HeroCopy(),
+        const SizedBox(height: 22),
+        const _HeroChips(),
+        const SizedBox(height: 28),
+        _HeroActions(
+          onPostJob: () => _setMode(LandingMode.householdSignup),
+          onFindWork: () => _setMode(LandingMode.workerSignup),
+        ),
+        const SizedBox(height: 36),
+        const _StatsCard(),
+      ],
+    );
+  }
+
+  Widget _authPanel() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Align(
+          alignment: Alignment.centerLeft,
+          child: _BackLink(onPressed: () => _setMode(LandingMode.stats)),
+        ),
+        const SizedBox(height: 16),
+        if (_mode == LandingMode.login)
+          _LoginPanel(
+            onWorkerDashboard: _openWorkerDashboard,
+            onHouseholdDashboard: _openHouseholdDashboard,
+          )
+        else
+          _SignupChoicePanel(
+            onHousehold: () => _setMode(LandingMode.householdSignup),
+            onWorker: () => _setMode(LandingMode.workerSignup),
+          ),
+      ],
+    );
+  }
+
+  // The website's register page (AppViews.jsx, .register-page): no header,
+  // the light card on the dark page. "Login here" under it opens Login; the
+  // phone's back button returns to where it was opened from.
+  Widget _buildRegister(BuildContext context) {
+    final padding = MediaQuery.paddingOf(context);
+    return Stack(
+      children: [
+        SingleChildScrollView(
+          controller: _scroll,
+          child: CustomPaint(
+            painter: const _RegisterBackdropPainter(),
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(
+                24,
+                padding.top + 28,
+                24,
+                padding.bottom + 60,
+              ),
+              child: _SignupFormPanel(
+                key: ValueKey(_mode),
+                role: _mode == LandingMode.workerSignup
+                    ? SignupRole.worker
+                    : SignupRole.household,
+                onLogin: () => _setMode(LandingMode.login),
+                onCreated: _loginAfterSignup,
               ),
             ),
           ),
         ),
-      ),
+        // The light card scrolls under a dark strip, so the status bar's
+        // white icons never sit on cream.
+        Positioned(
+          top: 0,
+          left: 0,
+          right: 0,
+          height: padding.top,
+          child: const ColoredBox(color: _mossBg),
+        ),
+      ],
     );
   }
 }
 
+/// The hero's backdrop (main.css, .hero-section.hero-dark): a 22px grid of
+/// faint cream dots, a dark glow at the top left and a green one low down.
+class _HeroBackdropPainter extends CustomPainter {
+  const _HeroBackdropPainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final bounds = Offset.zero & size;
+    canvas.save();
+    canvas.clipRect(bounds);
+    canvas.drawRect(bounds, Paint()..color = _mossBg);
+    // ::before, a 700px circle at -80/-120 from the page top (64px over
+    // this box, under the header); ::after, 500px with its right edge 200px
+    // in from the right and its bottom 100px under the hero. Each fades out
+    // at 70% of the way to its box's corner.
+    _glow(
+      canvas,
+      bounds,
+      const Offset(-80 + 350, -120 + 350 - 64),
+      350 * math.sqrt2 * 0.7,
+      const Color(0xBF37462A),
+    );
+    _glow(
+      canvas,
+      bounds,
+      Offset(size.width - 200 - 250, size.height + 100 - 250),
+      250 * math.sqrt2 * 0.7,
+      const Color(0x1F9EBF5E),
+    );
+    final dot = Paint()..color = const Color(0x0DF5F1E6);
+    for (var y = 11.0; y < size.height; y += 22) {
+      for (var x = 11.0; x < size.width; x += 22) {
+        canvas.drawCircle(Offset(x, y), 1, dot);
+      }
+    }
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(covariant _HeroBackdropPainter oldDelegate) => false;
+}
+
+/// A CSS radial glow: [color] at [center] fading out by [radius].
+void _glow(
+  Canvas canvas,
+  Rect bounds,
+  Offset center,
+  double radius,
+  Color color,
+) {
+  canvas.drawRect(
+    bounds,
+    Paint()
+      ..shader = RadialGradient(
+        colors: [color, color.withValues(alpha: 0)],
+      ).createShader(Rect.fromCircle(center: center, radius: radius)),
+  );
+}
+
+/// The register page's backdrop (.register-page): two wide, faint glows
+/// from the top-left and bottom-right corners.
+class _RegisterBackdropPainter extends CustomPainter {
+  const _RegisterBackdropPainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final bounds = Offset.zero & size;
+    canvas.drawRect(bounds, Paint()..color = _mossBg);
+    // A CSS circle reaches the farthest corner; its stop is a share of that.
+    double farthest(Offset center) => [
+      Offset.zero,
+      Offset(size.width, 0),
+      Offset(0, size.height),
+      Offset(size.width, size.height),
+    ].map((corner) => (corner - center).distance).reduce(math.max);
+    const topLeft = Offset(-120, -120);
+    final bottomRight = Offset(size.width + 80, size.height + 80);
+    _glow(
+      canvas,
+      bounds,
+      topLeft,
+      farthest(topLeft) * 0.42,
+      const Color(0x9929341F),
+    );
+    _glow(
+      canvas,
+      bounds,
+      bottomRight,
+      farthest(bottomRight) * 0.36,
+      const Color(0x1A9EBF5E),
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _RegisterBackdropPainter oldDelegate) => false;
+}
+
+/// The website's fixed header: the brand, then Login and Sign Up.
 class _TopNav extends StatelessWidget {
   const _TopNav({required this.onLogin, required this.onSignup});
 
@@ -359,31 +589,41 @@ class _TopNav extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Row(
-      children: [
-        const Expanded(
-          child: Text.rich(
-            TextSpan(
-              children: [
-                TextSpan(text: 'Gawa'),
-                TextSpan(
-                  text: 'Go',
-                  style: TextStyle(color: GawaGoColors.primary),
-                ),
-              ],
-            ),
-            style: TextStyle(
-              color: Colors.white,
-              fontSize: 18,
-              fontWeight: FontWeight.w900,
-              letterSpacing: 0,
+    final top = MediaQuery.paddingOf(context).top;
+    return Container(
+      height: top + 64,
+      padding: EdgeInsets.fromLTRB(20, top, 20, 0),
+      decoration: const BoxDecoration(
+        color: Color(0xE629341F),
+        border: Border(bottom: BorderSide(color: Color(0x269EBF5E))),
+      ),
+      child: Row(
+        children: [
+          const Expanded(
+            child: Text.rich(
+              TextSpan(
+                children: [
+                  TextSpan(text: 'Gawa'),
+                  TextSpan(
+                    text: 'Go',
+                    style: TextStyle(color: _mossAccent),
+                  ),
+                ],
+              ),
+              style: TextStyle(
+                color: _mossText,
+                fontSize: 20,
+                height: 1.5,
+                fontWeight: FontWeight.w800,
+                letterSpacing: -0.6,
+              ),
             ),
           ),
-        ),
-        _NavButton(label: 'Login', outlined: true, onPressed: onLogin),
-        const SizedBox(width: 10),
-        _NavButton(label: 'Sign Up', onPressed: onSignup),
-      ],
+          _NavButton(label: 'Login', outlined: true, onPressed: onLogin),
+          const SizedBox(width: 10),
+          _NavButton(label: 'Sign Up', onPressed: onSignup),
+        ],
+      ),
     );
   }
 }
@@ -401,58 +641,67 @@ class _NavButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return SizedBox(
-      height: 38,
-      child: TextButton(
-        onPressed: onPressed,
-        style: TextButton.styleFrom(
-          foregroundColor: Colors.white,
-          backgroundColor: outlined ? Colors.transparent : GawaGoColors.primary,
-          padding: const EdgeInsets.symmetric(horizontal: 18),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(7),
-            side: outlined
-                ? const BorderSide(color: Color(0x47F5F1E6))
-                : BorderSide.none,
+    // 41px: 9px by 22px around 14px text, inside a 1px edge.
+    return TextButton(
+      onPressed: onPressed,
+      style: TextButton.styleFrom(
+        foregroundColor: outlined ? _mossText : _mossOnAccent,
+        backgroundColor: outlined ? Colors.transparent : _mossAccent,
+        minimumSize: Size.zero,
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        padding: const EdgeInsets.symmetric(horizontal: 23, vertical: 10),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(8),
+          side: BorderSide(
+            color: outlined ? const Color(0x59F5F1E6) : _mossAccent,
           ),
         ),
-        child: Text(
-          label,
-          style: const TextStyle(
-            fontSize: 13,
-            fontWeight: FontWeight.w900,
-            letterSpacing: 0,
-          ),
+        textStyle: const TextStyle(
+          fontFamily: GawaGoColors.fontBody,
+          fontSize: 14,
+          height: 1.5,
+          fontWeight: FontWeight.w600,
+          letterSpacing: 0,
         ),
       ),
+      child: Text(label),
     );
   }
 }
 
+/// The hero's "Tayabas City" kicker.
 class _LocationPill extends StatelessWidget {
   const _LocationPill();
 
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 5),
       decoration: BoxDecoration(
-        color: const Color(0x269EBF5E),
-        borderRadius: BorderRadius.circular(999),
-        border: Border.all(color: GawaGoColors.borderGreen),
+        color: const Color(0x1F9EBF5E),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: const Color(0x4D9EBF5E)),
       ),
-      child: const Row(
+      child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(Icons.circle, size: 6, color: GawaGoColors.primary),
-          SizedBox(width: 8),
-          Text(
+          Container(
+            width: 6,
+            height: 6,
+            decoration: const BoxDecoration(
+              color: _mossAccent,
+              shape: BoxShape.circle,
+            ),
+          ),
+          const SizedBox(width: 7),
+          const Text(
             'TAYABAS CITY',
             style: TextStyle(
-              color: GawaGoColors.primaryLight,
+              color: _mossAccent,
               fontSize: 11,
-              fontWeight: FontWeight.w900,
-              letterSpacing: 1.2,
+              height: 1.5,
+              fontWeight: FontWeight.w700,
+              letterSpacing: 1.32,
             ),
           ),
         ],
@@ -461,33 +710,88 @@ class _LocationPill extends StatelessWidget {
   }
 }
 
+/// "Find trusted helpers and skilled workers near you." at the web's
+/// clamp(40px, 13vw, 56px), with "trusted" green over a 4px green rule.
 class _HeroHeadline extends StatelessWidget {
-  const _HeroHeadline({required this.compact});
+  const _HeroHeadline();
 
-  final bool compact;
+  static const _lead = 'Find ';
+  static const _accent = 'trusted';
 
   @override
   Widget build(BuildContext context) {
-    return Text.rich(
-      TextSpan(
-        children: const [
-          TextSpan(text: 'Find '),
-          TextSpan(
-            text: 'trusted\n',
-            style: TextStyle(color: GawaGoColors.primary),
-          ),
-          TextSpan(text: 'helpers and\nskilled workers\nnear you.'),
-        ],
-      ),
+    final size = (MediaQuery.sizeOf(context).width * 0.13).clamp(40.0, 56.0);
+    final span = TextSpan(
       style: TextStyle(
-        color: Colors.white,
-        fontSize: compact ? 43 : 48,
-        height: 1.08,
-        fontWeight: FontWeight.w900,
-        letterSpacing: 0,
+        color: _mossText,
+        fontFamily: GawaGoColors.fontBody,
+        fontSize: size,
+        height: 1.05,
+        fontWeight: FontWeight.w700,
+        letterSpacing: -0.03 * size,
+        leadingDistribution: TextLeadingDistribution.even,
       ),
+      children: const [
+        TextSpan(text: _lead),
+        TextSpan(
+          text: _accent,
+          style: TextStyle(color: _mossAccent),
+        ),
+        TextSpan(text: '\nhelpers and\nskilled workers\nnear you.'),
+      ],
+    );
+    return CustomPaint(
+      foregroundPainter: _AccentRulePainter(
+        span: span,
+        start: _lead.length,
+        end: _lead.length + _accent.length,
+        textScaler: MediaQuery.textScalerOf(context),
+        textDirection: Directionality.of(context),
+      ),
+      child: Text.rich(span),
     );
   }
+}
+
+/// The 4px rule the web's `.hero-title span` draws under "trusted": a bottom
+/// border on the word's own box, just under its letters.
+class _AccentRulePainter extends CustomPainter {
+  const _AccentRulePainter({
+    required this.span,
+    required this.start,
+    required this.end,
+    required this.textScaler,
+    required this.textDirection,
+  });
+
+  final TextSpan span;
+  final int start;
+  final int end;
+  final TextScaler textScaler;
+  final TextDirection textDirection;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final painter = TextPainter(
+      text: span,
+      textDirection: textDirection,
+      textScaler: textScaler,
+    )..layout(maxWidth: size.width);
+    final paint = Paint()..color = const Color(0x669EBF5E);
+    for (final box in painter.getBoxesForSelection(
+      TextSelection(baseOffset: start, extentOffset: end),
+    )) {
+      canvas.drawRect(
+        Rect.fromLTRB(box.left, box.bottom, box.right, box.bottom + 4),
+        paint,
+      );
+    }
+    painter.dispose();
+  }
+
+  @override
+  bool shouldRepaint(covariant _AccentRulePainter oldDelegate) =>
+      oldDelegate.span != span || oldDelegate.textScaler != textScaler;
 }
 
 class _HeroCopy extends StatelessWidget {
@@ -499,16 +803,56 @@ class _HeroCopy extends StatelessWidget {
       'GawaGo connects households and workers with smart matching, '
       'transparent rates, and a fair reputation system.',
       style: TextStyle(
-        color: Colors.white,
+        color: Color(0xCCF5F1E6),
         fontSize: 16,
-        height: 1.45,
-        fontWeight: FontWeight.w500,
+        height: 1.7,
+        fontWeight: FontWeight.w300,
         letterSpacing: 0,
+        leadingDistribution: TextLeadingDistribution.even,
       ),
     );
   }
 }
 
+/// The website's three small pills under the hero copy.
+class _HeroChips extends StatelessWidget {
+  const _HeroChips();
+
+  @override
+  Widget build(BuildContext context) {
+    return Wrap(
+      spacing: 8,
+      runSpacing: 8,
+      children: [
+        for (final label in const [
+          'Post jobs',
+          'Apply nearby',
+          'Verify profiles',
+        ])
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            decoration: BoxDecoration(
+              color: const Color(0x12F5F1E6),
+              borderRadius: BorderRadius.circular(999),
+              border: Border.all(color: const Color(0x479EBF5E)),
+            ),
+            child: Text(
+              label,
+              style: const TextStyle(
+                color: Color(0xD6F5F1E6),
+                fontSize: 12,
+                height: 1.5,
+                fontWeight: FontWeight.w800,
+                letterSpacing: 0,
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+/// "Post a Job" and "Find Work", as wide as their words, side by side.
 class _HeroActions extends StatelessWidget {
   const _HeroActions({required this.onPostJob, required this.onFindWork});
 
@@ -517,19 +861,12 @@ class _HeroActions extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Row(
+    return Wrap(
+      spacing: 8,
+      runSpacing: 8,
       children: [
-        Expanded(
-          child: _ActionButton(
-            label: 'Post a Job',
-            filled: true,
-            onPressed: onPostJob,
-          ),
-        ),
-        const SizedBox(width: 10),
-        Expanded(
-          child: _ActionButton(label: 'Find Work', onPressed: onFindWork),
-        ),
+        _ActionButton(label: 'Post a Job', filled: true, onPressed: onPostJob),
+        _ActionButton(label: 'Find Work', onPressed: onFindWork),
       ],
     );
   }
@@ -548,26 +885,66 @@ class _ActionButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return SizedBox(
-      height: 47,
-      child: TextButton(
-        onPressed: onPressed,
-        style: TextButton.styleFrom(
-          foregroundColor: Colors.white,
-          backgroundColor: filled ? GawaGoColors.primary : Colors.transparent,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(7),
-            side: filled
-                ? BorderSide.none
-                : const BorderSide(color: Color(0x47F5F1E6)),
-          ),
+    // 50.5px: the web's 14px by 30px (filled) or 13px by 28px inside a 1px
+    // edge (outlined) around 15px text.
+    return TextButton(
+      onPressed: onPressed,
+      style: TextButton.styleFrom(
+        foregroundColor: filled ? _mossOnAccent : _mossText,
+        backgroundColor: filled ? _mossAccent : Colors.transparent,
+        minimumSize: Size.zero,
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        padding: filled
+            ? const EdgeInsets.symmetric(horizontal: 30, vertical: 14)
+            : const EdgeInsets.symmetric(horizontal: 29, vertical: 14),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(filled ? 8 : 10),
+          side: filled
+              ? BorderSide.none
+              : const BorderSide(color: Color(0x59F5F1E6)),
         ),
-        child: Text(
-          label,
-          style: const TextStyle(
-            fontSize: 14,
-            fontWeight: FontWeight.w900,
-            letterSpacing: 0,
+        textStyle: const TextStyle(
+          fontFamily: GawaGoColors.fontBody,
+          fontSize: 15,
+          height: 1.5,
+          fontWeight: FontWeight.w600,
+          letterSpacing: 0,
+        ),
+      ),
+      child: Text(label),
+    );
+  }
+}
+
+/// The web's "← Back" over the Login and Sign Up panels.
+class _BackLink extends StatelessWidget {
+  const _BackLink({required this.onPressed});
+
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    const style = TextStyle(
+      color: _mossAccent,
+      fontSize: 15.2,
+      height: 1.5,
+      fontWeight: FontWeight.w700,
+      letterSpacing: 0,
+    );
+    return Semantics(
+      button: true,
+      child: InkWell(
+        onTap: onPressed,
+        borderRadius: BorderRadius.circular(6),
+        child: const Padding(
+          padding: EdgeInsets.symmetric(vertical: 5.6),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ExcludeSemantics(child: Text('←', style: style)),
+              SizedBox(width: 6.4),
+              Text('Back', style: style),
+            ],
           ),
         ),
       ),
@@ -575,64 +952,10 @@ class _ActionButton extends StatelessWidget {
   }
 }
 
-class _LandingPanel extends StatelessWidget {
-  const _LandingPanel({
-    required this.mode,
-    required this.onStats,
-    required this.onLogin,
-    required this.onWorkerDashboard,
-    required this.onHouseholdDashboard,
-    required this.onSignupChoice,
-    required this.onHouseholdSignup,
-    required this.onWorkerSignup,
-  });
-
-  final LandingMode mode;
-  final VoidCallback onStats;
-  final VoidCallback onLogin;
-  final VoidCallback onWorkerDashboard;
-  final VoidCallback onHouseholdDashboard;
-  final VoidCallback onSignupChoice;
-  final VoidCallback onHouseholdSignup;
-  final VoidCallback onWorkerSignup;
-
-  @override
-  Widget build(BuildContext context) {
-    return switch (mode) {
-      LandingMode.stats => const _StatsCard(key: ValueKey('stats')),
-      LandingMode.login => _LoginPanel(
-        key: const ValueKey('login'),
-        onBack: onStats,
-        onWorkerDashboard: onWorkerDashboard,
-        onHouseholdDashboard: onHouseholdDashboard,
-      ),
-      LandingMode.signupChoice => _SignupChoicePanel(
-        key: const ValueKey('signup-choice'),
-        onHousehold: onHouseholdSignup,
-        onWorker: onWorkerSignup,
-      ),
-      LandingMode.householdSignup => _SignupFormPanel(
-        key: const ValueKey('household-signup'),
-        role: SignupRole.household,
-        onBack: onSignupChoice,
-        onLogin: onLogin,
-      ),
-      LandingMode.workerSignup => _SignupFormPanel(
-        key: const ValueKey('worker-signup'),
-        role: SignupRole.worker,
-        onBack: onSignupChoice,
-        onLogin: onLogin,
-      ),
-    };
-  }
-}
-
+/// Sign Up's two choices, as the web shows them on a phone: the picture
+/// beside the words so both fit on the screen.
 class _SignupChoicePanel extends StatelessWidget {
-  const _SignupChoicePanel({
-    super.key,
-    required this.onHousehold,
-    required this.onWorker,
-  });
+  const _SignupChoicePanel({required this.onHousehold, required this.onWorker});
 
   final VoidCallback onHousehold;
   final VoidCallback onWorker;
@@ -640,18 +963,42 @@ class _SignupChoicePanel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        const Text(
+          'Create your account',
+          textAlign: TextAlign.center,
+          style: TextStyle(
+            color: _mossText,
+            fontSize: 24,
+            height: 1.2,
+            fontWeight: FontWeight.w500,
+            letterSpacing: 0,
+          ),
+        ),
+        const SizedBox(height: 4),
+        const Text(
+          'Choose how you’ll use GawaGo.',
+          textAlign: TextAlign.center,
+          style: TextStyle(
+            color: Color(0xCCF5F1E6),
+            fontSize: 16,
+            height: 1.5,
+            letterSpacing: 0,
+          ),
+        ),
+        const SizedBox(height: 14),
         _RoleCard(
           title: 'Household',
           subtitle: 'Post jobs and hire trusted workers',
-          icon: const _HouseholdIcon(),
+          worker: false,
           onPressed: onHousehold,
         ),
         const SizedBox(height: 12),
         _RoleCard(
           title: 'Worker',
           subtitle: 'Find jobs near your barangay',
-          icon: const _WorkerIcon(),
+          worker: true,
           onPressed: onWorker,
         ),
       ],
@@ -663,204 +1010,233 @@ class _RoleCard extends StatelessWidget {
   const _RoleCard({
     required this.title,
     required this.subtitle,
-    required this.icon,
+    required this.worker,
     required this.onPressed,
   });
 
   final String title;
   final String subtitle;
-  final Widget icon;
+  final bool worker;
   final VoidCallback onPressed;
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 30),
-      decoration: BoxDecoration(
-        color: GawaGoColors.cream,
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: const Color(0xFFE2D9CA)),
-      ),
-      child: Column(
-        children: [
-          icon,
-          const SizedBox(height: 18),
-          Text(
-            title,
-            style: const TextStyle(
-              color: GawaGoColors.ink,
-              fontSize: 25,
-              fontWeight: FontWeight.w900,
-              letterSpacing: 0,
-            ),
-          ),
-          const SizedBox(height: 7),
-          Text(
-            subtitle,
-            textAlign: TextAlign.center,
-            style: const TextStyle(
-              color: Color(0xFF536458),
-              fontSize: 12,
-              fontWeight: FontWeight.w800,
-              letterSpacing: 0,
-            ),
-          ),
-          const SizedBox(height: 14),
-          SizedBox(
-            width: 138,
-            height: 40,
-            child: TextButton(
-              onPressed: onPressed,
-              style: TextButton.styleFrom(
-                backgroundColor: GawaGoColors.primary,
-                foregroundColor: Colors.white,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(6),
-                ),
-              ),
-              child: const Text(
-                'Create Account',
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w900,
-                  letterSpacing: 0,
-                ),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _HouseholdIcon extends StatelessWidget {
-  const _HouseholdIcon();
-
-  @override
-  Widget build(BuildContext context) {
-    return SizedBox(
-      width: 104,
-      height: 74,
-      child: Stack(
-        alignment: Alignment.center,
-        children: [
-          Positioned(
-            top: 2,
-            child: Container(
-              width: 82,
-              height: 49,
-              decoration: const BoxDecoration(
-                color: Color(0xFFE2F1F7),
-                shape: BoxShape.circle,
-              ),
-            ),
-          ),
-          Positioned(
-            top: 16,
-            left: 30,
-            child: Container(
-              width: 46,
-              height: 34,
-              decoration: const BoxDecoration(
-                color: Color(0xFFFFA65E),
-                borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
-              ),
-            ),
-          ),
-          Positioned(
-            top: 0,
-            right: 28,
-            child: Container(
-              width: 25,
-              height: 35,
-              decoration: const BoxDecoration(
-                color: Color(0xFF073E68),
-                borderRadius: BorderRadius.all(Radius.circular(14)),
-              ),
-            ),
-          ),
-          Positioned(
-            bottom: 0,
-            child: Container(
-              width: 96,
-              height: 25,
-              decoration: const BoxDecoration(
-                color: Color(0xFF2DBDA6),
-                borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _WorkerIcon extends StatelessWidget {
-  const _WorkerIcon();
-
-  @override
-  Widget build(BuildContext context) {
-    return SizedBox(
-      width: 108,
-      height: 92,
-      child: Stack(
-        alignment: Alignment.center,
-        children: [
-          Positioned(
-            bottom: 6,
-            child: Container(
-              width: 78,
-              height: 42,
-              decoration: const BoxDecoration(
-                color: Color(0xFFDDEBF1),
-                shape: BoxShape.circle,
-              ),
-            ),
-          ),
-          Positioned(
-            bottom: 19,
-            child: Container(
-              width: 62,
-              height: 37,
-              decoration: const BoxDecoration(
-                color: Color(0xFFFFA65E),
-                borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
-              ),
-            ),
-          ),
-          Positioned(
-            top: 0,
-            child: Container(
-              width: 40,
-              height: 52,
-              decoration: const BoxDecoration(
-                color: Color(0xFF073E68),
-                borderRadius: BorderRadius.all(Radius.circular(22)),
-              ),
-            ),
-          ),
-          Positioned(
-            bottom: 4,
-            child: Container(
-              width: 80,
-              height: 18,
-              decoration: BoxDecoration(
-                border: Border(
-                  bottom: BorderSide(
-                    color: const Color(0xFFB67761).withValues(alpha: 0.9),
-                    width: 4,
+    return Semantics(
+      button: true,
+      child: Material(
+        color: const Color(0xFFF3EFE5),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+          side: const BorderSide(color: Color(0x479EBF5E)),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onPressed,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 17, vertical: 15),
+            child: Row(
+              children: [
+                _RoleArt(worker: worker),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        title,
+                        style: const TextStyle(
+                          color: Color(0xFF10251A),
+                          fontSize: 22,
+                          height: 1.5,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: 0,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        subtitle,
+                        style: const TextStyle(
+                          color: Color(0xFF385042),
+                          fontSize: 13,
+                          height: 1.45,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: 0,
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      // Sized to its label, like the web's inline button.
+                      Container(
+                        height: 38,
+                        padding: const EdgeInsets.symmetric(horizontal: 14),
+                        decoration: BoxDecoration(
+                          color: _mossAccent,
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: const Align(
+                          widthFactor: 1,
+                          child: Text(
+                            'Create Account',
+                            style: TextStyle(
+                              color: _mossOnAccent,
+                              fontSize: 14,
+                              height: 1.5,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: 0,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
-                borderRadius: const BorderRadius.vertical(
-                  bottom: Radius.circular(40),
-                ),
-              ),
+              ],
             ),
           ),
-        ],
+        ),
+      ),
+    );
+  }
+}
+
+/// The web's household and worker pictures (.home-role-illustration), drawn
+/// on its 170 by 138 box and shown at its phone size, 55%.
+class _RoleArt extends StatelessWidget {
+  const _RoleArt({required this.worker});
+
+  final bool worker;
+
+  static Widget _shape({
+    required double left,
+    required double top,
+    required double width,
+    required double height,
+    required Color color,
+    required BorderRadius radius,
+    double angle = 0,
+  }) {
+    Widget box = Container(
+      width: width,
+      height: height,
+      decoration: BoxDecoration(color: color, borderRadius: radius),
+    );
+    if (angle != 0) box = Transform.rotate(angle: angle, child: box);
+    return Positioned(left: left, top: top, child: box);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    // The pale blob behind both: 150 by 88, corners 55% 45% 48% 52%.
+    final blob = _shape(
+      left: 10,
+      top: 42,
+      width: 150,
+      height: 88,
+      color: const Color(0xFFDFE9F1),
+      radius: const BorderRadius.only(
+        topLeft: Radius.elliptical(82.5, 48.4),
+        topRight: Radius.elliptical(67.5, 39.6),
+        bottomRight: Radius.elliptical(72, 42.2),
+        bottomLeft: Radius.elliptical(78, 45.8),
+      ),
+    );
+    final parts = worker
+        ? [
+            blob,
+            _shape(
+              left: 43,
+              top: 54,
+              width: 84,
+              height: 56,
+              color: const Color(0xFFFF9858),
+              radius: const BorderRadius.vertical(
+                top: Radius.circular(22),
+                bottom: Radius.circular(10),
+              ),
+            ),
+            _shape(
+              left: 57,
+              top: -2,
+              width: 56,
+              height: 62,
+              color: const Color(0xFF08365B),
+              radius: const BorderRadius.vertical(
+                top: Radius.elliptical(28, 31),
+                bottom: Radius.elliptical(24.6, 27.3),
+              ),
+            ),
+            // The bowl: a 10px brown rim under its white top.
+            _shape(
+              left: 21,
+              top: 78,
+              width: 128,
+              height: 42,
+              color: const Color(0xFFB97562),
+              radius: const BorderRadius.vertical(
+                top: Radius.circular(6.7),
+                bottom: Radius.circular(35.3),
+              ),
+            ),
+            _shape(
+              left: 21,
+              top: 78,
+              width: 128,
+              height: 32,
+              color: const Color(0xFFF2F5F7),
+              radius: const BorderRadius.vertical(
+                top: Radius.circular(6.7),
+                bottom: Radius.elliptical(35.3, 25.3),
+              ),
+            ),
+          ]
+        : [
+            blob,
+            _shape(
+              left: 37,
+              top: 55,
+              width: 66,
+              height: 48,
+              color: const Color(0xFFFF9858),
+              radius: const BorderRadius.vertical(
+                top: Radius.circular(24),
+                bottom: Radius.circular(16),
+              ),
+              angle: -8 * math.pi / 180,
+            ),
+            _shape(
+              left: 79,
+              top: 46,
+              width: 34,
+              height: 42,
+              color: const Color(0xFF08365B),
+              radius: const BorderRadius.vertical(
+                top: Radius.elliptical(15.3, 18.9),
+                bottom: Radius.elliptical(17, 21),
+              ),
+            ),
+            _shape(
+              left: 15,
+              top: 86,
+              width: 140,
+              height: 34,
+              color: const Color(0xFF31BEA1),
+              radius: const BorderRadius.vertical(
+                top: Radius.circular(27.9),
+                bottom: Radius.circular(6.1),
+              ),
+            ),
+          ];
+    return ExcludeSemantics(
+      child: SizedBox(
+        width: 93.5,
+        height: 75.9,
+        child: FittedBox(
+          fit: BoxFit.fill,
+          child: SizedBox(
+            width: 170,
+            height: 138,
+            child: Stack(clipBehavior: Clip.none, children: parts),
+          ),
+        ),
       ),
     );
   }
@@ -872,13 +1248,17 @@ class _SignupFormPanel extends StatefulWidget {
   const _SignupFormPanel({
     super.key,
     required this.role,
-    required this.onBack,
     required this.onLogin,
+    required this.onCreated,
   });
 
   final SignupRole role;
-  final VoidCallback onBack;
+
+  /// The "Login here" link.
   final VoidCallback onLogin;
+
+  /// The account was created: go to the login.
+  final VoidCallback onCreated;
 
   @override
   State<_SignupFormPanel> createState() => _SignupFormPanelState();
@@ -1059,11 +1439,11 @@ class _SignupFormPanelState extends State<_SignupFormPanel> {
               ? 'Account confirmed. Please login to continue.'
               : 'Account created. Confirm it with a code when you log in.',
         );
-        widget.onLogin();
+        widget.onCreated();
         return;
       }
       _showMessage('Account created. Please login to continue.');
-      widget.onLogin();
+      widget.onCreated();
     } catch (error) {
       if (!mounted) return;
       // The server's refusals (a taken username or email, a too-common
@@ -1104,89 +1484,64 @@ class _SignupFormPanelState extends State<_SignupFormPanel> {
     ).showSnackBar(SnackBar(content: Text(message)));
   }
 
+  // The website's register card at phone width (AppViews.jsx, .login-shell
+  // on .register-page): a cream card with the green "GawaGo Community
+  // Platform" bar, the form, and "Already have an account?" under it.
   @override
   Widget build(BuildContext context) {
     final title = isWorker ? 'Register as Worker' : 'Register as Household';
     final subtitle = isWorker
         ? 'Set up your worker profile to start applying for jobs near you.'
         : 'Create your account to start finding trusted workers near you.';
+    final emailNote = _currentEmailStatus?.message ?? '';
 
     return Container(
       width: double.infinity,
       decoration: BoxDecoration(
-        color: GawaGoColors.cardGreen.withValues(alpha: 0.97),
-        borderRadius: BorderRadius.circular(17),
-        border: Border.all(color: GawaGoColors.borderGreen),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 18, 20, 18),
-            child: Row(
-              children: [
-                Container(
-                  width: 24,
-                  height: 24,
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    color: GawaGoColors.primary,
-                    borderRadius: BorderRadius.circular(6),
-                  ),
-                  child: const Text(
-                    'GG',
-                    style: TextStyle(
-                      color: Colors.white,
-                      fontSize: 8,
-                      fontWeight: FontWeight.w900,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                const Expanded(
-                  child: Text(
-                    'GawaGo Community Platform',
-                    style: TextStyle(
-                      color: Colors.white,
-                      fontSize: 11,
-                      fontWeight: FontWeight.w900,
-                      letterSpacing: 0,
-                    ),
-                  ),
-                ),
-                _BackChip(label: 'Back', onPressed: widget.onBack),
-              ],
-            ),
+        color: _regCard,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: const Color(0xE6D8CDBB)),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x241F2A19),
+            offset: Offset(0, 24),
+            blurRadius: 64,
           ),
-          Divider(height: 1, color: Colors.white.withValues(alpha: 0.08)),
+        ],
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const _RegisterTopBar(),
           Padding(
-            padding: const EdgeInsets.fromLTRB(20, 22, 20, 22),
+            padding: const EdgeInsets.all(28),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
                   title,
                   style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 21,
-                    fontWeight: FontWeight.w900,
-                    letterSpacing: 0,
+                    color: _regInk,
+                    fontSize: 22,
+                    height: 1.2,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: -0.44,
                   ),
                 ),
                 const SizedBox(height: 6),
                 Text(
                   subtitle,
                   style: const TextStyle(
-                    color: GawaGoColors.mutedText,
-                    fontSize: 12,
-                    height: 1.4,
-                    fontWeight: FontWeight.w600,
+                    color: GawaGoColors.inkMuted,
+                    fontSize: 13,
+                    height: 1.5,
                     letterSpacing: 0,
                   ),
                 ),
-                const SizedBox(height: 24),
+                const SizedBox(height: 28),
                 const _SectionTitle('Personal Information'),
-                const SizedBox(height: 14),
+                const SizedBox(height: 19),
                 _ResponsiveInputs(
                   errors: _errors,
                   fields: [
@@ -1218,12 +1573,31 @@ class _SignupFormPanelState extends State<_SignupFormPanel> {
                       keyboardType: TextInputType.emailAddress,
                       fieldKey: SignupField.email,
                       required: true,
+                      // The web's note under the email: which accounts it
+                      // already has, red when this role is taken.
+                      below: emailNote.isEmpty
+                          ? null
+                          : Padding(
+                              padding: const EdgeInsets.only(top: 4),
+                              child: Text(
+                                emailNote,
+                                key: const Key('register-email-note'),
+                                style: TextStyle(
+                                  color: _roleBlocked
+                                      ? _regError
+                                      : GawaGoColors.inkMuted,
+                                  fontSize: 14,
+                                  height: 1.5,
+                                  letterSpacing: 0,
+                                ),
+                              ),
+                            ),
                     ),
                   ],
                 ),
-                const SizedBox(height: 22),
+                const SizedBox(height: 24),
                 const _SectionTitle('Contact & Location'),
-                const SizedBox(height: 14),
+                const SizedBox(height: 18.6),
                 _ResponsiveInputs(
                   errors: _errors,
                   fields: [
@@ -1236,16 +1610,9 @@ class _SignupFormPanelState extends State<_SignupFormPanel> {
                       fieldKey: SignupField.phone,
                       required: true,
                     ),
-                    _InputSpec(
-                      'Street / House No.',
-                      'e.g. 45 Mabini St.',
-                      _streetController,
-                      fieldKey: SignupField.streetAddress,
-                      required: true,
-                    ),
                   ],
                 ),
-                const SizedBox(height: 14),
+                const SizedBox(height: 18.6),
                 _SignupDropdownField(
                   label: 'Barangay',
                   value: _barangay,
@@ -1260,17 +1627,32 @@ class _SignupFormPanelState extends State<_SignupFormPanel> {
                     _errors = Map.of(_errors)..remove(SignupField.barangay);
                   }),
                 ),
-                const SizedBox(height: 8),
-                const Text(
-                  'Choose your exact location pin for distance matching.',
-                  style: TextStyle(
-                    color: GawaGoColors.mutedText,
-                    fontSize: 10,
-                    fontWeight: FontWeight.w500,
-                  ),
+                const SizedBox(height: 18.6),
+                _ResponsiveInputs(
+                  errors: _errors,
+                  fields: [
+                    _InputSpec(
+                      'Street / House No.',
+                      'e.g. 45 Mabini St.',
+                      _streetController,
+                      fieldKey: SignupField.streetAddress,
+                      required: true,
+                      below: const Padding(
+                        padding: EdgeInsets.only(top: 4),
+                        child: Text(
+                          'Location coverage: Tayabas City, Quezon only.',
+                          style: _regHelpStyle,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
-                const SizedBox(height: 18),
+                const SizedBox(height: 14),
+                // The website asks a worker for the pin; the app asks a
+                // household too, since its location is the pin rather than
+                // a looked-up street.
                 _WorkerLocationPreview(
+                  worker: isWorker,
                   label: isWorker
                       ? 'Exact Worker Location'
                       : 'Exact Household Location',
@@ -1283,17 +1665,17 @@ class _SignupFormPanelState extends State<_SignupFormPanel> {
                   }),
                 ),
                 if (isWorker) ...[
-                  const SizedBox(height: 22),
+                  const SizedBox(height: 24),
                   const _SectionTitle('Worker Profile'),
-                  const SizedBox(height: 14),
-                  const _FormLabel('Bio / About Me'),
-                  const SizedBox(height: 8),
+                  const SizedBox(height: 19),
+                  const _RegLabel('Bio / About Me'),
+                  const SizedBox(height: 6),
                   _MultiLineInput(
                     hint:
                         'Tell households about yourself and your experience...',
                     controller: _bioController,
                   ),
-                  const SizedBox(height: 14),
+                  const SizedBox(height: 18.6),
                   _ResponsiveInputs(
                     errors: _errors,
                     fields: [
@@ -1324,8 +1706,8 @@ class _SignupFormPanelState extends State<_SignupFormPanel> {
                     ],
                   ),
                   if (_errors[SignupField.rate] != null)
-                    _FieldError(_errors[SignupField.rate]!),
-                  const SizedBox(height: 18),
+                    _RegError(_errors[SignupField.rate]!),
+                  const SizedBox(height: 24),
                   _SkillsBox(
                     selectedSkills: _selectedSkills,
                     customSkillController: _customSkillController,
@@ -1341,15 +1723,15 @@ class _SignupFormPanelState extends State<_SignupFormPanel> {
                     }),
                   ),
                 ],
-                const SizedBox(height: 22),
+                const SizedBox(height: 24),
                 const _SectionTitle('Security'),
-                const SizedBox(height: 14),
+                const SizedBox(height: 19),
                 _ResponsiveInputs(
                   errors: _errors,
                   fields: [
                     _InputSpec(
                       'Password',
-                      '********',
+                      '••••••••',
                       _passwordController,
                       obscure: true,
                       fieldKey: SignupField.password,
@@ -1357,7 +1739,7 @@ class _SignupFormPanelState extends State<_SignupFormPanel> {
                     ),
                     _InputSpec(
                       'Confirm Password',
-                      '********',
+                      '••••••••',
                       _confirmPasswordController,
                       obscure: true,
                       fieldKey: SignupField.confirmPassword,
@@ -1365,32 +1747,32 @@ class _SignupFormPanelState extends State<_SignupFormPanel> {
                     ),
                   ],
                 ),
-                if (_currentEmailStatus?.message.isNotEmpty ?? false) ...[
-                  const SizedBox(height: 14),
-                  Text(
-                    _currentEmailStatus!.message,
-                    key: const Key('register-email-note'),
-                    style: TextStyle(
-                      color: _roleBlocked
-                          ? const Color(0xFFFFB4AB)
-                          : GawaGoColors.mutedText,
-                      fontSize: 12.5,
-                      height: 1.4,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ],
-                const SizedBox(height: 24),
+                const SizedBox(height: 29.5),
                 SizedBox(
                   width: double.infinity,
-                  height: 48,
+                  height: 46,
                   child: TextButton(
                     onPressed: (_isSubmitting || _roleBlocked) ? null : _submit,
                     style: TextButton.styleFrom(
-                      backgroundColor: GawaGoColors.primary,
-                      foregroundColor: Colors.white,
+                      backgroundColor: _mossAccent,
+                      foregroundColor: _mossOnAccent,
+                      disabledBackgroundColor: _mossAccent.withValues(
+                        alpha: 0.65,
+                      ),
+                      disabledForegroundColor: _mossOnAccent.withValues(
+                        alpha: 0.65,
+                      ),
+                      padding: EdgeInsets.zero,
                       shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(7),
+                        borderRadius: BorderRadius.circular(8),
+                        side: const BorderSide(color: _mossAccent),
+                      ),
+                      textStyle: const TextStyle(
+                        fontFamily: GawaGoColors.fontBody,
+                        fontSize: 16,
+                        height: 1.5,
+                        fontWeight: FontWeight.w600,
+                        letterSpacing: 0,
                       ),
                     ),
                     child: _isSubmitting
@@ -1399,55 +1781,53 @@ class _SignupFormPanelState extends State<_SignupFormPanel> {
                             height: 18,
                             child: CircularProgressIndicator(
                               strokeWidth: 2,
-                              color: Colors.white,
+                              color: _mossOnAccent,
                             ),
                           )
                         : Text(
                             isWorker
                                 ? 'Create Worker Account'
                                 : 'Create Household Account',
-                            style: const TextStyle(
-                              fontSize: 14,
-                              fontWeight: FontWeight.w900,
-                              letterSpacing: 0,
-                            ),
                           ),
                   ),
                 ),
               ],
             ),
           ),
-          Divider(height: 1, color: Colors.white.withValues(alpha: 0.08)),
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 16),
-            child: Center(
-              child: Wrap(
-                alignment: WrapAlignment.center,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  const Text(
-                    'Already have an account? ',
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 18),
+            decoration: const BoxDecoration(
+              color: Color(0xFFF3EFE6),
+              border: Border(top: BorderSide(color: Color(0xE6E0D8CC))),
+            ),
+            child: Wrap(
+              alignment: WrapAlignment.center,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                const Text(
+                  'Already have an account? ',
+                  style: TextStyle(
+                    color: Color(0xFF4A5E4F),
+                    fontSize: 11.375,
+                    height: 1.5,
+                    letterSpacing: 0,
+                  ),
+                ),
+                InkWell(
+                  onTap: widget.onLogin,
+                  child: const Text(
+                    'Login here',
                     style: TextStyle(
-                      color: GawaGoColors.mutedText,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
+                      color: _regGreen,
+                      fontSize: 14,
+                      height: 1.5,
+                      letterSpacing: 0,
+                      decoration: TextDecoration.underline,
+                      decorationColor: _regGreen,
                     ),
                   ),
-                  InkWell(
-                    onTap: widget.onLogin,
-                    child: const Text(
-                      'Login here',
-                      style: TextStyle(
-                        color: GawaGoColors.primaryLight,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w800,
-                        decoration: TextDecoration.underline,
-                        decorationColor: GawaGoColors.primaryLight,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
+                ),
+              ],
             ),
           ),
         ],
@@ -1456,26 +1836,116 @@ class _SignupFormPanelState extends State<_SignupFormPanel> {
   }
 }
 
+/// The register card's top bar: "GG" and "GawaGo Community Platform" on the
+/// web's 135° dark-to-green gradient.
+class _RegisterTopBar extends StatelessWidget {
+  const _RegisterTopBar();
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        // CSS's 135deg runs corner-ward at 45°, whatever the box's shape.
+        final width = constraints.maxWidth;
+        const height = 78.0;
+        final reach = (width + height) / 4;
+        return Container(
+          height: height,
+          padding: const EdgeInsets.symmetric(horizontal: 28),
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment(-reach / (width / 2), -reach / (height / 2)),
+              end: Alignment(reach / (width / 2), reach / (height / 2)),
+              colors: const [_mossBg, Color(0xFF29341F), Color(0xFF8AAF4C)],
+              stops: const [0, 0.55, 1],
+            ),
+          ),
+          child: Row(
+            children: [
+              Container(
+                width: 34,
+                height: 34,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: const Color(0x29FFFFFF),
+                  borderRadius: BorderRadius.circular(9),
+                  border: Border.all(color: _mossAccent),
+                ),
+                child: const Text(
+                  'GG',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 12,
+                    height: 1,
+                    fontWeight: FontWeight.w600,
+                    letterSpacing: 0,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              const Expanded(
+                child: Text(
+                  'GawaGo Community Platform',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 14,
+                    height: 1.5,
+                    fontWeight: FontWeight.w600,
+                    letterSpacing: 0,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+// The register card's colours (main.css, .register-page .register-card).
+const _regCard = Color(0xFFF2ECDC);
+const _regInk = Color(0xFF1A2A1E);
+const _regGreen = Color(0xFF4A632A);
+const _regError = Color(0xFFB3372F);
+const _regErrorEdge = Color(0xFFC44747);
+const _regFill = Color(0xFFF5F0E8);
+const _regEdge = Color(0xFFD8CDBB);
+const _regPlaceholder = Color(0xFFA8A196);
+const _regHelpStyle = TextStyle(
+  color: GawaGoColors.inkMuted,
+  fontSize: 11,
+  height: 1.5,
+  letterSpacing: 0,
+);
+
+/// A section's small green title with the rule running after it.
 class _SectionTitle extends StatelessWidget {
-  const _SectionTitle(this.text);
+  const _SectionTitle(this.text, {this.extra = const []});
 
   final String text;
+
+  /// More pieces after the title, before the rule (the skills' asterisk and
+  /// "(choose up to 3)").
+  final List<Widget> extra;
 
   @override
   Widget build(BuildContext context) {
     return Row(
+      spacing: 8,
       children: [
         Text(
           text.toUpperCase(),
           style: const TextStyle(
-            color: GawaGoColors.primaryLight,
+            color: _regGreen,
             fontSize: 10,
-            fontWeight: FontWeight.w900,
-            letterSpacing: 0.6,
+            height: 1.5,
+            fontWeight: FontWeight.w800,
+            letterSpacing: 0.9,
           ),
         ),
-        const SizedBox(width: 10),
-        Expanded(child: Container(height: 1, color: GawaGoColors.borderGreen)),
+        ...extra,
+        Expanded(child: Container(height: 1, color: const Color(0x4D9EBF5E))),
       ],
     );
   }
@@ -1492,6 +1962,7 @@ class _InputSpec {
     this.fieldKey,
     this.required = false,
     this.showMessage = true,
+    this.below,
   });
 
   final String label;
@@ -1509,6 +1980,9 @@ class _InputSpec {
 
   /// False when a shared message is shown once under the row instead.
   final bool showMessage;
+
+  /// A note under the field, after any message.
+  final Widget? below;
 }
 
 class _ResponsiveInputs extends StatelessWidget {
@@ -1522,14 +1996,14 @@ class _ResponsiveInputs extends StatelessWidget {
     return LayoutBuilder(
       builder: (context, constraints) {
         final twoColumns = constraints.maxWidth >= 560;
-        final gap = twoColumns ? 12.0 : 14.0;
+        const gap = 16.0;
         final itemWidth = twoColumns
             ? (constraints.maxWidth - gap) / 2
             : constraints.maxWidth;
 
         return Wrap(
           spacing: gap,
-          runSpacing: 14,
+          runSpacing: 18.6,
           children: fields
               .map(
                 (field) => SizedBox(
@@ -1539,14 +2013,14 @@ class _ResponsiveInputs extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      _FormLabel(
+                      _RegLabel(
                         field.label,
                         showRequired:
                             field.required &&
                             field.controller.text.trim().isEmpty,
                       ),
-                      const SizedBox(height: 8),
-                      _TextInput(
+                      const SizedBox(height: 6),
+                      _RegInput(
                         hint: field.hint,
                         controller: field.controller,
                         prefix: field.prefix,
@@ -1558,7 +2032,8 @@ class _ResponsiveInputs extends StatelessWidget {
                             : ValueKey('signup-${field.label}'),
                       ),
                       if (field.showMessage && errors[field.fieldKey] != null)
-                        _FieldError(errors[field.fieldKey]!),
+                        _RegError(errors[field.fieldKey]!),
+                      ?field.below,
                     ],
                   ),
                 ),
@@ -1566,6 +2041,175 @@ class _ResponsiveInputs extends StatelessWidget {
               .toList(),
         );
       },
+    );
+  }
+}
+
+/// The register form's label: 12px bold ink, with the red asterisk while the
+/// field is still empty.
+class _RegLabel extends StatelessWidget {
+  const _RegLabel(this.text, {this.showRequired = false});
+
+  final String text;
+  final bool showRequired;
+
+  static const _style = TextStyle(
+    color: _regInk,
+    fontSize: 12,
+    height: 1.5,
+    fontWeight: FontWeight.w700,
+    letterSpacing: 0.12,
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    if (!showRequired) return Text(text, style: _style);
+    return Text.rich(
+      TextSpan(
+        text: text,
+        children: const [
+          TextSpan(
+            text: ' *',
+            style: TextStyle(
+              color: _regError,
+              fontWeight: FontWeight.w800,
+              letterSpacing: 2,
+            ),
+          ),
+        ],
+      ),
+      style: _style,
+    );
+  }
+}
+
+/// A field's problem, in the web's red under it.
+class _RegError extends StatelessWidget {
+  const _RegError(this.message);
+
+  final String message;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 6),
+      child: Text(
+        message,
+        style: const TextStyle(
+          color: _regError,
+          fontSize: 13.12,
+          height: 1.5,
+          fontWeight: FontWeight.w600,
+          letterSpacing: 0,
+        ),
+      ),
+    );
+  }
+}
+
+/// The red ring the web draws round a field with a problem.
+List<BoxShadow> _regErrorGlow(bool hasError) => hasError
+    ? const [BoxShadow(color: Color(0x38C44747), spreadRadius: 2.88)]
+    : const [];
+
+OutlineInputBorder _regBorder(Color color, {double radius = 10}) =>
+    OutlineInputBorder(
+      borderRadius: BorderRadius.circular(radius),
+      borderSide: BorderSide(color: color),
+    );
+
+/// The register form's 45px field: cream fill, beige edge, 14px text; the
+/// phone's "+63" sits in a tinted box at its left.
+class _RegInput extends StatelessWidget {
+  const _RegInput({
+    required this.hint,
+    this.obscureText = false,
+    this.prefix,
+    this.controller,
+    this.keyboardType,
+    this.hasError = false,
+    this.inputKey,
+  });
+
+  final String hint;
+  final bool obscureText;
+  final String? prefix;
+  final TextEditingController? controller;
+  final TextInputType? keyboardType;
+  final bool hasError;
+  final Key? inputKey;
+
+  @override
+  Widget build(BuildContext context) {
+    final edge = hasError ? _regErrorEdge : _regEdge;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(10),
+        boxShadow: _regErrorGlow(hasError),
+      ),
+      child: SizedBox(
+        height: 45,
+        child: TextField(
+          key: inputKey,
+          controller: controller,
+          obscureText: obscureText,
+          keyboardType: keyboardType,
+          style: const TextStyle(
+            color: _regInk,
+            fontSize: 14,
+            height: 1.5,
+            letterSpacing: 0,
+          ),
+          decoration: InputDecoration(
+            isDense: true,
+            hintText: hint,
+            hintStyle: const TextStyle(
+              color: _regPlaceholder,
+              fontSize: 14,
+              height: 1.5,
+              letterSpacing: 0,
+            ),
+            prefixIcon: prefix == null
+                ? null
+                // The web's "+63" addon: a tinted cell with no rule of its
+                // own between it and the number.
+                : Container(
+                    width: 51.6,
+                    alignment: Alignment.center,
+                    margin: const EdgeInsets.only(right: 10),
+                    decoration: const BoxDecoration(
+                      color: Color(0x1A9EBF5E),
+                      borderRadius: BorderRadius.horizontal(
+                        left: Radius.circular(9),
+                      ),
+                    ),
+                    child: Text(
+                      prefix!,
+                      style: const TextStyle(
+                        color: _regGreen,
+                        fontSize: 13,
+                        height: 1.5,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 0,
+                      ),
+                    ),
+                  ),
+            prefixIconConstraints: const BoxConstraints(
+              minWidth: 61.6,
+              minHeight: 45,
+            ),
+            filled: true,
+            fillColor: _regFill,
+            contentPadding: const EdgeInsets.symmetric(
+              horizontal: 14,
+              vertical: 12,
+            ),
+            border: _regBorder(edge),
+            enabledBorder: _regBorder(edge),
+            focusedBorder: _regBorder(hasError ? _regErrorEdge : _mossAccent),
+          ),
+        ),
+      ),
     );
   }
 }
@@ -1589,71 +2233,71 @@ class _SignupDropdownField extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final edge = error == null ? _regEdge : _regErrorEdge;
+    // A dropdown's style replaces the theme's text style, so the family has
+    // to be named here or the field falls back to Roboto.
+    const text = TextStyle(
+      fontFamily: GawaGoColors.fontBody,
+      color: _regInk,
+      fontSize: 14,
+      height: 1.5,
+      letterSpacing: 0,
+    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _FormLabel(label, showRequired: value == null),
-        const SizedBox(height: 8),
-        DropdownButtonFormField<String>(
-          key: ValueKey('signup-$label'),
-          initialValue: value,
-          // Without this, a long barangay name doesn't wrap or ellipsize --
-          // it just overflows the dropdown's fixed intrinsic width at phone
-          // sizes (F-07).
-          isExpanded: true,
-          items: items
-              .map(
-                (item) => DropdownMenuItem(
-                  value: item,
-                  child: Text(item, overflow: TextOverflow.ellipsis),
-                ),
-              )
-              .toList(),
-          onChanged: onChanged,
-          dropdownColor: GawaGoColors.cream,
-          style: const TextStyle(
-            color: GawaGoColors.ink,
-            fontSize: 14,
-            fontWeight: FontWeight.w600,
-            letterSpacing: 0,
+        _RegLabel(label, showRequired: value == null),
+        const SizedBox(height: 6),
+        DecoratedBox(
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(10),
+            boxShadow: _regErrorGlow(error != null),
           ),
-          decoration: InputDecoration(
-            hintText: hint,
-            hintStyle: const TextStyle(
-              color: Color(0xFF7D8A82),
-              fontSize: 14,
-              fontWeight: FontWeight.w500,
-              letterSpacing: 0,
-            ),
-            filled: true,
-            fillColor: GawaGoColors.cream,
-            contentPadding: const EdgeInsets.symmetric(
-              horizontal: 13,
-              vertical: 12,
-            ),
-            border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(6),
-              borderSide: BorderSide.none,
-            ),
-            enabledBorder: error == null
-                ? null
-                : OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(6),
-                    borderSide: const BorderSide(
-                      color: _signupErrorColor,
-                      width: 2,
-                    ),
+          child: DropdownButtonFormField<String>(
+            key: ValueKey('signup-$label'),
+            initialValue: value,
+            // Without this, a long barangay name doesn't wrap or ellipsize --
+            // it just overflows the dropdown's fixed intrinsic width at phone
+            // sizes (F-07).
+            isExpanded: true,
+            items: items
+                .map(
+                  (item) => DropdownMenuItem(
+                    value: item,
+                    child: Text(item, overflow: TextOverflow.ellipsis),
                   ),
-            focusedBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(6),
-              borderSide: BorderSide(
-                color: error == null ? GawaGoColors.primary : _signupErrorColor,
-                width: error == null ? 1.4 : 2,
+                )
+                .toList(),
+            onChanged: onChanged,
+            dropdownColor: _regFill,
+            style: text,
+            icon: const Icon(
+              Icons.keyboard_arrow_down_rounded,
+              size: 18,
+              color: GawaGoColors.inkMuted,
+            ),
+            // The web's select shows its "--- Select Barangay ---" option in
+            // the field's own ink.
+            hint: Text(hint, style: text),
+            decoration: InputDecoration(
+              isDense: true,
+              filled: true,
+              fillColor: _regFill,
+              // A dense dropdown row is 24 tall, so 10.5 above and below
+              // keeps the field at the web's 45.
+              contentPadding: const EdgeInsets.symmetric(
+                horizontal: 14,
+                vertical: 10.5,
+              ),
+              border: _regBorder(edge),
+              enabledBorder: _regBorder(edge),
+              focusedBorder: _regBorder(
+                error == null ? _mossAccent : _regErrorEdge,
               ),
             ),
           ),
         ),
-        if (error != null) _FieldError(error!),
+        if (error != null) _RegError(error!),
       ],
     );
   }
@@ -1664,10 +2308,14 @@ class _WorkerLocationPreview extends StatefulWidget {
     required this.label,
     required this.value,
     required this.onChanged,
+    this.worker = true,
     this.focus,
     this.error,
   });
 
+  /// Whose pin this is: a worker's ("W", seen by households) or a
+  /// household's ("H", seen by workers).
+  final bool worker;
   final String label;
   final LatLng? value;
   final ValueChanged<LatLng> onChanged;
@@ -1722,21 +2370,31 @@ class _WorkerLocationPreviewState extends State<_WorkerLocationPreview> {
     }
   }
 
+  // The web's .worker-location-picker: a pale box with the label and "Pin
+  // required", the 260px map, the button and its note, 10px apart.
   @override
   Widget build(BuildContext context) {
+    final hasError = widget.error != null;
+    const header = TextStyle(
+      color: _regInk,
+      fontSize: 12,
+      height: 1.5,
+      fontWeight: FontWeight.w700,
+      letterSpacing: 0.12,
+    );
     return Container(
-      padding: const EdgeInsets.all(11),
+      padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: GawaGoColors.cardGreen,
-        borderRadius: BorderRadius.circular(8),
-        border: widget.error == null
-            ? Border.all(color: GawaGoColors.borderGreen)
-            : Border.all(color: _signupErrorColor, width: 2),
+        color: const Color(0xFFF9F6EE),
+        borderRadius: BorderRadius.circular(hasError ? 12 : 8),
+        border: Border.all(color: hasError ? _regErrorEdge : _regLine),
+        boxShadow: _regErrorGlow(hasError),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Expanded(
                 child: Text.rich(
@@ -1745,104 +2403,119 @@ class _WorkerLocationPreviewState extends State<_WorkerLocationPreview> {
                     children: [
                       if (widget.value == null)
                         const TextSpan(
-                          text: '\u00A0*',
-                          style: TextStyle(color: _signupErrorColor),
+                          text: ' *',
+                          style: TextStyle(
+                            color: _regGreen,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: 2,
+                          ),
                         ),
                     ],
                   ),
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 12,
-                    fontWeight: FontWeight.w900,
-                  ),
+                  style: header,
                 ),
               ),
-              // Fixed-width, unwrapped text here overflowed the row at
-              // phone widths once the label took its share (F-07).
-              const Flexible(
-                child: Text(
-                  'Pin required for accurate distance',
-                  textAlign: TextAlign.right,
-                  style: TextStyle(
-                    color: GawaGoColors.primaryLight,
-                    fontSize: 10,
-                    fontWeight: FontWeight.w800,
-                  ),
+              const SizedBox(width: 8),
+              Text(
+                widget.value == null ? 'Pin required' : 'Location pinned',
+                style: const TextStyle(
+                  color: _regGreen,
+                  fontSize: 12,
+                  height: 1.5,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: 0,
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 9),
-          ClipRRect(
-            borderRadius: BorderRadius.circular(5),
-            child: SizedBox(
-              height: 150,
-              width: double.infinity,
-              child: FlutterMap(
-                mapController: _controller,
-                options: MapOptions(
-                  initialCenter:
-                      widget.value ??
-                      widget.focus ??
-                      _WorkerLocationPreview._tayabasCenter,
-                  initialZoom: 14,
-                  onTap: (_, point) => widget.onChanged(point),
-                  // One finger scrolls the sign-up form; two move or zoom
-                  // the map (mobile household audit, 2026-11-23).
-                  interactionOptions: const InteractionOptions(
-                    flags:
-                        InteractiveFlag.pinchZoom |
-                        InteractiveFlag.pinchMove |
-                        InteractiveFlag.doubleTapZoom,
-                  ),
+          const SizedBox(height: 10),
+          Container(
+            height: 260,
+            width: double.infinity,
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: const Color(0x3D4CAF74)),
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: FlutterMap(
+              mapController: _controller,
+              options: MapOptions(
+                initialCenter:
+                    widget.value ??
+                    widget.focus ??
+                    _WorkerLocationPreview._tayabasCenter,
+                initialZoom: 14,
+                onTap: (_, point) => widget.onChanged(point),
+                // One finger scrolls the sign-up form; two move or zoom
+                // the map (mobile household audit, 2026-11-23).
+                interactionOptions: const InteractionOptions(
+                  flags:
+                      InteractiveFlag.pinchZoom |
+                      InteractiveFlag.pinchMove |
+                      InteractiveFlag.doubleTapZoom,
                 ),
-                children: [
-                  if (shouldLoadMapTiles) osmTileLayer(),
-                  MarkerLayer(
-                    markers: widget.value == null
-                        ? const []
-                        : [
-                            Marker(
-                              point: widget.value!,
-                              width: 42,
-                              height: 52,
-                              alignment: Alignment.topCenter,
-                              child: const _MapPin(
-                                label: 'W',
-                                color: Color(0xFFE85D04),
-                              ),
-                            ),
-                          ],
-                  ),
-                  if (shouldLoadMapTiles) osmAttribution(),
-                ],
               ),
+              children: [
+                if (shouldLoadMapTiles) osmTileLayer(),
+                MarkerLayer(
+                  markers: widget.value == null
+                      ? const []
+                      : [
+                          Marker(
+                            point: widget.value!,
+                            width: 42,
+                            height: 52,
+                            alignment: Alignment.topCenter,
+                            child: _MapPin(
+                              label: widget.worker ? 'W' : 'H',
+                              color: const Color(0xFFE85D04),
+                            ),
+                          ),
+                        ],
+                ),
+                if (shouldLoadMapTiles) osmAttribution(),
+              ],
             ),
           ),
-          const SizedBox(height: 11),
+          const SizedBox(height: 26),
           // Manual pinning already works by tapping the map above -- the
           // second button here used to claim a separate "manual" mode that
           // was permanently disabled and did nothing (F-24).
           _MiniMapButton(
-            label: _locating ? 'Locating...' : 'Use My Current Location',
+            label: _locating
+                ? 'Finding your location...'
+                : 'Use My Current Location',
             onPressed: _locating ? null : _useCurrentLocation,
           ),
-          const SizedBox(height: 8),
-          const Text(
-            'Use your current location, or tap the map so households can see accurate distance and routes. Use two fingers to move or zoom the map.',
-            style: TextStyle(
-              color: GawaGoColors.mutedText,
-              fontSize: 9,
-              height: 1.35,
-              fontWeight: FontWeight.w500,
+          const SizedBox(height: 10),
+          // The web's note (WorkerLocationPicker): what the pin is for until
+          // there is one, then where it sits. The app adds how its map moves,
+          // since one finger scrolls the form.
+          Text(
+            widget.value == null
+                ? 'Use your current location or tap the map to pin it. '
+                      '${widget.worker ? 'Households' : 'Workers'} see your '
+                      'distance from this point. Use two fingers to move or '
+                      'zoom the map.'
+                : 'Pinned at ${widget.value!.latitude.toStringAsFixed(7)}, '
+                      '${widget.value!.longitude.toStringAsFixed(7)}. Tap the '
+                      'map to move it.',
+            style: const TextStyle(
+              color: GawaGoColors.inkMuted,
+              fontSize: 12,
+              height: 1.45,
+              letterSpacing: 0,
             ),
           ),
-          if (widget.error != null) _FieldError(widget.error!),
+          if (widget.error != null) _RegError(widget.error!),
         ],
       ),
     );
   }
 }
+
+/// The register card's beige rule (#e0d8cc).
+const _regLine = Color(0xFFE0D8CC);
 
 class _MapPin extends StatelessWidget {
   const _MapPin({required this.label, required this.color});
@@ -1882,50 +2555,43 @@ class _MapPin extends StatelessWidget {
   }
 }
 
+/// The map box's green "Use My Current Location", 46px tall.
 class _MiniMapButton extends StatelessWidget {
-  const _MiniMapButton({
-    required this.label,
-    this.outlined = false,
-    this.onPressed,
-  });
+  const _MiniMapButton({required this.label, this.onPressed});
 
   final String label;
-  final bool outlined;
   final VoidCallback? onPressed;
 
   @override
   Widget build(BuildContext context) {
-    return SizedBox(
-      height: 34,
-      child: TextButton(
-        onPressed: onPressed,
-        style: TextButton.styleFrom(
-          backgroundColor: outlined ? Colors.transparent : GawaGoColors.primary,
-          foregroundColor: outlined ? GawaGoColors.mutedText : Colors.white,
-          padding: const EdgeInsets.symmetric(horizontal: 8),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(5),
-            side: outlined
-                ? const BorderSide(color: GawaGoColors.borderGreen)
-                : BorderSide.none,
-          ),
+    return TextButton(
+      onPressed: onPressed,
+      style: TextButton.styleFrom(
+        backgroundColor: _mossAccent,
+        foregroundColor: _mossOnAccent,
+        disabledBackgroundColor: _mossAccent.withValues(alpha: 0.65),
+        disabledForegroundColor: _mossOnAccent.withValues(alpha: 0.65),
+        minimumSize: const Size(0, 46),
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        padding: const EdgeInsets.symmetric(horizontal: 9),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(8),
+          side: const BorderSide(color: _mossAccent),
         ),
-        child: FittedBox(
-          fit: BoxFit.scaleDown,
-          child: Text(
-            label,
-            style: const TextStyle(
-              fontSize: 10,
-              fontWeight: FontWeight.w900,
-              letterSpacing: 0,
-            ),
-          ),
+        textStyle: const TextStyle(
+          fontFamily: GawaGoColors.fontBody,
+          fontSize: 14,
+          height: 1.5,
+          fontWeight: FontWeight.w600,
+          letterSpacing: 0,
         ),
       ),
+      child: Text(label),
     );
   }
 }
 
+/// The bio box: the register form's field, 100px tall.
 class _MultiLineInput extends StatelessWidget {
   const _MultiLineInput({required this.hint, this.controller});
 
@@ -1934,30 +2600,38 @@ class _MultiLineInput extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return TextField(
-      controller: controller,
-      maxLines: 4,
-      style: const TextStyle(
-        color: GawaGoColors.ink,
-        fontSize: 14,
-        fontWeight: FontWeight.w600,
-      ),
-      decoration: InputDecoration(
-        hintText: hint,
-        hintStyle: const TextStyle(
-          color: Color(0xFF7D8A82),
-          fontSize: 13,
-          fontWeight: FontWeight.w500,
+    return SizedBox(
+      height: 100,
+      child: TextField(
+        controller: controller,
+        maxLines: null,
+        expands: true,
+        textAlignVertical: TextAlignVertical.top,
+        style: const TextStyle(
+          color: _regInk,
+          fontSize: 14,
+          height: 1.5,
+          letterSpacing: 0,
         ),
-        filled: true,
-        fillColor: GawaGoColors.cream,
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(6),
-          borderSide: BorderSide.none,
-        ),
-        focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(6),
-          borderSide: const BorderSide(color: GawaGoColors.primary, width: 1.4),
+        decoration: InputDecoration(
+          isDense: true,
+          hintText: hint,
+          hintMaxLines: 3,
+          hintStyle: const TextStyle(
+            color: _regPlaceholder,
+            fontSize: 14,
+            height: 1.5,
+            letterSpacing: 0,
+          ),
+          filled: true,
+          fillColor: _regFill,
+          contentPadding: const EdgeInsets.symmetric(
+            horizontal: 14,
+            vertical: 11,
+          ),
+          border: _regBorder(_regEdge),
+          enabledBorder: _regBorder(_regEdge),
+          focusedBorder: _regBorder(_mossAccent),
         ),
       ),
     );
@@ -1985,125 +2659,187 @@ class _SkillsBox extends StatefulWidget {
 }
 
 class _SkillsBoxState extends State<_SkillsBox> {
+  void _toggle(String skill, bool checked) {
+    final next = Set<String>.of(widget.selectedSkills);
+    if (checked && next.length >= maxWorkerSkills) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('You can select up to $maxWorkerSkills skills only.'),
+        ),
+      );
+      return;
+    }
+    setState(() {
+      if (checked) {
+        next.add(skill);
+      } else {
+        next.remove(skill);
+      }
+    });
+    widget.onChanged(next);
+  }
+
+  Widget _skill(String skill) {
+    final checked = widget.selectedSkills.contains(skill);
+    final label = skill == gawagoOtherSkill ? 'Other (type it below)' : skill;
+    return MergeSemantics(
+      child: InkWell(
+        onTap: () => _toggle(skill, !checked),
+        borderRadius: BorderRadius.circular(8),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 9),
+          child: Row(
+            spacing: 8,
+            children: [
+              SizedBox.square(
+                dimension: 16,
+                child: OverflowBox(
+                  maxWidth: 24,
+                  maxHeight: 24,
+                  child: Transform.scale(
+                    scale: 16 / 18,
+                    child: Checkbox(
+                      value: checked,
+                      onChanged: (value) => _toggle(skill, value ?? false),
+                      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      visualDensity: const VisualDensity(
+                        horizontal: -4,
+                        vertical: -4,
+                      ),
+                      overlayColor: const WidgetStatePropertyAll(
+                        Colors.transparent,
+                      ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(5),
+                      ),
+                      side: WidgetStateBorderSide.resolveWith(
+                        (states) => BorderSide(
+                          color: states.contains(WidgetState.selected)
+                              ? _mossAccent
+                              : const Color(0xFFDEE2E6),
+                          width: 1,
+                        ),
+                      ),
+                      fillColor: WidgetStateProperty.resolveWith(
+                        (states) => states.contains(WidgetState.selected)
+                            ? _mossAccent
+                            : Colors.white,
+                      ),
+                      checkColor: Colors.white,
+                    ),
+                  ),
+                ),
+              ),
+              Expanded(
+                child: Text(
+                  label,
+                  style: const TextStyle(
+                    color: Color(0xFF4A5E4F),
+                    fontSize: 13,
+                    height: 1.5,
+                    fontWeight: FontWeight.w500,
+                    letterSpacing: 0,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  // The web's .skills-grid: a pale box, two columns 10px apart, each row as
+  // tall as its taller skill.
   @override
   Widget build(BuildContext context) {
+    final hasError = widget.error != null;
+    final skills = gawagoSignupSkills;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text.rich(
-          TextSpan(
-            text: 'SKILLS',
-            children: [
-              if (widget.selectedSkills.isEmpty)
-                const TextSpan(
-                  text: '\u00A0*',
-                  style: TextStyle(color: _signupErrorColor),
+        _SectionTitle(
+          'Skills',
+          extra: [
+            if (widget.selectedSkills.isEmpty)
+              const Text(
+                '*',
+                style: TextStyle(
+                  color: _regError,
+                  fontSize: 10,
+                  height: 1.5,
+                  fontWeight: FontWeight.w800,
                 ),
-              const TextSpan(text: '  (select up to $maxWorkerSkills)'),
-            ],
-          ),
-          style: const TextStyle(
-            color: GawaGoColors.primaryLight,
-            fontSize: 10,
-            fontWeight: FontWeight.w900,
-            letterSpacing: 0.4,
-          ),
+              ),
+            const Text(
+              '(choose up to $maxWorkerSkills)',
+              style: TextStyle(
+                color: GawaGoColors.inkMuted,
+                fontSize: 10,
+                height: 1.5,
+                fontWeight: FontWeight.w600,
+                letterSpacing: 0,
+              ),
+            ),
+          ],
         ),
-        const SizedBox(height: 10),
         Container(
           width: double.infinity,
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          padding: const EdgeInsets.all(16),
           decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(8),
-            border: widget.error == null
-                ? Border.all(color: GawaGoColors.borderGreen)
-                : Border.all(color: _signupErrorColor, width: 2),
+            color: const Color(0xFFF6F3EC),
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: hasError ? _regErrorEdge : _regLine),
+            boxShadow: _regErrorGlow(hasError),
           ),
-          child: Wrap(
+          child: Column(
             spacing: 10,
-            runSpacing: 2,
-            children: gawagoSignupSkills
-                .map(
-                  (skill) => SizedBox(
-                    width: 136,
-                    child: Material(
-                      type: MaterialType.transparency,
-                      child: CheckboxListTile(
-                        value: widget.selectedSkills.contains(skill),
-                        onChanged: (checked) {
-                          final next = Set<String>.of(widget.selectedSkills);
-                          if ((checked ?? false) &&
-                              next.length >= maxWorkerSkills) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                content: Text(
-                                  'You can select up to $maxWorkerSkills skills only.',
-                                ),
-                              ),
-                            );
-                            return;
-                          }
-                          setState(() {
-                            if (checked ?? false) {
-                              next.add(skill);
-                            } else {
-                              next.remove(skill);
-                            }
-                          });
-                          widget.onChanged(next);
-                        },
-                        controlAffinity: ListTileControlAffinity.leading,
-                        dense: true,
-                        contentPadding: EdgeInsets.zero,
-                        visualDensity: VisualDensity.compact,
-                        checkColor: Colors.white,
-                        activeColor: GawaGoColors.primary,
-                        title: Text(
-                          skill == gawagoOtherSkill
-                              ? 'Other (type it below)'
-                              : skill,
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 10,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
+            children: [
+              for (var index = 0; index < skills.length; index += 2)
+                IntrinsicHeight(
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    spacing: 10,
+                    children: [
+                      Expanded(child: _skill(skills[index])),
+                      Expanded(
+                        child: index + 1 < skills.length
+                            ? _skill(skills[index + 1])
+                            : const SizedBox.shrink(),
                       ),
-                    ),
+                    ],
                   ),
-                )
-                .toList(),
+                ),
+            ],
           ),
         ),
-        if (widget.error != null) _FieldError(widget.error!),
-        const SizedBox(height: 8),
-        const Text(
-          'More skills, like Childcare, Driving or Plumbing, can be added on '
-          'My Profile after you sign up. Or tick Other and type yours.',
-          style: TextStyle(
-            color: GawaGoColors.mutedText,
-            fontSize: 11.5,
-            height: 1.35,
+        if (widget.error != null) _RegError(widget.error!),
+        const Padding(
+          padding: EdgeInsets.only(top: 4),
+          child: Text(
+            'More skills, like Childcare, Driving or Plumbing, can be added on '
+            'My Profile after you sign up. Or tick Other and type yours.',
+            style: _regHelpStyle,
           ),
         ),
         if (widget.selectedSkills.contains(gawagoOtherSkill)) ...[
-          const SizedBox(height: 12),
+          const SizedBox(height: 18.6),
           // Same label and field as the rest of the form.
-          _FormLabel(
+          _RegLabel(
             'Your other skill',
             showRequired: widget.customSkillController.text.trim().isEmpty,
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 6),
           KeyedSubtree(
             key: const ValueKey('register-custom-skill'),
-            child: _TextInput(
+            child: _RegInput(
               hint: 'e.g. Masonry',
               controller: widget.customSkillController,
               hasError: widget.customSkillError != null,
             ),
           ),
           if (widget.customSkillError != null)
-            _FieldError(widget.customSkillError!),
+            _RegError(widget.customSkillError!),
         ],
       ],
     );
@@ -2112,13 +2848,10 @@ class _SkillsBoxState extends State<_SkillsBox> {
 
 class _LoginPanel extends StatefulWidget {
   const _LoginPanel({
-    super.key,
-    required this.onBack,
     required this.onWorkerDashboard,
     required this.onHouseholdDashboard,
   });
 
-  final VoidCallback onBack;
   final VoidCallback onWorkerDashboard;
   final VoidCallback onHouseholdDashboard;
 
@@ -2228,9 +2961,8 @@ class _LoginPanelState extends State<_LoginPanel> {
   Future<void> _openForgotPassword() async {
     final username = await Navigator.of(context).push<String>(
       MaterialPageRoute(
-        builder: (_) => ForgotPasswordScreen(
-          initialIdentifier: _usernameController.text,
-        ),
+        builder: (_) =>
+            ForgotPasswordScreen(initialIdentifier: _usernameController.text),
       ),
     );
     // After a reset, the account's username comes back to be filled in.
@@ -2247,111 +2979,52 @@ class _LoginPanelState extends State<_LoginPanel> {
     ).showSnackBar(SnackBar(content: Text(message)));
   }
 
+  // The website's login card at phone width (HomeView.jsx, .home-login-card
+  // form): the heading, any error under it, the two fields, "Forgot your
+  // password?" and the full-width Login.
   @override
   Widget build(BuildContext context) {
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.fromLTRB(26, 28, 26, 30),
+      padding: const EdgeInsets.fromLTRB(22, 28, 22, 32),
       decoration: BoxDecoration(
-        color: GawaGoColors.cardGreen.withValues(alpha: 0.97),
-        borderRadius: BorderRadius.circular(17),
-        border: Border.all(color: GawaGoColors.borderGreen),
+        color: const Color(0xF029341F),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: const Color(0x409EBF5E)),
       ),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Wrap(
-            crossAxisAlignment: WrapCrossAlignment.center,
-            spacing: 12,
-            runSpacing: 12,
-            children: [
-              _BackChip(label: 'Back', onPressed: widget.onBack),
-              const Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Login to GawaGo',
-                    style: TextStyle(
-                      color: Colors.white,
-                      fontSize: 21,
-                      fontWeight: FontWeight.w900,
-                      letterSpacing: 0,
-                    ),
-                  ),
-                  SizedBox(height: 5),
-                  Text(
-                    'Enter your credentials. We will open the\nright dashboard for your account.',
-                    style: TextStyle(
-                      color: GawaGoColors.mutedText,
-                      fontSize: 13,
-                      height: 1.45,
-                      fontWeight: FontWeight.w600,
-                      letterSpacing: 0,
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ),
-          const SizedBox(height: 22),
-          const _FormLabel('Email or Username'),
-          const SizedBox(height: 8),
-          _TextInput(
-            hint: 'Enter your email or username',
-            controller: _usernameController,
-          ),
-          const SizedBox(height: 17),
-          const _FormLabel('Password'),
-          const SizedBox(height: 8),
-          _TextInput(
-            hint: 'Enter your password',
-            obscureText: true,
-            controller: _passwordController,
-          ),
-          const SizedBox(height: 14),
-          Align(
-            alignment: Alignment.centerRight,
-            child: TextButton(
-              onPressed: _openForgotPassword,
-              style: TextButton.styleFrom(
-                foregroundColor: GawaGoColors.primary,
-                padding: EdgeInsets.zero,
-                minimumSize: const Size(0, 32),
-                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-              ),
-              child: const Text(
-                'Forgot your password?',
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                  letterSpacing: 0,
-                ),
-              ),
+          const Text(
+            'Login to GawaGo',
+            style: TextStyle(
+              color: _mossText,
+              fontSize: 24,
+              height: 1.2,
+              fontWeight: FontWeight.w500,
+              letterSpacing: 0,
             ),
           ),
+          const SizedBox(height: 4),
+          const Text(
+            'Enter your credentials. We will open the right dashboard for '
+            'your account.',
+            style: TextStyle(
+              color: Color(0xCCF5F1E6),
+              fontSize: 16,
+              height: 1.5,
+              letterSpacing: 0,
+            ),
+          ),
+          const SizedBox(height: 20),
           if (_loginError != null) ...[
-            const SizedBox(height: 10),
-            Container(
+            _LoginErrorBanner(
               key: const Key('login-error'),
-              width: double.infinity,
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-              decoration: BoxDecoration(
-                color: const Color(0xFFFDECEA),
-                border: Border.all(color: const Color(0xFFF0C4BE)),
-                borderRadius: BorderRadius.circular(7),
-              ),
-              child: Text(
-                _loginError!,
-                style: const TextStyle(
-                  color: Color(0xFF8C1D18),
-                  fontSize: 13,
-                  height: 1.35,
-                ),
-              ),
+              message: _loginError!,
             ),
+            const SizedBox(height: 18),
           ],
           if (_choices.isNotEmpty) ...[
-            const SizedBox(height: 10),
             Container(
               key: const Key('login-choose-account'),
               width: double.infinity,
@@ -2361,7 +3034,7 @@ class _LoginPanelState extends State<_LoginPanel> {
                 border: Border.all(
                   color: GawaGoColors.primary.withValues(alpha: 0.4),
                 ),
-                borderRadius: BorderRadius.circular(7),
+                borderRadius: BorderRadius.circular(10),
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -2369,8 +3042,8 @@ class _LoginPanelState extends State<_LoginPanel> {
                   const Text(
                     'Two accounts use this email and password. Which one do you want to log in to?',
                     style: TextStyle(
-                      color: Colors.white,
-                      fontSize: 13,
+                      color: _mossText,
+                      fontSize: 14,
                       height: 1.4,
                       fontWeight: FontWeight.w700,
                     ),
@@ -2385,33 +3058,80 @@ class _LoginPanelState extends State<_LoginPanel> {
                             ? null
                             : () => _login(choice.role),
                         style: OutlinedButton.styleFrom(
-                          foregroundColor: Colors.white,
-                          side: const BorderSide(
-                            color: GawaGoColors.borderGreen,
-                          ),
+                          foregroundColor: _mossText,
+                          side: const BorderSide(color: Color(0x599EBF5E)),
                           padding: const EdgeInsets.symmetric(vertical: 12),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(8),
+                          ),
                         ),
                         child: Text(
                           'Log in as ${choice.roleLabel} (@${choice.username})',
-                          style: const TextStyle(fontWeight: FontWeight.w800),
+                          style: const TextStyle(fontWeight: FontWeight.w700),
                         ),
                       ),
                     ),
                 ],
               ),
             ),
+            const SizedBox(height: 16),
           ],
+          const _LoginLabel('Email or Username'),
+          const SizedBox(height: 8),
+          _LoginInput(
+            hint: 'Enter your email or username',
+            controller: _usernameController,
+            hasError: _loginError != null,
+          ),
+          const SizedBox(height: 16),
+          const _LoginLabel('Password'),
+          const SizedBox(height: 8),
+          _LoginInput(
+            hint: 'Enter your password',
+            obscureText: true,
+            controller: _passwordController,
+            hasError: _loginError != null,
+          ),
           const SizedBox(height: 16),
           SizedBox(
-            width: double.infinity,
-            height: 48,
+            height: 25.2,
+            child: Align(
+              alignment: Alignment.centerRight,
+              child: InkWell(
+                onTap: _openForgotPassword,
+                borderRadius: BorderRadius.circular(4),
+                child: const Text(
+                  'Forgot your password?',
+                  style: TextStyle(
+                    color: _mossAccent,
+                    fontSize: 14,
+                    height: 1.5,
+                    letterSpacing: 0,
+                  ),
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 16),
+          SizedBox(
+            height: 38,
             child: TextButton(
               onPressed: _isSubmitting ? null : _login,
               style: TextButton.styleFrom(
-                backgroundColor: GawaGoColors.primary,
-                foregroundColor: Colors.white,
+                backgroundColor: _mossAccent,
+                foregroundColor: _mossOnAccent,
+                disabledBackgroundColor: _mossAccent.withValues(alpha: 0.65),
+                padding: EdgeInsets.zero,
                 shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(7),
+                  borderRadius: BorderRadius.circular(8),
+                  side: const BorderSide(color: _mossAccent),
+                ),
+                textStyle: const TextStyle(
+                  fontFamily: GawaGoColors.fontBody,
+                  fontSize: 16,
+                  height: 1.5,
+                  fontWeight: FontWeight.w600,
+                  letterSpacing: 0,
                 ),
               ),
               child: _isSubmitting
@@ -2420,17 +3140,153 @@ class _LoginPanelState extends State<_LoginPanel> {
                       height: 18,
                       child: CircularProgressIndicator(
                         strokeWidth: 2,
-                        color: Colors.white,
+                        color: _mossOnAccent,
                       ),
                     )
-                  : const Text(
-                      'Login',
-                      style: TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w900,
-                        letterSpacing: 0,
-                      ),
-                    ),
+                  : const Text('Login'),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// The login card's label: 16px semibold cream at 80%.
+class _LoginLabel extends StatelessWidget {
+  const _LoginLabel(this.text);
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    return Text(
+      text,
+      style: const TextStyle(
+        color: Color(0xCCF5F1E6),
+        fontSize: 16,
+        height: 1.5,
+        fontWeight: FontWeight.w600,
+        letterSpacing: 0,
+      ),
+    );
+  }
+}
+
+/// The login card's 46px field: the web's #f0e7cc fill, 8px corners and
+/// 16px text, red-edged after a failed login.
+class _LoginInput extends StatelessWidget {
+  const _LoginInput({
+    required this.hint,
+    this.obscureText = false,
+    this.controller,
+    this.hasError = false,
+  });
+
+  final String hint;
+  final bool obscureText;
+  final TextEditingController? controller;
+  final bool hasError;
+
+  @override
+  Widget build(BuildContext context) {
+    OutlineInputBorder edge(Color color) => OutlineInputBorder(
+      borderRadius: BorderRadius.circular(8),
+      borderSide: BorderSide(color: color),
+    );
+    return SizedBox(
+      height: 46,
+      child: TextField(
+        controller: controller,
+        obscureText: obscureText,
+        style: const TextStyle(
+          color: GawaGoColors.inkMuted,
+          fontSize: 16,
+          height: 1.5,
+          letterSpacing: 0,
+        ),
+        decoration: InputDecoration(
+          isDense: true,
+          hintText: hint,
+          hintStyle: const TextStyle(
+            color: Color(0x94113021),
+            fontSize: 16,
+            height: 1.5,
+            letterSpacing: 0,
+          ),
+          filled: true,
+          fillColor: GawaGoColors.input,
+          contentPadding: const EdgeInsets.symmetric(
+            horizontal: 12,
+            vertical: 11,
+          ),
+          border: edge(GawaGoColors.line),
+          enabledBorder: edge(
+            hasError ? const Color(0xFFDC3545) : GawaGoColors.line,
+          ),
+          focusedBorder: edge(hasError ? const Color(0xFFDC3545) : _mossAccent),
+        ),
+      ),
+    );
+  }
+}
+
+/// The web's dark-card error banner (.home-login-error): a red-tinted box
+/// with a thicker left edge and a round "!".
+class _LoginErrorBanner extends StatelessWidget {
+  const _LoginErrorBanner({super.key, required this.message});
+
+  final String message;
+
+  @override
+  Widget build(BuildContext context) {
+    const edge = Color(0x80C44747);
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.fromLTRB(14, 11, 14, 11),
+      decoration: BoxDecoration(
+        color: const Color(0x24C44747),
+        borderRadius: BorderRadius.circular(10),
+        border: const Border(
+          left: BorderSide(color: edge, width: 4),
+          top: BorderSide(color: edge),
+          right: BorderSide(color: edge),
+          bottom: BorderSide(color: edge),
+        ),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        spacing: 9,
+        children: [
+          Container(
+            width: 18,
+            height: 18,
+            margin: const EdgeInsets.only(top: 1),
+            alignment: Alignment.center,
+            decoration: const BoxDecoration(
+              color: Color(0xFFC44747),
+              shape: BoxShape.circle,
+            ),
+            child: const Text(
+              '!',
+              style: TextStyle(
+                color: Colors.white,
+                fontSize: 12,
+                height: 1,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+          ),
+          Expanded(
+            child: Text(
+              message,
+              style: const TextStyle(
+                color: Color(0xFFF0B5AB),
+                fontSize: 14,
+                height: 1.5,
+                fontWeight: FontWeight.w600,
+                letterSpacing: 0,
+              ),
             ),
           ),
         ],
@@ -2496,7 +3352,9 @@ class _ConfirmEmailScreenState extends State<ConfirmEmailScreen> {
 
   Future<void> _find() async {
     if (_identifier.text.trim().isEmpty) {
-      setState(() => _error = 'Enter the email or username you signed up with.');
+      setState(
+        () => _error = 'Enter the email or username you signed up with.',
+      );
       return;
     }
     setState(() {
@@ -2770,9 +3628,7 @@ class _ConfirmEmailScreenState extends State<ConfirmEmailScreen> {
           const SizedBox(height: 20),
           _PrimaryButton(
             label: _busy ? 'Checking...' : 'Confirm Account',
-            onPressed: (_busy || _code.length != _codeLength)
-                ? null
-                : _confirm,
+            onPressed: (_busy || _code.length != _codeLength) ? null : _confirm,
           ),
           const SizedBox(height: 6),
           Center(
@@ -3538,95 +4394,45 @@ class _BackChip extends StatelessWidget {
   }
 }
 
-/// Red for the sign-up form's asterisks, messages and error borders. Lighter
-/// than GawaGoColors.danger, which is too dark to read on the green card.
-const _signupErrorColor = Color(0xFFFF9C87);
-
+/// The label over a field on the confirm-code and password-reset screens.
 class _FormLabel extends StatelessWidget {
-  const _FormLabel(this.text, {this.showRequired = false});
+  const _FormLabel(this.text);
 
   final String text;
 
-  /// Adds the red asterisk; callers pass true only while the field is empty.
-  final bool showRequired;
-
   @override
   Widget build(BuildContext context) {
-    const style = TextStyle(
-      color: GawaGoColors.mutedText,
-      fontSize: 13,
-      fontWeight: FontWeight.w800,
-      letterSpacing: 0,
-    );
-    if (!showRequired) return Text(text, style: style);
-    return Text.rich(
-      TextSpan(
-        text: text,
-        children: const [
-          TextSpan(
-            text: '\u00A0*',
-            style: TextStyle(
-              color: _signupErrorColor,
-              fontWeight: FontWeight.w900,
-            ),
-          ),
-        ],
-      ),
-      style: style,
-    );
-  }
-}
-
-/// A sign-up field's problem, shown under it.
-class _FieldError extends StatelessWidget {
-  const _FieldError(this.message);
-
-  final String message;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.only(top: 6),
-      child: Text(
-        message,
-        style: const TextStyle(
-          color: _signupErrorColor,
-          fontSize: 11.5,
-          fontWeight: FontWeight.w700,
-          height: 1.3,
-        ),
+    return Text(
+      text,
+      style: const TextStyle(
+        color: GawaGoColors.mutedText,
+        fontSize: 13,
+        fontWeight: FontWeight.w800,
+        letterSpacing: 0,
       ),
     );
   }
 }
 
+/// A field on the confirm-code and password-reset screens.
 class _TextInput extends StatelessWidget {
   const _TextInput({
     required this.hint,
     this.obscureText = false,
-    this.prefix,
     this.controller,
     this.keyboardType,
-    this.hasError = false,
-    this.inputKey,
   });
 
   final String hint;
   final bool obscureText;
-  final String? prefix;
   final TextEditingController? controller;
   final TextInputType? keyboardType;
-
-  /// Draws the red box, focused or not, until the field is fixed.
-  final bool hasError;
-  final Key? inputKey;
 
   @override
   Widget build(BuildContext context) {
     return SizedBox(
       height: 46,
       child: TextField(
-        key: inputKey,
         controller: controller,
         obscureText: obscureText,
         keyboardType: keyboardType,
@@ -3638,20 +4444,6 @@ class _TextInput extends StatelessWidget {
         ),
         decoration: InputDecoration(
           hintText: hint,
-          prefixIcon: prefix == null
-              ? null
-              : Container(
-                  width: 54,
-                  alignment: Alignment.center,
-                  child: Text(
-                    prefix!,
-                    style: const TextStyle(
-                      color: GawaGoColors.primaryLight,
-                      fontSize: 13,
-                      fontWeight: FontWeight.w900,
-                    ),
-                  ),
-                ),
           hintStyle: const TextStyle(
             color: Color(0xFF7D8A82),
             fontSize: 14,
@@ -3668,20 +4460,11 @@ class _TextInput extends StatelessWidget {
             borderRadius: BorderRadius.circular(6),
             borderSide: BorderSide.none,
           ),
-          enabledBorder: hasError
-              ? OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(6),
-                  borderSide: const BorderSide(
-                    color: _signupErrorColor,
-                    width: 2,
-                  ),
-                )
-              : null,
           focusedBorder: OutlineInputBorder(
             borderRadius: BorderRadius.circular(6),
-            borderSide: BorderSide(
-              color: hasError ? _signupErrorColor : GawaGoColors.primary,
-              width: hasError ? 2 : 1.4,
+            borderSide: const BorderSide(
+              color: GawaGoColors.primary,
+              width: 1.4,
             ),
           ),
         ),
@@ -3690,65 +4473,86 @@ class _TextInput extends StatelessWidget {
   }
 }
 
+/// The hero's open-jobs card (.hero-snapshot-card): a green rule fading out
+/// along its top, the live badge, and the count in large green figures.
 class _StatsCard extends StatefulWidget {
-  const _StatsCard({super.key});
+  const _StatsCard();
 
   @override
   State<_StatsCard> createState() => _StatsCardState();
 }
 
 class _StatsCardState extends State<_StatsCard> {
-  final Future<List<dynamic>> _jobs = GawaGoApi.getList(
-    '/jobs/?accepting=true',
+  // The website's number: the public summary's open jobs, the same total
+  // the "Open jobs" tile below shows, rather than counting every page of
+  // the job list.
+  final Future<Map<String, dynamic>> _summary = fetchPublicSummary();
+
+  static const _quiet = TextStyle(
+    color: Color(0x8CF5F1E6),
+    fontSize: 15,
+    height: 1.5,
+    letterSpacing: 0,
   );
 
   @override
   Widget build(BuildContext context) {
-    return FutureBuilder<List<dynamic>>(
-      future: _jobs,
+    return FutureBuilder<Map<String, dynamic>>(
+      future: _summary,
       builder: (context, snapshot) {
-        final openJobs = snapshot.data?.length ?? 0;
+        final openJobs = publicSummaryCount(snapshot.data, 'openJobs') ?? 0;
         return Container(
           width: double.infinity,
-          padding: const EdgeInsets.fromLTRB(26, 26, 26, 27),
+          constraints: const BoxConstraints(minHeight: 300),
           decoration: BoxDecoration(
-            color: GawaGoColors.cardGreen.withValues(alpha: 0.95),
-            borderRadius: BorderRadius.circular(17),
-            border: Border.all(color: GawaGoColors.borderGreen),
+            color: const Color(0xE629341F),
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(color: const Color(0x409EBF5E)),
           ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+          clipBehavior: Clip.antiAlias,
+          child: Stack(
             children: [
-              const _LivePill(),
-              const SizedBox(height: 22),
-              const Text(
-                'Open Jobs',
-                style: TextStyle(
-                  color: GawaGoColors.mutedText,
-                  fontSize: 14,
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: 0,
+              Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 28,
+                  vertical: 30,
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const _LivePill(),
+                    const SizedBox(height: 22),
+                    const Text('Open Jobs', style: _quiet),
+                    const SizedBox(height: 4),
+                    Text(
+                      '$openJobs',
+                      style: const TextStyle(
+                        color: _mossAccent,
+                        fontSize: 64,
+                        height: 1,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: -2.56,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    const Text(
+                      'Jobs waiting for workers to apply',
+                      style: _quiet,
+                    ),
+                  ],
                 ),
               ),
-              const SizedBox(height: 6),
-              Text(
-                '$openJobs',
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 56,
-                  height: 1,
-                  fontWeight: FontWeight.w900,
-                  letterSpacing: 0,
-                ),
-              ),
-              const SizedBox(height: 8),
-              const Text(
-                'Jobs waiting for workers to apply',
-                style: TextStyle(
-                  color: GawaGoColors.mutedText,
-                  fontSize: 14,
-                  fontWeight: FontWeight.w500,
-                  letterSpacing: 0,
+              const Positioned(
+                left: 0,
+                top: 0,
+                right: 0,
+                height: 3,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      colors: [_mossAccent, Color(0x009EBF5E)],
+                    ),
+                  ),
                 ),
               ),
             ],
@@ -3759,30 +4563,39 @@ class _StatsCardState extends State<_StatsCard> {
   }
 }
 
+/// The card's "Open Jobs Live" badge.
 class _LivePill extends StatelessWidget {
   const _LivePill();
 
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
       decoration: BoxDecoration(
         color: const Color(0x269EBF5E),
-        borderRadius: BorderRadius.circular(999),
-        border: Border.all(color: GawaGoColors.borderGreen),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: const Color(0x4D9EBF5E)),
       ),
-      child: const Row(
+      child: Row(
         mainAxisSize: MainAxisSize.min,
+        spacing: 6,
         children: [
-          Icon(Icons.circle, size: 6, color: GawaGoColors.primary),
-          SizedBox(width: 8),
-          Text(
+          Container(
+            width: 7,
+            height: 7,
+            decoration: const BoxDecoration(
+              color: _mossAccent,
+              shape: BoxShape.circle,
+            ),
+          ),
+          const Text(
             'OPEN JOBS LIVE',
             style: TextStyle(
-              color: GawaGoColors.primaryLight,
-              fontSize: 11,
-              fontWeight: FontWeight.w900,
-              letterSpacing: 0.9,
+              color: _mossAccent,
+              fontSize: 12,
+              height: 1.5,
+              fontWeight: FontWeight.w700,
+              letterSpacing: 0.72,
             ),
           ),
         ],

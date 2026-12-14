@@ -154,7 +154,9 @@ void main() {
       'The worker did not show up.',
     );
     await tester.pump();
-    await tester.tap(find.widgetWithText(FilledButton, 'Cancel Job'));
+    // The website's wording: "Cancel job", with "Keep job" to back out.
+    expect(find.text('Keep job'), findsOneWidget);
+    await tester.tap(find.widgetWithText(FilledButton, 'Cancel job'));
     await tester.pumpAndSettle();
 
     expect(patches, hasLength(1));

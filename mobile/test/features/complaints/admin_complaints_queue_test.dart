@@ -68,6 +68,55 @@ void main() {
 
   tearDown(GawaGoApi.resetClient);
 
+  testWidgets('lists complaints as the website does', (tester) async {
+    tester.view.physicalSize = const Size(420, 3000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final queries = <String>[];
+    GawaGoApi.setClient(
+      MockClient((request) async {
+        if (request.url.path.endsWith('/complaints/admin/')) {
+          queries.add(request.url.query);
+          final status = request.url.queryParameters['status'];
+          return _json([if (status != 'closed') _complaint()]);
+        }
+        return _json({});
+      }),
+    );
+    await tester.pumpWidget(
+      const MaterialApp(home: Scaffold(body: AdminComplaintsQueue())),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Complaints'), findsOneWidget);
+    expect(
+      find.text('Review and resolve user-submitted complaints'),
+      findsOneWidget,
+    );
+    expect(find.text('Filter:'), findsOneWidget);
+    expect(find.text('All Statuses'), findsOneWidget);
+    expect(find.text('1 complaint'), findsOneWidget);
+    expect(find.text('Export CSV'), findsOneWidget);
+    // The stacked row: the code, both usernames, the job, the day filed
+    // and the status.
+    expect(find.text('CMP-001'), findsOneWidget);
+    expect(find.text('COMPLAINT ID'), findsOneWidget);
+    expect(find.text('sabb'), findsOneWidget);
+    expect(find.text('margal'), findsOneWidget);
+    expect(find.text('House Cleaning'), findsOneWidget);
+    expect(find.text('Dec 4, 2026'), findsOneWidget);
+    expect(find.text('Under Review'), findsOneWidget);
+
+    // Picking a status asks the server for it, as the website's select does.
+    await tester.tap(find.text('All Statuses'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Closed').last);
+    await tester.pumpAndSettle();
+    expect(queries.last, 'status=closed');
+    expect(find.text('0 complaints'), findsOneWidget);
+    expect(find.text('No complaints match this filter.'), findsOneWidget);
+  });
+
   testWidgets('offers 3 days and 7 days, with the Warning above Account '
       'action', (tester) async {
     GawaGoApi.setClient(

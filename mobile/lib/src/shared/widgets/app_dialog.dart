@@ -15,6 +15,40 @@ const _dangerRed = Color(0xFFDC3545);
 /// Bootstrap's invalid-feedback red.
 const appDialogErrorInk = Color(0xFFDC3545);
 
+/// A form label in the web's dialogs: `.worker-dashboard .form-label` paints
+/// it navy, 16px semibold.
+TextStyle get appDialogLabel => appDialogText(
+  16,
+  weight: FontWeight.w600,
+  color: const Color(0xFF10224D),
+);
+
+/// The web's form-control in a dialog: the cream fill, its 1px border, 10px
+/// corners, 6px by 12px padding and 16px text (38px tall on one line).
+InputDecoration appDialogFieldDecoration({String hintText = '', Widget? suffixIcon}) =>
+    InputDecoration(
+      isDense: true,
+      filled: true,
+      fillColor: GawaGoColors.input,
+      hintText: hintText,
+      hintStyle: appDialogText(16, color: GawaGoColors.textFaint),
+      counterText: '',
+      suffixIcon: suffixIcon,
+      contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+      border: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(10),
+        borderSide: const BorderSide(color: GawaGoColors.inputBorder),
+      ),
+      enabledBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(10),
+        borderSide: const BorderSide(color: GawaGoColors.inputBorder),
+      ),
+      focusedBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(10),
+        borderSide: const BorderSide(color: GawaGoColors.primary),
+      ),
+    );
+
 /// Shows [builder]'s dialog over the web's green-tinted backdrop.
 Future<T?> showAppDialog<T>({
   required BuildContext context,

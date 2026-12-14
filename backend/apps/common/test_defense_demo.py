@@ -57,6 +57,12 @@ class DefenseDemoSeedTests(TestCase):
         self.assertTrue(jobs)
         self.assertTrue(all(job["apply_blocked_title"] == "Your ID is being reviewed." for job in jobs))
 
+        # Seeded hires carry a hire event, as real ones do, so the admin
+        # dashboard's "Workers hired" per month isn't 0 for the whole demo.
+        from apps.analytics.services import _build_monthly_hiring
+
+        self.assertGreater(sum(row["hired"] for row in _build_monthly_hiring()), 0)
+
     def test_reset_rebuilds_without_touching_other_accounts(self):
         other = User.objects.create_user("someone-else", "someone@example.com", "pass-12345")
         self.seed()
